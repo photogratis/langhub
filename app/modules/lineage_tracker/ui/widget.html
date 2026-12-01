@@ -1,12 +1,11 @@
 <div class="lineage-module-wrap">
-  <!-- 상단 서브 메뉴 탭 -->
-  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; border-bottom:1px solid #e2e8f0; padding-bottom:10px;">
-    <button type="button" id="ln-tab-play" onclick="switchLineageTab('play')">⚔️ 일일 게임 기록 (시작/종료)</button>
-    <button type="button" id="ln-tab-storage" class="secondary" onclick="switchLineageTab('storage')">🏦 창고 입출고 · 판매/이전</button>
-    <button type="button" id="ln-tab-history" class="secondary" onclick="switchLineageTab('history')">📊 플레이 내역 · 내 급여</button>
-    <button type="button" id="ln-tab-admin" class="secondary ln-admin-only hidden" onclick="switchLineageTab('admin')">🛡️ 재고 보정 · IDR 급여 정산</button>
+  <!-- 상단 탭 메뉴 -->
+  <div class="row" style="gap:8px; margin-bottom:16px; flex-wrap:wrap;">
+    <button type="button" id="ln-tab-play" onclick="switchLineageTab('play')" data-ln-i18n="tab_play">🎮 게임 시작 · 종료</button>
+    <button type="button" id="ln-tab-storage" class="secondary" onclick="switchLineageTab('storage')" data-ln-i18n="tab_storage">📦 개인 · 혈맹 창고</button>
+    <button type="button" id="ln-tab-history" class="secondary" onclick="switchLineageTab('history')" data-ln-i18n="tab_history">📜 플레이 기록 · 보정</button>
+    <button type="button" id="ln-tab-payroll" class="secondary" onclick="switchLineageTab('payroll')" data-ln-i18n="tab_payroll">💰 시간당 수익 · IDR 급여</button>
   </div>
-
   <!-- =========================================================
        탭 1: 일일 게임 시작 / 종료 기록
   ========================================================= -->

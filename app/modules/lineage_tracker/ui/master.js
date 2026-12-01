@@ -1,3 +1,69 @@
+const LN_MASTER_I18N = {
+  ko: {
+    tab_characters: "🧙 캐릭터 관리",
+    tab_accounts: "🔑 게임 계정 관리",
+    tab_clans: "🏰 혈맹 관리",
+    tab_servers: "🌐 서버 관리",
+    lbl_server: "서버",
+    lbl_clan: "소속 혈맹",
+    lbl_account: "게임 계정",
+    lbl_char_name: "캐릭터명",
+    lbl_char_class: "클래스 (직업)",
+    lbl_level: "레벨",
+    lbl_assigned_user: "담당 작업자",
+    lbl_account_id: "계정 ID",
+    lbl_clan_name: "혈맹명",
+    lbl_server_name: "서버명",
+    lbl_memo: "비고 / 메모",
+    btn_register: "등록하기",
+    btn_update: "수정 저장",
+    btn_cancel: "취소",
+    btn_edit: "✏️ 수정",
+    btn_delete: "🗑️ 삭제",
+    ph_search: "검색어 입력...",
+    empty_list: "등록된 기준정보가 없습니다.",
+  },
+  id: {
+    tab_characters: "🧙 Kelola Karakter",
+    tab_accounts: "🔑 Kelola Akun Game",
+    tab_clans: "🏰 Kelola Klan",
+    tab_servers: "🌐 Kelola Server",
+    lbl_server: "Server",
+    lbl_clan: "Klan",
+    lbl_account: "Akun Game",
+    lbl_char_name: "Nama Karakter",
+    lbl_char_class: "Kelas (Job)",
+    lbl_level: "Level",
+    lbl_assigned_user: "Operator / Pekerja",
+    lbl_account_id: "ID Akun",
+    lbl_clan_name: "Nama Klan",
+    lbl_server_name: "Nama Server",
+    lbl_memo: "Catatan",
+    btn_register: "Daftarkan",
+    btn_update: "Simpan Perubahan",
+    btn_cancel: "Batal",
+    btn_edit: "✏️ Edit",
+    btn_delete: "🗑️ Hapus",
+    ph_search: "Ketik kata kunci...",
+    empty_list: "Belum ada data master terdaftar.",
+  },
+};
+
+function tLnMaster(key) {
+  const lang = (typeof currentSiteLang !== "undefined" && currentSiteLang === "id") ? "id" : "ko";
+  return (LN_MASTER_I18N[lang] && LN_MASTER_I18N[lang][key]) || LN_MASTER_I18N.ko[key] || key;
+}
+
+function applyLineageMasterLanguage() {
+  document.querySelectorAll("#view-module [data-ln-m-i18n]").forEach(el => {
+    const key = el.getAttribute("data-ln-m-i18n");
+    if (key) el.textContent = tLnMaster(key);
+  });
+  document.querySelectorAll("#view-module [data-ln-m-ph]").forEach(el => {
+    const key = el.getAttribute("data-ln-m-ph");
+    if (key) el.placeholder = tLnMaster(key);
+  });
+}
 var lnMasterData = {
   is_lineage_admin: false,
   servers: [],

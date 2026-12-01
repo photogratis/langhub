@@ -1,3 +1,111 @@
+const LN_WIDGET_I18N = {
+  ko: {
+    tab_play: "🎮 게임 시작 · 종료",
+    tab_storage: "📦 개인 · 혈맹 창고",
+    tab_history: "📜 플레이 기록 · 보정",
+    tab_payroll: "💰 시간당 수익 · IDR 급여",
+    lbl_character: "플레이 캐릭터",
+    lbl_start_time: "시작 시각",
+    lbl_end_time: "종료 시각",
+    lbl_start_exp: "시작 경험치 (%)",
+    lbl_end_exp: "종료 경험치 (%)",
+    lbl_start_adena: "시작 보유 아데나",
+    lbl_end_adena: "종료 보유 아데나",
+    lbl_memo: "작업 메모",
+    btn_start_session: "▶️ 게임 시작 기록",
+    btn_end_session: "⏹️ 게임 종료 · 정산 저장",
+    btn_cancel: "취소",
+    btn_save: "저장하기",
+    btn_search: "조회",
+    lbl_storage_type: "창고 구분",
+    opt_personal_storage: "개인 창고",
+    opt_clan_storage: "혈맹 창고",
+    lbl_tx_type: "입출고 구분",
+    opt_deposit: "입고 (+)",
+    opt_withdraw: "출고 (-)",
+    lbl_item: "아이템",
+    lbl_qty: "수량",
+    lbl_unit_price: "단위 가치 (아데나)",
+    lbl_period_start: "조회 시작일",
+    lbl_period_end: "조회 종료일",
+    lbl_hourly_rate: "시급 기준 (IDR)",
+    lbl_total_hours: "총 플레이 시간",
+    lbl_total_adena: "총 획득 아데나",
+    lbl_adena_per_hour: "시간당 평균 아데나",
+    lbl_estimated_idr: "정산 급여 (IDR)",
+    msg_no_data: "표시할 내역이 없습니다.",
+    msg_saved: "저장되었습니다.",
+    msg_load_fail: "데이터를 불러오지 못했습니다.",
+    opt_no_clan: "(혈맹 없음 / 선택 안 함)",
+    opt_select_char: "캐릭터를 선택하세요",
+    opt_select_item: "아이템을 선택하세요",
+  },
+  id: {
+    tab_play: "🎮 Mulai · Selesai Main",
+    tab_storage: "📦 Gudang Pribadi · Klan",
+    tab_history: "📜 Riwayat Main · Koreksi",
+    tab_payroll: "💰 Hasil/Jam · Gaji IDR",
+    lbl_character: "Karakter Bermain",
+    lbl_start_time: "Waktu Mulai",
+    lbl_end_time: "Waktu Selesai",
+    lbl_start_exp: "EXP Awal (%)",
+    lbl_end_exp: "EXP Akhir (%)",
+    lbl_start_adena: "Adena Awal",
+    lbl_end_adena: "Adena Akhir",
+    lbl_memo: "Catatan Kerja",
+    btn_start_session: "▶️ Catat Mulai Main",
+    btn_end_session: "⏹️ Selesai Main · Simpan",
+    btn_cancel: "Batal",
+    btn_save: "Simpan",
+    btn_search: "Cari",
+    lbl_storage_type: "Jenis Gudang",
+    opt_personal_storage: "Gudang Pribadi",
+    opt_clan_storage: "Gudang Klan",
+    lbl_tx_type: "Jenis Transaksi",
+    opt_deposit: "Masuk (+)",
+    opt_withdraw: "Keluar (-)",
+    lbl_item: "Item",
+    lbl_qty: "Jumlah",
+    lbl_unit_price: "Harga Satuan (Adena)",
+    lbl_period_start: "Tanggal Mulai",
+    lbl_period_end: "Tanggal Akhir",
+    lbl_hourly_rate: "Tarif per Jam (IDR)",
+    lbl_total_hours: "Total Waktu Main",
+    lbl_total_adena: "Total Perolehan Adena",
+    lbl_adena_per_hour: "Rata-rata Adena / Jam",
+    lbl_estimated_idr: "Total Gaji (IDR)",
+    msg_no_data: "Tidak ada data untuk ditampilkan.",
+    msg_saved: "Berhasil disimpan.",
+    msg_load_fail: "Gagal memuat data.",
+    opt_no_clan: "(Tanpa Klan / Tidak Dipilih)",
+    opt_select_char: "Pilih karakter",
+    opt_select_item: "Pilih item",
+  },
+};
+
+function getLnLang() {
+  return (typeof currentSiteLang !== "undefined" && currentSiteLang === "id") ? "id" : "ko";
+}
+
+function tLn(key) {
+  const lang = getLnLang();
+  return (LN_WIDGET_I18N[lang] && LN_WIDGET_I18N[lang][key]) || LN_WIDGET_I18N.ko[key] || key;
+}
+
+function applyLineageWidgetLanguage() {
+  document.querySelectorAll("#view-module [data-ln-i18n]").forEach(el => {
+    const key = el.getAttribute("data-ln-i18n");
+    if (key) el.textContent = tLn(key);
+  });
+  document.querySelectorAll("#view-module [data-ln-ph]").forEach(el => {
+    const key = el.getAttribute("data-ln-ph");
+    if (key) el.placeholder = tLn(key);
+  });
+  if (typeof populateLineageSelectors === "function" && lnBootstrap?.clans) {
+    populateLineageSelectors();
+  }
+}
+
 var lnBootstrap = {
   is_lineage_admin: false,
   servers: [],
