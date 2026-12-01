@@ -144,6 +144,16 @@ function setSiteLanguage(lang) {
       else switchKreadingTab(krActiveTab);
     }
   }
+  // lineage_tracker 3개 메뉴 화면이 열려 있으면 내부 UI 언어도 즉시 갱신
+  if (activeModuleId === "lineage_tracker" && typeof applyLineageWidgetLanguage === "function") {
+    applyLineageWidgetLanguage();
+  }
+  if (activeModuleId === "lineage_items_npcs" && typeof applyLineageItemsNpcsLanguage === "function") {
+    applyLineageItemsNpcsLanguage();
+  }
+  if (activeModuleId === "lineage_master" && typeof applyLineageMasterLanguage === "function") {
+    applyLineageMasterLanguage();
+  }
 }
 
 function applyShellLanguage() {
@@ -172,6 +182,7 @@ function applyShellLanguage() {
   const searchInput = document.getElementById("tools-dir-search");
   if (searchInput) searchInput.placeholder = tShell("search_placeholder");
 }
+
 
 /* =========================================================
    [로그인 사용자 상태 확인 & 로그아웃]
