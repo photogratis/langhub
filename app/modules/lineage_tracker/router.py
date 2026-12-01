@@ -46,6 +46,15 @@ def require_lineage_admin(current_user: dict = Depends(get_current_user)) -> dic
         raise HTTPException(status_code=403, detail="LINEAGE_ADMIN 관리자 권한이 필요합니다.")
     return current_user
 
+# 1) require_lineage_admin 함수 바로 아래에 추가
+def require_super_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    grade = str(current_user.get("grade") or "").strip().upper()
+    if grade != "ADMIN":
+        raise HTTPException(
+            status_code=403,
+            detail="재고 보정 감사 로그 삭제는 최고 관리자(ADMIN)만 가능합니다.",
+        )
+    return current_user
 
 # =========================================================
 # 1. 마스터 데이터 통합 조회 (서버 / 혈맹 / 계정 / 캐릭터 / 아이템 / NPC)
@@ -587,7 +596,25 @@ def list_inventory_adjustments(user: dict = Depends(require_lineage_member)):
     )
     return res.data or []
 
+# 2) @router.get("/admin/adjustments") 함수 바로 아래에 추가
+@router.delete("/admin/adjustments/{adjustment_id}")
+def delete_inventory_adjustment(
+    adjustment_id: str,
+    admin: dict = Depends(require_super_admin),
+):
+    existing = (
+        supabase.table("lineage_inventory_adjustments")
+        .select("id")
+        .eq("id", adjustment_id)
+        .execute()
+    )
+    if not existing.data:
+        raise HTTPException(status_code=404, detail="삭제할 보정 감사 로그를 찾을 수 없습니다.")
 
+    supabase.table("lineage_inventory_adjustments").delete().eq("id", adjustment_id).execute()
+    return {"message": "재고 보정 감사 로그가 삭제되었습니다."}
+
+    
 # =========================================================
 # 6. 게이머별 시간당 획득 아데나 통계 & 인도네시아 루피아(IDR) 급여 정산
 # =========================================================
