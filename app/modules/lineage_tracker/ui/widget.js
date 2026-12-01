@@ -552,21 +552,56 @@ async function loadLineageTransactionsAndLogs() {
       : `<p style="color:#94a3b8; font-size:13px;">이동/판매 기록이 없습니다.</p>`;
   }
 
+const isSuperAdmin = Boolean(
+    currentUser && String(currentUser.grade || "").trim().toUpperCase() === "ADMIN"
+  );
+
   const adjEl = document.getElementById("ln-adj-history-list");
   if (adjEl) {
     adjEl.innerHTML = adjList.length
-      ? adjList.slice(0, 20).map(a => `
-          <div class="word-card" style="background:#fff5f5; border-color:#fecaca; padding:8px 10px; margin-bottom:6px; font-size:12.5px;">
-            <span class="tag" style="background:#dc2626; color:#fff;">${a.storage_type} 보정</span>
-            <b>${a.lineage_items?.item_name || "-"}</b>: ${fmtNum(a.before_qty)} → <b>${fmtNum(a.after_qty)}</b> (${a.diff_qty >= 0 ? "+" : ""}${fmtNum(a.diff_qty)})
-            <div style="color:#7f1d1d; margin-top:2px;">사유: ${a.reason}</div>
-            <div style="color:#64748b;">관리자: ${a.admin_nickname} · ${new Date(a.created_at).toLocaleString()}</div>
+      ? adjList
+          .slice(0, 20)
+          .map(
+            a => `
+        <div class="word-card" style="background:#fff5f5; border-color:#fecaca; padding:8px 10px; margin-bottom:6px; font-size:12.5px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div>
+              <span class="tag" style="background:#dc2626; color:#fff;">${a.storage_type} 보정</span>
+              <b>${a.lineage_items?.item_name || "-"}</b>: ${fmtNum(a.before_qty)} → <b>${fmtNum(a.after_qty)}</b> (${a.diff_qty >= 0 ? "+" : ""}${fmtNum(a.diff_qty)})
+              <div style="color:#7f1d1d; margin-top:2px;">사유: ${a.reason}</div>
+              <div style="color:#64748b;">관리자: ${a.admin_nickname} · ${new Date(a.created_at).toLocaleString()}</div>
+            </div>
+            ${
+              isSuperAdmin
+                ? `<button type="button" class="danger" style="padding:3px 8px; font-size:11px; flex-shrink:0;" onclick="deleteLineageAdjustmentLog('${a.id}')">🗑️ 삭제</button>`
+                : ""
+            }
           </div>
-        `).join("")
+        </div>`
+          )
+          .join("")
       : `<p style="color:#94a3b8; font-size:13px;">수량 보정 이력이 없습니다.</p>`;
   }
 }
 
+async function deleteLineageAdjustmentLog(adjustmentId) {
+  if (!currentUser || String(currentUser.grade || "").trim().toUpperCase() !== "ADMIN") {
+    return showMsg("최고 관리자(ADMIN)만 감사 로그를 삭제할 수 있습니다.", true);
+  }
+  if (!confirm("이 재고 보정 감사 로그를 영구 삭제하시겠습니까?")) return;
+
+  const res = await fetch(`/api/v1/modules/lineage_tracker/admin/adjustments/${adjustmentId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return showMsg(data.detail || "감사 로그 삭제에 실패했습니다.", true);
+  }
+
+  showMsg("재고 보정 감사 로그가 삭제되었습니다.");
+  await loadLineageTransactionsAndLogs();
+}
 /* =========================================================
    탭 3: 플레이 내역 & 내 IDR 급여 지급 기록
 ========================================================= */
