@@ -2,6 +2,7 @@
    static/js/shell.js
    - 전역 상태 관리 (currentUser, availableMenus, currentSiteLang)
    - 한국어(ko) / 인도네시아어(id) 다국어 전환 및 도구 디렉터리 렌더링
+   - 접근 권한(PUBLIC / MEMBER / GRADE) 및 잠금(LOCKED) 홍보 UI 제어
    - 동적 모듈 로더 (HTML + JS 자동 주입 및 초기화)
    - 코어 뷰(auth / admin) 로더 및 공통 유틸 함수
 ========================================================= */
@@ -21,6 +22,7 @@ const SHELL_I18N = {
     dir_subtitle: "원하는 한국어·인도네시아어 학습 도구를 선택하세요.",
     search_placeholder: "도구 이름 또는 설명 검색...",
     open_tool_btn: "도구 열기",
+    locked_tool_btn: "🔒 이용 권한 필요",
     badge_public: "누구나 이용",
     badge_member: "회원 전용",
     badge_grade: "등급 제한",
@@ -41,6 +43,7 @@ const SHELL_I18N = {
     dir_subtitle: "Pilih alat pembelajaran bahasa Korea & Indonesia yang ingin Anda gunakan.",
     search_placeholder: "Cari nama atau deskripsi alat...",
     open_tool_btn: "Buka Alat",
+    locked_tool_btn: "🔒 Memerlukan Akses",
     badge_public: "Umum (Gratis)",
     badge_member: "Khusus Anggota",
     badge_grade: "Khusus Tingkat",
@@ -144,7 +147,6 @@ function setSiteLanguage(lang) {
       else switchKreadingTab(krActiveTab);
     }
   }
-  // lineage_tracker 3개 메뉴 화면이 열려 있으면 내부 UI 언어도 즉시 갱신
   if (activeModuleId === "lineage_tracker" && typeof applyLineageWidgetLanguage === "function") {
     applyLineageWidgetLanguage();
   }
@@ -182,7 +184,6 @@ function applyShellLanguage() {
   const searchInput = document.getElementById("tools-dir-search");
   if (searchInput) searchInput.placeholder = tShell("search_placeholder");
 }
-
 
 /* =========================================================
    [로그인 사용자 상태 확인 & 로그아웃]
@@ -282,9 +283,7 @@ async function openToolsDirectory() {
   hideAllShellSections();
   document.getElementById("view-tools-directory")?.classList.remove("hidden");
 
-  if (!availableMenus.length) {
-    await fetchToolsList();
-  }
+  await fetchToolsList();
   renderToolsDirectory();
 }
 
@@ -320,18 +319,32 @@ function renderToolsDirectory() {
         ? m.description_id || m.description
         : m.description;
 
+      const isLocked = m.can_access === false;
+      const gradesList = Array.isArray(m.allowed_grades) ? m.allowed_grades : [];
+      const gradeSuffix = gradesList.length ? ` (${gradesList.join(", ")})` : "";
+
       let accessLabel = tShell("badge_public");
       let badgeStyle = "background:#dcfce7; color:#166534;";
       if (m.access_type === "MEMBER") {
-        accessLabel = tShell("badge_member");
+        accessLabel = `${isLocked ? "🔒 " : ""}${tShell("badge_member")}`;
         badgeStyle = "background:#dbeafe; color:#1e40af;";
       } else if (m.access_type === "GRADE") {
-        accessLabel = tShell("badge_grade");
+        accessLabel = `${isLocked ? "🔒 " : ""}${tShell("badge_grade")}${gradeSuffix}`;
         badgeStyle = "background:#fef3c7; color:#92400e;";
       }
 
+      const cardStyle = isLocked
+        ? "background:#f8fafc; border-color:#cbd5e1; opacity:0.88;"
+        : "";
+      const btnClass = isLocked ? "secondary" : "";
+      const btnText = isLocked
+        ? (gradesList.length && m.access_type === "GRADE"
+            ? `🔒 ${gradesList.join(", ")}`
+            : tShell("locked_tool_btn"))
+        : tShell("open_tool_btn");
+
       return `
-        <div class="tool-card">
+        <div class="tool-card" style="${cardStyle}">
           <div>
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:10px;">
               <strong style="font-size:17px; color:#0f172a; line-height:1.35;">${displayTitle}</strong>
@@ -341,8 +354,8 @@ function renderToolsDirectory() {
               ${displayDesc || ""}
             </p>
           </div>
-          <button type="button" style="width:100%; padding:10px;" onclick="openModule('${m.module_id}')">
-            ${tShell("open_tool_btn")}
+          <button type="button" class="${btnClass}" style="width:100%; padding:10px;" onclick="openModule('${m.module_id}')">
+            ${btnText}
           </button>
         </div>
       `;
@@ -387,6 +400,17 @@ async function openModule(moduleId) {
   if ((menu.access_type === "MEMBER" || menu.access_type === "GRADE") && !currentUser) {
     showMsg(tShell("login_required_module"), true);
     return openBaseView("auth");
+  }
+
+  // 로그인된 회원이지만 잠금(LOCKED) 상태의 등급 제한 도구 클릭 시 안내 후 차단
+  if (menu.can_access === false) {
+    const grades = Array.isArray(menu.allowed_grades) && menu.allowed_grades.length
+      ? ` [${menu.allowed_grades.join(", ")}]`
+      : "";
+    const msg = currentSiteLang === "id"
+      ? `${tShell("grade_restricted_module")}${grades}`
+      : `${tShell("grade_restricted_module")}${grades}`;
+    return showMsg(msg, true);
   }
 
   activeModuleId = moduleId;
