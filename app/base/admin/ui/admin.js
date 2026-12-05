@@ -151,7 +151,7 @@ function renderAdminModulesPage(page = 1) {
 
   const tbody = document.getElementById("admin-module-list");
   if (!pagedItems.length) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#64748b; padding:18px;">조건에 일치하는 도구가 없습니다.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#64748b; padding:18px;">조건에 일치하는 도구가 없습니다.</td></tr>`;
   } else {
     tbody.innerHTML = pagedItems.map(m => `
       <tr>
@@ -161,19 +161,19 @@ function renderAdminModulesPage(page = 1) {
             <input type="text" id="mod-name-${m.module_id}" value="${(m.name || "").replace(/"/g, "&quot;")}" placeholder="${m.default_name}" style="margin-top:2px;" />
           </div>
           <div>
-            <span class="tag" style="font-size:11px; background:#fef3c7; color:#92400e;">ID (인도네시아어)</span>
-            <input type="text" id="mod-name-id-${m.module_id}" value="${(m.name_id || "").replace(/"/g, "&quot;")}" placeholder="Judul alat (Bahasa Indonesia)" style="margin-top:2px;" />
+            <span class="tag" style="font-size:11px; background:#fef3c7; color:#92400e;">ID</span>
+            <input type="text" id="mod-name-id-${m.module_id}" value="${(m.name_id || "").replace(/"/g, "&quot;")}" placeholder="Judul alat" style="margin-top:2px;" />
           </div>
           <small style="color:#64748b; display:block; margin-top:4px;">ID: ${m.module_id}</small>
         </td>
         <td>
           <div style="margin-bottom:6px;">
             <span class="tag" style="font-size:11px;">KO</span>
-            <input type="text" id="mod-desc-${m.module_id}" value="${(m.description || "").replace(/"/g, "&quot;")}" placeholder="한국어 도구 설명..." style="margin-top:2px;" />
+            <input type="text" id="mod-desc-${m.module_id}" value="${(m.description || "").replace(/"/g, "&quot;")}" placeholder="한국어 설명..." style="margin-top:2px;" />
           </div>
           <div>
-            <span class="tag" style="font-size:11px; background:#fef3c7; color:#92400e;">ID (인도네시아어)</span>
-            <input type="text" id="mod-desc-id-${m.module_id}" value="${(m.description_id || "").replace(/"/g, "&quot;")}" placeholder="Deskripsi alat (Bahasa Indonesia)..." style="margin-top:2px;" />
+            <span class="tag" style="font-size:11px; background:#fef3c7; color:#92400e;">ID</span>
+            <input type="text" id="mod-desc-id-${m.module_id}" value="${(m.description_id || "").replace(/"/g, "&quot;")}" placeholder="Deskripsi alat..." style="margin-top:2px;" />
           </div>
         </td>
         <td>
@@ -190,6 +190,12 @@ function renderAdminModulesPage(page = 1) {
           </select>
         </td>
         <td><input type="text" id="mod-gr-${m.module_id}" value="${(m.allowed_grades || []).join(", ")}" placeholder="예: PRO, VIP" /></td>
+        <td>
+          <select id="mod-vis-${m.module_id}">
+            <option value="HIDE" ${(m.visibility_mode || "HIDE") === "HIDE" ? "selected" : ""}>권한자만 표시 (숨김)</option>
+            <option value="LOCKED" ${m.visibility_mode === "LOCKED" ? "selected" : ""}>잠금 표시 (홍보용)</option>
+          </select>
+        </td>
         <td><button onclick="saveModulePolicy('${m.module_id}')">적용</button></td>
       </tr>
     `).join("");
@@ -357,6 +363,7 @@ async function saveModulePolicy(moduleId) {
   const is_enabled = document.getElementById(`mod-en-${moduleId}`).value === "true";
   const access_type = document.getElementById(`mod-acc-${moduleId}`).value;
   const allowed_grades = document.getElementById(`mod-gr-${moduleId}`).value.split(",");
+  const visibility_mode = document.getElementById(`mod-vis-${moduleId}`)?.value || "HIDE";
 
   const res = await fetch(`/api/v1/admin/modules/${moduleId}`, {
     method: "PATCH",
@@ -369,6 +376,7 @@ async function saveModulePolicy(moduleId) {
       is_enabled,
       access_type,
       allowed_grades,
+      visibility_mode,
     }),
   });
   const data = await res.json().catch(() => ({}));
@@ -385,8 +393,9 @@ async function saveModulePolicy(moduleId) {
     target.is_enabled = is_enabled;
     target.access_type = access_type;
     target.allowed_grades = allowed_grades.map(s => s.trim()).filter(Boolean);
+    target.visibility_mode = visibility_mode;
   }
-  showMsg("도구 한국어·인도네시아어 문구 및 승인 조건이 저장되었습니다.");
+  showMsg("도구 설정이 저장되었습니다.");
   await fetchToolsList();
   renderAdminModulesPage(currentAdminModPage);
 }

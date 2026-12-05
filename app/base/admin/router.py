@@ -88,6 +88,7 @@ class ModulePolicyUpdateRequest(BaseModel):
     is_enabled: bool
     access_type: str
     allowed_grades: List[str] = []
+    visibility_mode: str = "HIDE"
     custom_name: Optional[str] = None
     custom_description: Optional[str] = None
     custom_name_id: Optional[str] = None
@@ -118,8 +119,9 @@ def list_all_modules_for_admin(admin: dict = Depends(require_admin)):
             "name_id": (row.get("custom_name_id") or "").strip() or default_name_id,
             "description_id": (row.get("custom_description_id") or "").strip() or default_desc_id,
             "is_enabled": row.get("is_enabled", True),
-            "access_type": row.get("access_type", "PUBLIC"),
-            "allowed_grades": row.get("allowed_grades") or [],
+            "access_type": row.get("access_type", meta.get("default_access_type", "PUBLIC")),
+            "allowed_grades": row.get("allowed_grades") or meta.get("default_allowed_grades") or [],
+            "visibility_mode": row.get("visibility_mode") or "HIDE",
         })
     return result
 
@@ -130,20 +132,20 @@ def update_module_policy(
     admin: dict = Depends(require_admin),
 ):
     cleaned_grades = [g.strip().upper() for g in req.allowed_grades if g.strip()]
-    custom_name = req.custom_name.strip() if req.custom_name else None
-    custom_desc = req.custom_description.strip() if req.custom_description else None
-    custom_name_id = req.custom_name_id.strip() if req.custom_name_id else None
-    custom_desc_id = req.custom_description_id.strip() if req.custom_description_id else None
+    vis_mode = req.visibility_mode.strip().upper() if req.visibility_mode else "HIDE"
+    if vis_mode not in ("HIDE", "LOCKED"):
+        vis_mode = "HIDE"
 
     payload = {
         "module_id": module_id,
         "is_enabled": req.is_enabled,
         "access_type": req.access_type,
         "allowed_grades": cleaned_grades,
-        "custom_name": custom_name,
-        "custom_description": custom_desc,
-        "custom_name_id": custom_name_id,
-        "custom_description_id": custom_desc_id,
+        "visibility_mode": vis_mode,
+        "custom_name": req.custom_name.strip() if req.custom_name else None,
+        "custom_description": req.custom_description.strip() if req.custom_description else None,
+        "custom_name_id": req.custom_name_id.strip() if req.custom_name_id else None,
+        "custom_description_id": req.custom_description_id.strip() if req.custom_description_id else None,
     }
     try:
         supabase.table("system_modules").upsert(payload, on_conflict="module_id").execute()
