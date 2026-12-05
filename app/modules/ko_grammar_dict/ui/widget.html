@@ -64,9 +64,9 @@
         </div>
       </form>
 
-      <!-- ② 문법 선택 시험(퀴즈) 문항 출제 등록 -->
+<!-- ② 문법 선택 시험(퀴즈) 문항 출제 등록 및 수정 -->
       <form id="grammar-quiz-form" onsubmit="submitGrammarQuizItem(event)" style="background:#f5f3ff; border:1px solid #c4b5fd; border-radius:8px; padding:14px; margin-bottom:18px;">
-        <h4 style="margin:0 0 6px 0; color:#5b21b6;">[관리자] ② 문법 비교 선택 문제 등록 (괄호 자동 인식)</h4>
+        <h4 id="gq-form-title" style="margin:0 0 6px 0; color:#5b21b6;">[관리자] ② 문법 비교 선택 문제 등록 (괄호 자동 인식)</h4>
         <p style="font-size:12px; color:#6d28d9; margin:0 0 10px 0;">
           문장 속에 <b>학교(에/에서) 공부해요.</b> 처럼 괄호 <code>(보기1/보기2)</code>를 넣어 입력하면 선택지가 자동으로 생성됩니다.
         </p>
@@ -110,7 +110,10 @@
           </div>
         </div>
 
-        <button type="submit" style="background:#7c3aed;">문법 시험 문제 등록하기</button>
+        <div style="display:flex; gap:8px;">
+          <button type="submit" id="gq-submit-btn" style="background:#7c3aed;">문법 시험 문제 등록하기</button>
+          <button type="button" id="gq-cancel-btn" class="secondary hidden" onclick="cancelEditGrammarQuizItem()">수정 취소</button>
+        </div>
 
         <div id="gq-admin-list" style="margin-top:12px; border-top:1px dashed #c4b5fd; padding-top:10px;"></div>
       </form>

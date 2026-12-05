@@ -1,5 +1,7 @@
 var loadedGrammarItems = [];
 var editingGrammarId = null;
+var loadedGrammarQuizItems = [];
+var editingGrammarQuizId = null;
 var currentGrammarPage = 1;
 
 var gqQuestions = [];
@@ -21,6 +23,7 @@ function getGrammarAttemptModeLabel(mode) {
 
 async function initGrammarModule() {
   editingGrammarId = null;
+  editingGrammarQuizId = null;
   currentGrammarPage = 1;
   stopGrammarQuizTimer();
 
@@ -268,8 +271,63 @@ async function deleteGrammarItem(id) {
 }
 
 /* =========================================================
-   2. 관리자 문법 퀴즈 문항 등록 · 조회 · 삭제
+   2. 관리자 문법 퀴즈 문항 등록 · 수정 · 조회 · 삭제
 ========================================================= */
+function startEditGrammarQuizItem(quizId) {
+  const item = loadedGrammarQuizItems.find(q => String(q.id) === String(quizId));
+  if (!item) return;
+
+  editingGrammarQuizId = item.id;
+  document.getElementById("gq-grammar-id").value = item.grammar_id || "";
+  document.getElementById("gq-level").value = item.level || "초급";
+  document.getElementById("gq-sentence").value = item.question_sentence || "";
+  document.getElementById("gq-correct").value = item.correct_answer || "";
+  document.getElementById("gq-trans-id").value = item.translation_id || "";
+  document.getElementById("gq-explanation").value = item.explanation || "";
+
+  const formBox = document.getElementById("grammar-quiz-form");
+  if (formBox) {
+    formBox.style.background = "#fffbeb";
+    formBox.style.borderColor = "#fcd34d";
+  }
+  const titleEl = document.getElementById("gq-form-title");
+  if (titleEl) {
+    titleEl.textContent = "[관리자] ② 문법 비교 선택 문제 수정 중";
+    titleEl.style.color = "#92400e";
+  }
+  const submitBtn = document.getElementById("gq-submit-btn");
+  if (submitBtn) {
+    submitBtn.textContent = "문항 수정 저장";
+    submitBtn.style.background = "#d97706";
+  }
+  const cancelBtn = document.getElementById("gq-cancel-btn");
+  if (cancelBtn) cancelBtn.classList.remove("hidden");
+
+  if (formBox) formBox.scrollIntoView({ behavior: "smooth" });
+}
+
+function cancelEditGrammarQuizItem() {
+  editingGrammarQuizId = null;
+  const formBox = document.getElementById("grammar-quiz-form");
+  if (formBox) {
+    formBox.reset();
+    formBox.style.background = "#f5f3ff";
+    formBox.style.borderColor = "#c4b5fd";
+  }
+  const titleEl = document.getElementById("gq-form-title");
+  if (titleEl) {
+    titleEl.textContent = "[관리자] ② 문법 비교 선택 문제 등록 (괄호 자동 인식)";
+    titleEl.style.color = "#5b21b6";
+  }
+  const submitBtn = document.getElementById("gq-submit-btn");
+  if (submitBtn) {
+    submitBtn.textContent = "문법 시험 문제 등록하기";
+    submitBtn.style.background = "#7c3aed";
+  }
+  const cancelBtn = document.getElementById("gq-cancel-btn");
+  if (cancelBtn) cancelBtn.classList.add("hidden");
+}
+
 async function submitGrammarQuizItem(e) {
   e.preventDefault();
   clearMsg();
@@ -283,19 +341,22 @@ async function submitGrammarQuizItem(e) {
     explanation: document.getElementById("gq-explanation").value.trim(),
   };
 
-  const res = await fetch("/api/v1/modules/ko_grammar_dict/quizzes", {
-    method: "POST",
+  const url = editingGrammarQuizId
+    ? `/api/v1/modules/ko_grammar_dict/quizzes/${editingGrammarQuizId}`
+    : "/api/v1/modules/ko_grammar_dict/quizzes";
+  const method = editingGrammarQuizId ? "PUT" : "POST";
+
+  const res = await fetch(url, {
+    method,
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) return showMsg(data.detail || "문법 퀴즈 등록 실패", true);
+  if (!res.ok) return showMsg(data.detail || "문법 퀴즈 저장 실패", true);
 
-  document.getElementById("gq-sentence").value = "";
-  document.getElementById("gq-correct").value = "";
-  document.getElementById("gq-trans-id").value = "";
-  document.getElementById("gq-explanation").value = "";
-  showMsg("문법 비교 시험 문항이 등록되었습니다!");
+  const wasEditing = Boolean(editingGrammarQuizId);
+  cancelEditGrammarQuizItem();
+  showMsg(wasEditing ? "문법 비교 시험 문항이 수정되었습니다!" : "문법 비교 시험 문항이 등록되었습니다!");
   await loadAdminGrammarQuizList();
 }
 
@@ -311,15 +372,16 @@ async function loadAdminGrammarQuizList() {
     return;
   }
   const list = await res.json();
+  loadedGrammarQuizItems = list || [];
 
-  if (!list.length) {
+  if (!loadedGrammarQuizItems.length) {
     container.innerHTML = `<p style="font-size:12px; color:#6b21a8; margin:0;">아직 등록된 문법 시험 문항이 없습니다.</p>`;
     return;
   }
 
   container.innerHTML =
-    `<div style="font-size:12px; font-weight:700; color:#5b21b6; margin-bottom:6px;">등록된 문법 시험 문항 (${list.length}개)</div>` +
-    list
+    `<div style="font-size:12px; font-weight:700; color:#5b21b6; margin-bottom:6px;">등록된 문법 시험 문항 (${loadedGrammarQuizItems.length}개)</div>` +
+    loadedGrammarQuizItems
       .map(item => {
         const gram = item.ko_grammar_dictionary;
         return `
@@ -329,8 +391,13 @@ async function loadAdminGrammarQuizList() {
               ${gram ? `<span class="tag" style="background:#ede9fe; color:#5b21b6;">${gram.pattern}</span>` : ""}
               <strong>${item.question_sentence}</strong>
               <span style="color:#15803d; font-weight:700; margin-left:6px;">✔ 정답: ${item.correct_answer}</span>
+              ${item.translation_id ? `<div style="font-size:12px; color:#64748b; margin-top:2px;">번역: ${item.translation_id}</div>` : ""}
+              ${item.explanation ? `<div style="font-size:12px; color:#475569; margin-top:2px;">해설: ${item.explanation}</div>` : ""}
             </div>
-            <button type="button" class="danger" style="padding:3px 8px; font-size:11px;" onclick="deleteGrammarQuizItem('${item.id}')">삭제</button>
+            <div style="display:flex; gap:6px; flex-shrink:0;">
+              <button type="button" style="padding:3px 8px; font-size:11px;" onclick="startEditGrammarQuizItem('${item.id}')">수정</button>
+              <button type="button" class="danger" style="padding:3px 8px; font-size:11px;" onclick="deleteGrammarQuizItem('${item.id}')">삭제</button>
+            </div>
           </div>
         `;
       })
@@ -339,6 +406,9 @@ async function loadAdminGrammarQuizList() {
 
 async function deleteGrammarQuizItem(quizId) {
   if (!confirm("이 문법 시험 문항을 삭제하시겠습니까?")) return;
+  if (String(editingGrammarQuizId) === String(quizId)) {
+    cancelEditGrammarQuizItem();
+  }
   const res = await fetch(`/api/v1/modules/ko_grammar_dict/quizzes/${quizId}`, {
     method: "DELETE",
     headers: getAuthHeaders(false),
