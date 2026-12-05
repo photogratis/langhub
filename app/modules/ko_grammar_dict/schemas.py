@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
 from typing import List, Optional
+from pydantic import BaseModel
 
 
 class GrammarExample(BaseModel):
@@ -8,12 +8,12 @@ class GrammarExample(BaseModel):
 
 
 class GrammarCreateRequest(BaseModel):
-    pattern: str = Field(..., min_length=1, description="문법 패턴 (예: -아/어서, -(으)려고)")
-    meaning_id: str = Field(..., min_length=1, description="인도네시아어 의미/설명")
-    usage_rule: str = Field("", description="결합 규칙 (예: 동사/형용사 어간 뒤)")
-    level: str = Field("초급", description="난이도 (초급/중급/고급)")
-    examples: List[GrammarExample] = Field(default_factory=list, description="예문 목록")
-    tags: List[str] = Field(default_factory=list, description="태그 목록")
+    pattern: str
+    meaning_id: str
+    usage_rule: str = ""
+    level: str = "초급"
+    examples: List[GrammarExample] = []
+    tags: List[str] = []
 
 
 class GrammarResponse(BaseModel):
@@ -33,3 +33,46 @@ class PaginatedGrammarResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class GrammarQuizCreateRequest(BaseModel):
+    grammar_id: Optional[str] = None
+    question_sentence: str
+    options: List[str] = []
+    correct_answer: str
+    translation_id: str = ""
+    explanation: str = ""
+    level: str = "초급"
+
+
+class GrammarQuizGenerateRequest(BaseModel):
+    grammar_id: Optional[str] = None
+    level: Optional[str] = None
+    question_count: int = 10
+    time_limit_seconds: int = 300
+
+
+class GrammarQuizRetryRequest(BaseModel):
+    attempt_id: Optional[str] = None
+    quiz_ids: List[str] = []
+    retry_mode: str = "RETRY_WRONG"
+    series_id: Optional[str] = None
+    round_no: Optional[int] = None
+    quiz_title: Optional[str] = None
+    time_limit_seconds: Optional[int] = None
+
+
+class GrammarQuizAnswerItem(BaseModel):
+    question_no: int
+    quiz_id: str
+    selected_answer: Optional[str] = None
+
+
+class GrammarQuizGradeRequest(BaseModel):
+    quiz_title: str = "문법 실전 시험"
+    series_id: Optional[str] = None
+    round_no: int = 1
+    attempt_mode: str = "NEW"
+    time_limit_seconds: int = 300
+    elapsed_seconds: int = 0
+    answers: List[GrammarQuizAnswerItem] = []

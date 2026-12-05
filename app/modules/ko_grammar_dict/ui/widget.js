@@ -41,14 +41,22 @@ function switchGrammarMainTab(tab) {
   const isQuiz = tab === "QUIZ";
   const isHist = tab === "HISTORY";
 
-  document.getElementById("grammar-dict-view").classList.toggle("hidden", !isDict);
-  document.getElementById("grammar-quiz-view").classList.toggle("hidden", !isQuiz);
-  document.getElementById("grammar-history-view").classList.toggle("hidden", !isHist);
+  const dictView = document.getElementById("grammar-dict-view");
+  const quizView = document.getElementById("grammar-quiz-view");
+  const histView = document.getElementById("grammar-history-view");
 
-  document.getElementById("g-tab-dict-btn").className = isDict ? "" : "secondary";
+  if (dictView) dictView.classList.toggle("hidden", !isDict);
+  if (quizView) quizView.classList.toggle("hidden", !isQuiz);
+  if (histView) histView.classList.toggle("hidden", !isHist);
+
+  const dBtn = document.getElementById("g-tab-dict-btn");
+  if (dBtn) dBtn.className = isDict ? "" : "secondary";
+
   const qBtn = document.getElementById("g-tab-quiz-btn");
-  qBtn.className = isQuiz ? "" : "secondary";
-  qBtn.style.background = isQuiz ? "#7c3aed" : "";
+  if (qBtn) {
+    qBtn.className = isQuiz ? "" : "secondary";
+    qBtn.style.background = isQuiz ? "#7c3aed" : "";
+  }
 
   const hBtn = document.getElementById("g-tab-history-btn");
   if (hBtn) {
@@ -298,7 +306,11 @@ async function loadAdminGrammarQuizList() {
   const res = await fetch("/api/v1/modules/ko_grammar_dict/quizzes", {
     headers: getAuthHeaders(false),
   });
-  const list = res.ok ? await res.json() : [];
+  if (!res.ok) {
+    container.innerHTML = `<p style="font-size:12px; color:#b91c1c; margin:0;">문법 시험 문항을 불러오지 못했습니다. (HTTP ${res.status})</p>`;
+    return;
+  }
+  const list = await res.json();
 
   if (!list.length) {
     container.innerHTML = `<p style="font-size:12px; color:#6b21a8; margin:0;">아직 등록된 문법 시험 문항이 없습니다.</p>`;
@@ -693,7 +705,7 @@ async function loadMyGrammarQuizHistory() {
     headers: getAuthHeaders(false),
   });
   if (!res.ok) {
-    container.innerHTML = `<p style="color:#b91c1c;">문법 시험 기록을 불러오지 못했습니다.</p>`;
+    container.innerHTML = `<p style="color:#b91c1c;">문법 시험 기록을 불러오지 못했습니다. (HTTP ${res.status})</p>`;
     return;
   }
 
@@ -707,7 +719,7 @@ async function loadMyGrammarQuizHistory() {
 
   const seriesMap = new Map();
   attempts.forEach(att => {
-    const sid = att.series_id || att.id;
+    const sid = String(att.series_id || att.id);
     if (!seriesMap.has(sid)) {
       seriesMap.set(sid, { series_id: sid, title: att.quiz_title || "문법 실전 시험", rounds: [] });
     }
