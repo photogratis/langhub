@@ -9,6 +9,8 @@ var gqTotalSeconds = 300;
 var gqRemainingSeconds = 300;
 var gqCurrentRoundNo = 1;
 var gqCurrentAttemptMode = "NEW";
+var gqCurrentSeriesId = null;
+var gqCurrentQuizTitle = "문법 실전 시험";
 var gqLastGradedData = null;
 
 function getGrammarAttemptModeLabel(mode) {
@@ -36,13 +38,27 @@ async function initGrammarModule() {
 
 function switchGrammarMainTab(tab) {
   const isDict = tab === "DICT";
+  const isQuiz = tab === "QUIZ";
+  const isHist = tab === "HISTORY";
+
   document.getElementById("grammar-dict-view").classList.toggle("hidden", !isDict);
-  document.getElementById("grammar-quiz-view").classList.toggle("hidden", isDict);
+  document.getElementById("grammar-quiz-view").classList.toggle("hidden", !isQuiz);
+  document.getElementById("grammar-history-view").classList.toggle("hidden", !isHist);
 
   document.getElementById("g-tab-dict-btn").className = isDict ? "" : "secondary";
   const qBtn = document.getElementById("g-tab-quiz-btn");
-  qBtn.className = !isDict ? "" : "secondary";
-  if (!isDict) qBtn.style.background = "#7c3aed";
+  qBtn.className = isQuiz ? "" : "secondary";
+  qBtn.style.background = isQuiz ? "#7c3aed" : "";
+
+  const hBtn = document.getElementById("g-tab-history-btn");
+  if (hBtn) {
+    hBtn.className = isHist ? "" : "secondary";
+    hBtn.style.background = isHist ? "#0f766e" : "";
+  }
+
+  if (isHist) {
+    loadMyGrammarQuizHistory();
+  }
 }
 
 function openQuizForSpecificGrammar(grammarId) {
@@ -333,6 +349,7 @@ function resetGrammarQuizSetup() {
   stopGrammarQuizTimer();
   gqCurrentRoundNo = 1;
   gqCurrentAttemptMode = "NEW";
+  gqCurrentSeriesId = null;
   document.getElementById("gq-setup-box").classList.remove("hidden");
   document.getElementById("gq-play-box").classList.add("hidden");
   document.getElementById("gq-result-box").classList.add("hidden");
@@ -345,6 +362,8 @@ function _launchLoadedGrammarQuizSession(data) {
   gqRemainingSeconds = gqTotalSeconds;
   gqCurrentRoundNo = data.round_no || 1;
   gqCurrentAttemptMode = data.attempt_mode || "NEW";
+  gqCurrentSeriesId = data.series_id || null;
+  gqCurrentQuizTitle = data.quiz_title || "문법 실전 시험";
 
   const badgeEl = document.getElementById("gq-round-badge");
   if (badgeEl) {
@@ -356,6 +375,9 @@ function _launchLoadedGrammarQuizSession(data) {
         ? "#7c3aed"
         : "#2563eb";
   }
+
+  const titleEl = document.getElementById("gq-play-title");
+  if (titleEl) titleEl.textContent = gqCurrentQuizTitle;
 
   document.getElementById("gq-setup-box").classList.add("hidden");
   document.getElementById("gq-result-box").classList.add("hidden");
@@ -402,18 +424,41 @@ async function retryGrammarQuiz(retryMode) {
   }
 
   const nextRoundNo = (gqLastGradedData.round_no || 1) + 1;
+  const payload = {
+    attempt_id: gqLastGradedData.attempt_id || null,
+    quiz_ids: quizIds,
+    series_id: gqLastGradedData.series_id || null,
+    quiz_title: gqLastGradedData.quiz_title || gqCurrentQuizTitle,
+    retry_mode: retryMode,
+    round_no: nextRoundNo,
+  };
+
+  const res = await fetch("/api/v1/modules/ko_grammar_dict/quiz/retry", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(data.detail || "재시험을 생성할 수 없습니다.", true);
+
+  _launchLoadedGrammarQuizSession(data);
+  document.getElementById("grammar-title").scrollIntoView({ behavior: "smooth" });
+}
+
+async function retryGrammarQuizFromAttempt(attemptId, retryMode) {
+  clearMsg();
   const res = await fetch("/api/v1/modules/ko_grammar_dict/quiz/retry", {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify({
-      quiz_ids: quizIds,
+      attempt_id: attemptId,
       retry_mode: retryMode,
-      round_no: nextRoundNo,
     }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "재시험을 생성할 수 없습니다.", true);
 
+  switchGrammarMainTab("QUIZ");
   _launchLoadedGrammarQuizSession(data);
   document.getElementById("grammar-title").scrollIntoView({ behavior: "smooth" });
 }
@@ -528,7 +573,10 @@ async function finishGrammarQuiz(isTimeout) {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify({
+      quiz_title: gqCurrentQuizTitle,
       elapsed_seconds,
+      time_limit_seconds: gqTotalSeconds,
+      series_id: gqCurrentSeriesId,
       round_no: gqCurrentRoundNo,
       attempt_mode: gqCurrentAttemptMode,
       answers,
@@ -543,13 +591,20 @@ async function finishGrammarQuiz(isTimeout) {
 
   const roundLabel = `${data.round_no || 1}회차 (${getGrammarAttemptModeLabel(data.attempt_mode)})`;
   document.getElementById("gq-result-summary").innerHTML = `
-    <div style="font-size:14px; color:#5b21b6; font-weight:700;">문법 실전 시험 · [${roundLabel}] 채점 결과</div>
+    <div style="font-size:14px; color:#5b21b6; font-weight:700;">${data.quiz_title || "문법 실전 시험"} · [${roundLabel}] 채점 결과</div>
     <div style="font-size:36px; font-weight:900; color:#4c1d95; margin:6px 0;">${data.score}점</div>
     <div style="font-size:13.5px; color:#334155;">
       총 <b>${data.total_questions}</b>문항 중
       <span style="color:#16a34a; font-weight:700;">정답 ${data.correct_count}개</span> /
       <span style="color:#dc2626; font-weight:700;">오답 ${data.wrong_count}개</span>
       &nbsp;|&nbsp; 소요 시간: <b>${data.elapsed_seconds}초</b>
+    </div>
+    <div style="margin-top:8px; font-size:12px; color:${data.is_saved ? "#166534" : "#b45309"};">
+      ${
+        data.is_saved
+          ? `✔ [내 문법 시험 기록]에 ${data.round_no}회차 기록으로 자동 저장되었습니다.`
+          : "※ 비로그인 상태이므로 현재 DB 이력에는 저장되지 않습니다. (아래 버튼으로 즉시 재시험은 가능합니다)"
+      }
     </div>
   `;
 
@@ -615,4 +670,171 @@ function renderGrammarQuizResults(filterMode) {
     `
     )
     .join("");
+}
+
+/* =========================================================
+   4. 내 문법 시험 응시 이력 조회 · 상세 보기 · 삭제
+========================================================= */
+async function loadMyGrammarQuizHistory() {
+  const container = document.getElementById("gq-history-list");
+  const detailBox = document.getElementById("gq-history-detail");
+  if (!container) return;
+  if (detailBox) detailBox.classList.add("hidden");
+
+  if (!currentUser) {
+    container.innerHTML = `<div style="text-align:center; padding:24px; background:#fffbeb; border:1px solid #fcd34d; border-radius:8px;">
+      <p style="color:#92400e; font-weight:700; margin:0 0 8px 0;">로그인한 회원만 문법 시험 응시 기록 및 회차별 오답 복습 이력을 확인할 수 있습니다.</p>
+      <button type="button" style="background:#d97706;" onclick="if(typeof openBaseView==='function'){openBaseView('auth');}">로그인 / 회원가입하기</button>
+    </div>`;
+    return;
+  }
+
+  const res = await fetch("/api/v1/modules/ko_grammar_dict/quiz/my-attempts", {
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) {
+    container.innerHTML = `<p style="color:#b91c1c;">문법 시험 기록을 불러오지 못했습니다.</p>`;
+    return;
+  }
+
+  const attempts = await res.json();
+  if (!attempts.length) {
+    container.innerHTML = `<p style="color:#64748b; text-align:center; padding:20px;">아직 응시한 문법 시험 기록이 없습니다.</p>`;
+    return;
+  }
+
+  window._cachedGrammarAttempts = attempts;
+
+  const seriesMap = new Map();
+  attempts.forEach(att => {
+    const sid = att.series_id || att.id;
+    if (!seriesMap.has(sid)) {
+      seriesMap.set(sid, { series_id: sid, title: att.quiz_title || "문법 실전 시험", rounds: [] });
+    }
+    const group = seriesMap.get(sid);
+    if (att.round_no === 1) group.title = att.quiz_title || group.title;
+    group.rounds.push(att);
+  });
+
+  container.innerHTML = Array.from(seriesMap.values())
+    .map(series => {
+      series.rounds.sort((a, b) => (a.round_no || 1) - (b.round_no || 1));
+      const roundsHtml = series.rounds
+        .map(r => {
+          const dt = r.created_at ? new Date(r.created_at).toLocaleString() : "";
+          const modeLabel = getGrammarAttemptModeLabel(r.attempt_mode);
+          const badgeColor =
+            r.attempt_mode === "RETRY_WRONG"
+              ? "#d97706"
+              : r.attempt_mode === "RETRY_ALL"
+              ? "#7c3aed"
+              : "#2563eb";
+          return `
+            <div style="background:#fff; border:1px solid #e2e8f0; border-radius:6px; padding:10px; margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <span class="tag" style="background:${badgeColor}; color:#fff;">${r.round_no || 1}회차 · ${modeLabel}</span>
+                <strong style="margin-left:6px; font-size:15px;">${r.score}점</strong>
+                <span style="font-size:12.5px; color:#475569; margin-left:6px;">
+                  (정답 ${r.correct_count} / 오답 ${r.wrong_count} / 총 ${r.total_questions}문항 · ${r.elapsed_seconds}초)
+                </span>
+                <div style="font-size:11.5px; color:#94a3b8; margin-top:2px;">응시일시: ${dt}</div>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="secondary" style="padding:4px 9px; font-size:12px;" onclick="viewGrammarAttemptDetail('${r.id}')">상세 정오답</button>
+                ${
+                  r.wrong_count > 0
+                    ? `<button type="button" style="background:#d97706; padding:4px 9px; font-size:12px;" onclick="retryGrammarQuizFromAttempt('${r.id}', 'RETRY_WRONG')">오답 재시험 (${r.wrong_count})</button>`
+                    : ""
+                }
+                <button type="button" style="background:#7c3aed; padding:4px 9px; font-size:12px;" onclick="retryGrammarQuizFromAttempt('${r.id}', 'RETRY_ALL')">전체 재시험</button>
+                <button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="deleteSingleGrammarAttempt('${r.id}')">삭제</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      return `
+        <div class="word-card" style="background:#f8fafc; margin-bottom:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <strong style="font-size:16px; color:#0f172a;">📘 ${series.title}</strong>
+              <span class="tag" style="margin-left:6px;">총 ${series.rounds.length}회 응시</span>
+            </div>
+            <button type="button" class="danger" style="padding:4px 9px; font-size:12px;" onclick="deleteGrammarSeriesRecord('${series.series_id}')">시리즈 전체 삭제</button>
+          </div>
+          ${roundsHtml}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function viewGrammarAttemptDetail(attemptId) {
+  const attempt = (window._cachedGrammarAttempts || []).find(a => a.id === attemptId);
+  if (!attempt) return;
+
+  const detailBox = document.getElementById("gq-history-detail");
+  detailBox.classList.remove("hidden");
+
+  const roundTitle = `${attempt.round_no || 1}회차 · ${getGrammarAttemptModeLabel(attempt.attempt_mode)}`;
+  detailBox.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+      <h4 style="margin:0;">[${attempt.quiz_title || "문법 실전 시험"} - ${roundTitle}] 상세 정오답 내역 (${attempt.score}점)</h4>
+      <div style="display:flex; gap:6px;">
+        ${
+          attempt.wrong_count > 0
+            ? `<button type="button" style="background:#d97706; padding:5px 10px; font-size:12px;" onclick="retryGrammarQuizFromAttempt('${attempt.id}', 'RETRY_WRONG')">
+                이 회차 틀린 문항만 다시보기 (${attempt.wrong_count}문항)
+              </button>`
+            : ""
+        }
+        <button type="button" style="background:#7c3aed; padding:5px 10px; font-size:12px;" onclick="retryGrammarQuizFromAttempt('${attempt.id}', 'RETRY_ALL')">
+          이 회차 전체 다시보기
+        </button>
+      </div>
+    </div>
+    ${(attempt.detail_results || [])
+      .map(
+        r => `
+        <div class="word-card" style="background:${r.is_correct ? "#f0fdf4" : "#fef2f2"}; border-color:${r.is_correct ? "#bbf7d0" : "#fecaca"};">
+          <div>
+            <span class="tag" style="background:${r.is_correct ? "#16a34a" : "#dc2626"}; color:#fff;">${r.question_no}번 · ${r.is_correct ? "정답 (O)" : "오답 (X)"}</span>
+            ${r.grammar_pattern ? `<span class="pos-badge">${r.grammar_pattern}</span>` : ""}
+            <strong style="margin-left:6px; font-size:15px;">${r.completed_sentence}</strong>
+          </div>
+          ${r.translation_id ? `<div style="font-size:12px; color:#64748b; margin-top:4px;">뜻: ${r.translation_id}</div>` : ""}
+          <div style="font-size:13px; margin-top:6px;">
+            제출: <b style="color:${r.is_correct ? "#166534" : "#b91c1c"};">${r.user_answer}</b>
+            | 정답: <b style="color:#15803d;">${r.correct_answer}</b>
+            ${r.explanation ? `<br/><small style="color:#475569;">해설: ${r.explanation}</small>` : ""}
+          </div>
+        </div>
+      `
+      )
+      .join("")}
+  `;
+  detailBox.scrollIntoView({ behavior: "smooth" });
+}
+
+async function deleteSingleGrammarAttempt(attemptId) {
+  if (!confirm("이 회차의 문법 시험 기록을 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/ko_grammar_dict/quiz/my-attempts/${attemptId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) return showMsg("기록 삭제 실패", true);
+  showMsg("선택한 회차 기록이 삭제되었습니다.");
+  loadMyGrammarQuizHistory();
+}
+
+async function deleteGrammarSeriesRecord(seriesId) {
+  if (!confirm("이 문법 시험과 연결된 모든 회차 기록을 한꺼번에 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/ko_grammar_dict/quiz/my-series/${seriesId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) return showMsg("시리즈 삭제 실패", true);
+  showMsg("연관된 전체 회차 기록이 삭제되었습니다.");
+  loadMyGrammarQuizHistory();
 }

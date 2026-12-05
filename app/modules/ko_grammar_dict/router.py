@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.core.database import supabase
 from app.core.module_guard import require_module_access
 from app.base.admin.router import require_admin
+from app.base.auth.dependencies import get_current_user
 from app.modules.ko_grammar_dict.schemas import (
     GrammarCreateRequest,
     GrammarResponse,
@@ -138,7 +139,7 @@ def delete_grammar(grammar_uuid: str, admin: dict = Depends(require_admin)):
     return {"message": "문법 항목이 삭제되었습니다."}
 
 
-### 2. 문법 시험(퀴즈) 문항 관리 & 출제/재시험/채점
+### 2. 문법 시험(퀴즈) 문항 관리 & 출제/재시험/채점/이력
 @router.get("/quizzes")
 def list_grammar_quizzes(
     grammar_id: Optional[str] = Query(None),
@@ -228,10 +229,22 @@ def generate_grammar_quiz_session(
     picked = random.sample(pool, min(req.question_count, len(pool)))
     questions = _format_quiz_questions(picked)
 
+    title_parts = []
+    if req.grammar_id:
+        g_info = (picked[0].get("ko_grammar_dictionary") or {})
+        if g_info.get("pattern"):
+            title_parts.append(f"[{g_info['pattern']}]")
+    if req.level:
+        title_parts.append(req.level)
+    title_parts.append("문법 실전 시험")
+    quiz_title = " ".join(title_parts)
+
     return {
+        "quiz_title": quiz_title,
         "total_available": len(pool),
         "question_count": len(questions),
         "time_limit_seconds": req.time_limit_seconds,
+        "series_id": None,
         "round_no": 1,
         "attempt_mode": "NEW",
         "questions": questions,
@@ -243,14 +256,50 @@ def retry_grammar_quiz_session(
     req: GrammarQuizRetryRequest,
     user: Optional[dict] = Depends(require_module_access("ko_grammar_dict")),
 ):
-    unique_ids = list(dict.fromkeys([qid for qid in req.quiz_ids if qid]))
-    if not unique_ids:
+    target_ids = list(dict.fromkeys([qid for qid in (req.quiz_ids or []) if qid]))
+    series_id = req.series_id
+    quiz_title = req.quiz_title or "문법 실전 시험"
+    next_round = req.round_no
+
+    # 이력(attempt_id)에서 재시험 시작하는 경우
+    if req.attempt_id:
+        att_res = supabase.table("ko_grammar_quiz_attempts").select("*").eq("id", req.attempt_id).execute()
+        if not att_res.data:
+            raise HTTPException(status_code=404, detail="기준이 되는 이전 문법 시험 기록을 찾을 수 없습니다.")
+        attempt = att_res.data[0]
+        if user and attempt.get("user_id") and str(attempt["user_id"]) != str(user["id"]):
+            raise HTTPException(status_code=403, detail="본인의 시험 기록만 다시 응시할 수 있습니다.")
+
+        details = attempt.get("detail_results") or []
+        if req.retry_mode == "RETRY_WRONG":
+            filtered = [d for d in details if not d.get("is_correct")]
+            if not filtered:
+                raise HTTPException(status_code=400, detail="틀린 문항이 없어 오답 다시보기를 진행할 수 없습니다.")
+        else:
+            filtered = list(details)
+
+        target_ids = list(dict.fromkeys([d.get("quiz_id") for d in filtered if d.get("quiz_id")]))
+        series_id = str(attempt.get("series_id") or attempt["id"])
+        quiz_title = attempt.get("quiz_title") or quiz_title
+
+        if user:
+            s_res = (
+                supabase.table("ko_grammar_quiz_attempts")
+                .select("round_no")
+                .eq("user_id", str(user["id"]))
+                .eq("series_id", series_id)
+                .execute()
+            )
+            if s_res.data:
+                next_round = max(r.get("round_no", 1) for r in s_res.data) + 1
+
+    if not target_ids:
         raise HTTPException(status_code=400, detail="다시 출제할 문항이 없습니다.")
 
     res = (
         supabase.table("ko_grammar_quizzes")
         .select("*, ko_grammar_dictionary(id, pattern, meaning_id, usage_rule)")
-        .in_("id", unique_ids)
+        .in_("id", target_ids)
         .execute()
     )
     rows = res.data or []
@@ -262,10 +311,12 @@ def retry_grammar_quiz_session(
     time_limit = req.time_limit_seconds if req.time_limit_seconds else max(30, len(questions) * 30)
 
     return {
+        "quiz_title": quiz_title,
         "total_available": len(questions),
         "question_count": len(questions),
         "time_limit_seconds": time_limit,
-        "round_no": req.round_no,
+        "series_id": series_id,
+        "round_no": next_round,
         "attempt_mode": req.retry_mode,
         "questions": questions,
     }
@@ -322,14 +373,98 @@ def grade_grammar_quiz_session(
         })
 
     total = len(results)
+    wrong_count = total - correct_count
     score = round((correct_count / total) * 100) if total else 0
+
+    round_no = req.round_no or 1
+    if user and req.series_id:
+        s_res = (
+            supabase.table("ko_grammar_quiz_attempts")
+            .select("round_no")
+            .eq("user_id", str(user["id"]))
+            .eq("series_id", req.series_id)
+            .execute()
+        )
+        if s_res.data:
+            round_no = max(r.get("round_no", 1) for r in s_res.data) + 1
+
+    saved_id = None
+    saved_series_id = req.series_id
+    if user:
+        record_payload = {
+            "user_id": str(user["id"]),
+            "series_id": req.series_id,
+            "round_no": round_no,
+            "attempt_mode": req.attempt_mode or "NEW",
+            "quiz_title": req.quiz_title or "문법 실전 시험",
+            "time_limit_seconds": req.time_limit_seconds,
+            "elapsed_seconds": req.elapsed_seconds,
+            "total_questions": total,
+            "correct_count": correct_count,
+            "wrong_count": wrong_count,
+            "score": score,
+            "detail_results": results,
+        }
+        try:
+            ins_res = supabase.table("ko_grammar_quiz_attempts").insert(record_payload).execute()
+            if ins_res.data:
+                saved_row = ins_res.data[0]
+                saved_id = str(saved_row["id"])
+                if not saved_series_id:
+                    saved_series_id = saved_id
+                    supabase.table("ko_grammar_quiz_attempts").update(
+                        {"series_id": saved_series_id}
+                    ).eq("id", saved_id).execute()
+        except Exception:
+            pass
+
     return {
-        "round_no": req.round_no,
-        "attempt_mode": req.attempt_mode,
+        "attempt_id": saved_id,
+        "series_id": saved_series_id,
+        "is_saved": bool(saved_id),
+        "quiz_title": req.quiz_title or "문법 실전 시험",
+        "round_no": round_no,
+        "attempt_mode": req.attempt_mode or "NEW",
         "total_questions": total,
         "correct_count": correct_count,
-        "wrong_count": total - correct_count,
+        "wrong_count": wrong_count,
         "score": score,
         "elapsed_seconds": req.elapsed_seconds,
         "results": results,
     }
+
+
+### 3. 내 문법 시험 응시 이력 조회 및 삭제
+@router.get("/quiz/my-attempts")
+def get_my_grammar_quiz_attempts(current_user: dict = Depends(get_current_user)):
+    res = (
+        supabase.table("ko_grammar_quiz_attempts")
+        .select("*")
+        .eq("user_id", str(current_user["id"]))
+        .order("created_at", desc=True)
+        .limit(100)
+        .execute()
+    )
+    return res.data or []
+
+
+@router.delete("/quiz/my-attempts/{attempt_id}")
+def delete_my_grammar_quiz_attempt(
+    attempt_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    supabase.table("ko_grammar_quiz_attempts").delete().eq("id", attempt_id).eq(
+        "user_id", str(current_user["id"])
+    ).execute()
+    return {"message": "문법 시험 응시 기록이 삭제되었습니다."}
+
+
+@router.delete("/quiz/my-series/{series_id}")
+def delete_my_grammar_quiz_series(
+    series_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    supabase.table("ko_grammar_quiz_attempts").delete().eq("series_id", series_id).eq(
+        "user_id", str(current_user["id"])
+    ).execute()
+    return {"message": "문법 시험 시리즈 전체 기록이 삭제되었습니다."}

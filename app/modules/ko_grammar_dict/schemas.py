@@ -56,7 +56,10 @@ class GrammarQuizGenerateRequest(BaseModel):
 
 
 class GrammarQuizRetryRequest(BaseModel):
-    quiz_ids: List[str] = Field(..., min_length=1, description="다시 출제할 문항 UUID 목록")
+    attempt_id: Optional[str] = Field(None, description="저장된 이전 이력 ID (로그인 회원용)")
+    quiz_ids: List[str] = Field(default_factory=list, description="직접 전달할 문항 UUID 목록 (비로그인용 포함)")
+    series_id: Optional[str] = Field(None)
+    quiz_title: Optional[str] = Field(None)
     retry_mode: str = Field("RETRY_WRONG", description="RETRY_WRONG | RETRY_ALL")
     round_no: int = Field(2, ge=2, description="다음 회차 번호")
     time_limit_seconds: Optional[int] = Field(None, ge=10, le=3600)
@@ -69,7 +72,10 @@ class GrammarQuizAnswerItem(BaseModel):
 
 
 class GrammarQuizGradeRequest(BaseModel):
+    quiz_title: str = Field("문법 실전 시험")
     elapsed_seconds: int = Field(0, ge=0)
+    time_limit_seconds: int = Field(300, ge=0)
+    series_id: Optional[str] = Field(None)
     round_no: int = Field(1, ge=1)
     attempt_mode: str = Field("NEW", description="NEW | RETRY_WRONG | RETRY_ALL")
     answers: List[GrammarQuizAnswerItem]
