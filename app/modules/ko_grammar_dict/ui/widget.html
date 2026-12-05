@@ -1,27 +1,45 @@
 <div class="card">
-  <h2 id="grammar-title" style="margin-top:0;">한국어 문법사전 & 말뭉치 연동</h2>
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+    <div>
+      <h2 id="grammar-title" style="margin:0;">한국어 문법사전 & 문법 실전 시험</h2>
+      <p id="grammar-subtitle" style="color:#64748b; font-size:13px; margin:4px 0 0 0;">
+        문법 패턴과 결합 규칙을 학습하고, 헷갈리는 조사·어미 선택 시험(예: 학교(에/에서) 공부해요)을 바로 풀어보세요.
+      </p>
+    </div>
 
-  <form onsubmit="searchGrammar(event, 1)" class="row" style="margin-bottom:16px;">
-    <div style="flex:2;">
-      <label>문법 패턴 또는 의미 검색</label>
-      <input type="text" id="g-search-q" placeholder="예: -아/어서, karena (비워두면 전체 목차 표시)..." />
+    <div style="display:flex; gap:8px;">
+      <button type="button" id="g-tab-dict-btn" onclick="switchGrammarMainTab('DICT')">📖 문법 사전</button>
+      <button type="button" id="g-tab-quiz-btn" class="secondary" style="background:#7c3aed;" onclick="switchGrammarMainTab('QUIZ')">📝 문법 시험 풀기</button>
     </div>
-    <div style="flex:1;">
-      <label>태그 검색</label>
-      <input type="text" id="g-search-tag" placeholder="예: 이유, 초급" />
-    </div>
-    <div style="flex:0;">
+  </div>
+
+  <!-- =========================================================
+       탭 1: 문법사전 검색 및 관리 영역
+  ========================================================= -->
+  <div id="grammar-dict-view">
+    <form class="filter-bar" onsubmit="searchGrammar(event, 1)">
+      <input type="text" id="g-search-q" placeholder="문법 패턴(예: -아/어서, 에/에서) 또는 인도네시아어 의미..." style="flex:2;" />
+      <input type="text" id="g-search-tag" placeholder="태그 검색..." style="flex:1;" />
+      <select id="grammar-page-size" onchange="searchGrammar(null, 1)" style="width:auto;">
+        <option value="15" selected>15개씩</option>
+        <option value="30">30개씩</option>
+        <option value="50">50개씩</option>
+      </select>
       <button type="submit">검색</button>
-    </div>
-  </form>
+    </form>
 
-  <div id="grammar-admin-area" class="hidden">
-    <div style="background:#f1f5f9; padding:14px; border-radius:8px; margin-bottom:14px;">
-      <h4 id="grammar-form-title" style="margin:0 0 10px 0;">[관리자] ① 새 한국어 문법 등록</h4>
-      <form id="grammar-item-form" onsubmit="submitGrammarItem(event)">
+    <div id="grammar-total-info" style="font-size:12px; color:#64748b; margin-bottom:8px;"></div>
+    <div id="grammar-results"></div>
+    <div id="grammar-pagination" style="margin-top:12px;"></div>
+
+    <!-- 관리자 전용 등록/관리 패널 -->
+    <div id="grammar-admin-area" class="hidden" style="margin-top:24px; border-top:2px solid #e2e8f0; padding-top:18px;">
+      <!-- ① 새 한국어 문법 등록 -->
+      <form id="grammar-item-form" onsubmit="submitGrammarItem(event)" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:14px; margin-bottom:18px;">
+        <h4 id="grammar-form-title" style="margin:0 0 10px 0;">[관리자] ① 새 한국어 문법 등록</h4>
         <div class="row" style="margin-bottom:8px;">
-          <div><label>문법 패턴</label><input type="text" id="g-pattern" placeholder="예: -아/어서" required /></div>
-          <div><label>인도네시아어 의미</label><input type="text" id="g-meaning" placeholder="예: karena / lalu" required /></div>
+          <div><label>문법 패턴</label><input type="text" id="g-pattern" placeholder="예: -에 / -에서" required /></div>
+          <div><label>인도네시아어 의미</label><input type="text" id="g-meaning" placeholder="예: di / ke (lokasi vs tempat aksi)" required /></div>
           <div>
             <label>난이도</label>
             <select id="g-level">
@@ -32,86 +50,136 @@
           </div>
         </div>
         <div class="row" style="margin-bottom:8px;">
-          <div style="flex:2;"><label>결합 규칙 설명</label><input type="text" id="g-rule" placeholder="예: 동사/형용사 어간 뒤에 결합" /></div>
-          <div style="flex:1;"><label>태그 (쉼표 구분)</label><input type="text" id="g-tags" placeholder="예: 이유, 연결어미" /></div>
+          <div><label>결합 규칙 / 차이 설명</label><input type="text" id="g-rule" placeholder="예: 존재·목적지는 '에', 동작이 일어나는 장소는 '에서'" /></div>
+          <div><label>태그 (쉼표 구분)</label><input type="text" id="g-tags" placeholder="예: 조사, 장소, 초급필수" /></div>
         </div>
-        <div class="row" style="margin-bottom:8px;">
-          <div><label>기본 예문 (한국어)</label><input type="text" id="g-ex-ko" placeholder="예: 배가 고파서 밥을 먹었어요." /></div>
-          <div><label>기본 예문 (인도네시아어)</label><input type="text" id="g-ex-id" placeholder="예: Karena lapar, saya makan nasi." /></div>
+        <div class="row" style="margin-bottom:10px;">
+          <div><label>대표 예문 (한국어)</label><input type="text" id="g-ex-ko" placeholder="예: 도서관에서 책을 읽어요." /></div>
+          <div><label>대표 예문 번역 (인도네시아어)</label><input type="text" id="g-ex-id" placeholder="예: Saya membaca buku di perpustakaan." /></div>
         </div>
         <div style="display:flex; gap:8px;">
           <button type="submit" id="grammar-submit-btn">문법 등록하기</button>
           <button type="button" id="grammar-cancel-btn" class="secondary hidden" onclick="cancelEditGrammarItem()">수정 취소</button>
         </div>
       </form>
-    </div>
 
-<div id="grammar-corpus-box" style="background:#f5f3ff; border:1px solid #ddd6fe; padding:14px; border-radius:8px; margin-bottom:16px;">
-      <h4 id="corpus-form-title" style="margin:0 0 10px 0; color:#5b21b6;">[연결 모듈] ② 한-인사전 단어 + 문법 검색 결합 말뭉치 저장</h4>
-      <form onsubmit="submitLinkedCorpus(event)">
+      <!-- ② 문법 선택 시험(퀴즈) 문항 출제 등록 -->
+      <form id="grammar-quiz-form" onsubmit="submitGrammarQuizItem(event)" style="background:#f5f3ff; border:1px solid #c4b5fd; border-radius:8px; padding:14px; margin-bottom:18px;">
+        <h4 style="margin:0 0 6px 0; color:#5b21b6;">[관리자] ② 문법 비교 선택 문제 등록 (괄호 자동 인식)</h4>
+        <p style="font-size:12px; color:#6d28d9; margin:0 0 10px 0;">
+          문장 속에 <b>학교(에/에서) 공부해요.</b> 처럼 괄호 <code>(보기1/보기2)</code>를 넣어 입력하면 선택지가 자동으로 생성됩니다.
+        </p>
+
         <div class="row" style="margin-bottom:8px;">
-          <div class="picker-box">
-            <label>① 한-인사전 단어 검색 및 선택</label>
-            <input type="hidden" id="selected-word-id" />
-            <div id="selected-word-chip" class="selected-chip hidden">
-              <span id="selected-word-text"></span>
-              <button type="button" class="chip-clear" onclick="clearPickedWord()">✕</button>
-            </div>
-            <input type="text" id="picker-word-input" placeholder="한국어 또는 인니어 뜻 입력..." autocomplete="off" oninput="onSearchWordPicker(this.value)" onfocus="onSearchWordPicker(this.value)" />
-            <div id="picker-word-dropdown" class="picker-dropdown hidden"></div>
+          <div style="flex:1.5;">
+            <label>연결할 문법 항목 (선택)</label>
+            <select id="gq-grammar-id">
+              <option value="">일반 문법 문제 (특정 문법 미지정)</option>
+            </select>
           </div>
-
-          <div class="picker-box">
-            <label>② 한국어 문법 검색 및 선택</label>
-            <input type="hidden" id="selected-grammar-id" />
-            <div id="selected-grammar-chip" class="selected-chip hidden">
-              <span id="selected-grammar-text"></span>
-              <button type="button" class="chip-clear" onclick="clearPickedGrammar()">✕</button>
-            </div>
-            <input type="text" id="picker-grammar-input" placeholder="문법 패턴 또는 의미 입력..." autocomplete="off" oninput="onSearchGrammarPicker(this.value)" onfocus="onSearchGrammarPicker(this.value)" />
-            <div id="picker-grammar-dropdown" class="picker-dropdown hidden"></div>
-          </div>
-
           <div>
-            <label>③ 활용 메모 (선택)</label>
-            <input type="text" id="corpus-note" placeholder="예: 먹다 + -어서 → 먹어서" />
+            <label>난이도</label>
+            <select id="gq-level">
+              <option value="초급">초급</option>
+              <option value="중급">중급</option>
+              <option value="고급">고급</option>
+            </select>
           </div>
         </div>
 
         <div class="row" style="margin-bottom:8px;">
-          <div><label>말뭉치 문장 (한국어)</label><input type="text" id="corpus-sent-ko" placeholder="예: 시간이 없어서 밥을 못 먹었어요." required /></div>
-          <div><label>말뭉치 번역 (인도네시아어)</label><input type="text" id="corpus-sent-id" placeholder="예: Karena tidak ada waktu, saya tidak bisa makan." required /></div>
+          <div style="flex:2;">
+            <label>문제 문장 (예: 학교(에/에서) 공부해요.)</label>
+            <input type="text" id="gq-sentence" placeholder="예: 학교(에/에서) 공부해요." required />
+          </div>
+          <div>
+            <label>정답 (괄호 안 보기 중 하나)</label>
+            <input type="text" id="gq-correct" placeholder="예: 에서" required />
+          </div>
         </div>
-        <div style="display:flex; gap:8px;">
-          <button type="submit" id="corpus-submit-btn" style="background:#7c3aed;">말뭉치 연결 및 저장</button>
-          <button type="button" id="corpus-cancel-btn" class="secondary hidden" onclick="cancelEditLinkedCorpus()">수정 취소</button>
+
+        <div class="row" style="margin-bottom:10px;">
+          <div>
+            <label>문장 번역 (인도네시아어, 선택)</label>
+            <input type="text" id="gq-trans-id" placeholder="예: Belajar di sekolah." />
+          </div>
+          <div>
+            <label>정답 해설 (채점 후 표시, 선택)</label>
+            <input type="text" id="gq-explanation" placeholder="예: '공부하다'는 동작이므로 장소 조사 '에서'를 씁니다." />
+          </div>
         </div>
+
+        <button type="submit" style="background:#7c3aed;">문법 시험 문제 등록하기</button>
+
+        <div id="gq-admin-list" style="margin-top:12px; border-top:1px dashed #c4b5fd; padding-top:10px;"></div>
       </form>
     </div>
   </div>
 
-  <!-- 문법 목차 요약 및 페이지당 개수 선택 -->
-  <div class="list-summary">
-    <span id="grammar-total-info">전체 0개 문법</span>
-    <div style="display:flex; align-items:center; gap:6px;">
-      <span>페이지당</span>
-      <select id="grammar-page-size" style="width:auto; padding:4px 8px;" onchange="searchGrammar(null, 1)">
-        <option value="15" selected>15개</option>
-        <option value="30">30개</option>
-        <option value="50">50개</option>
-      </select>
+  <!-- =========================================================
+       탭 2: 문법 실전 시험 응시 영역
+  ========================================================= -->
+  <div id="grammar-quiz-view" class="hidden">
+    <!-- 2-1. 시험 설정 화면 -->
+    <form id="gq-setup-box" onsubmit="startGrammarQuiz(event)" style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px; padding:16px;">
+      <h3 style="margin:0 0 12px 0; color:#4c1d95;">문법 실전 시험 설정</h3>
+      <div class="row" style="margin-bottom:12px;">
+        <div>
+          <label>출제 범위 (특정 문법 또는 전체)</label>
+          <select id="gq-filter-grammar">
+            <option value="">전체 문법 혼합 출제</option>
+          </select>
+        </div>
+        <div>
+          <label>난이도 필터</label>
+          <select id="gq-filter-level">
+            <option value="">전체 난이도</option>
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+          </select>
+        </div>
+        <div>
+          <label>문항 수</label>
+          <input type="number" id="gq-count" value="10" min="1" max="50" required />
+        </div>
+        <div>
+          <label>제한 시간 (분)</label>
+          <input type="number" id="gq-mins" value="5" min="1" max="60" required />
+        </div>
+      </div>
+      <button type="submit" style="width:100%; background:#7c3aed; padding:11px; font-size:14px;">문법 시험 시작하기</button>
+    </form>
+
+    <!-- 2-2. 시험 풀이 화면 -->
+    <div id="gq-play-box" class="hidden">
+      <div style="position:sticky; top:0; z-index:15; background:#3b0764; color:#fff; padding:12px 16px; border-radius:8px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <strong style="font-size:15px;">문법 실전 테스트 진행 중</strong>
+          <div id="gq-progress" style="font-size:12px; color:#e9d5ff; margin-top:2px;">0 / 0 문항 선택 완료</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div style="text-align:right;">
+            <div style="font-size:11px; color:#d8b4fe;">남은 시간</div>
+            <div id="gq-timer" style="font-size:20px; font-weight:900; color:#fde047;">05:00</div>
+          </div>
+          <button type="button" style="background:#16a34a; padding:9px 14px;" onclick="finishGrammarQuiz(false)">제출 및 채점</button>
+          <button type="button" class="secondary" style="padding:9px 12px;" onclick="resetGrammarQuizSetup()">중단</button>
+        </div>
+      </div>
+
+      <div id="gq-questions-container"></div>
+    </div>
+
+    <!-- 2-3. 채점 결과 화면 -->
+    <div id="gq-result-box" class="hidden">
+      <div id="gq-result-summary" style="background:#f5f3ff; border:2px solid #a78bfa; border-radius:10px; padding:16px; text-align:center; margin-bottom:14px;"></div>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <button type="button" id="gq-res-all" onclick="renderGrammarQuizResults('ALL')">전체 문항 해설</button>
+        <button type="button" id="gq-res-wrong" class="secondary" onclick="renderGrammarQuizResults('WRONG')">틀린 문항만 보기</button>
+        <button type="button" style="margin-left:auto; background:#7c3aed;" onclick="resetGrammarQuizSetup()">새 시험 다시 보기</button>
+      </div>
+      <div id="gq-result-list"></div>
     </div>
   </div>
-
-  <div id="grammar-results"></div>
-  <div id="grammar-pagination"></div>
-
-    <div style="margin-top:24px;">
-        <div class="list-summary">
-            <h3 style="margin:0; color:#5b21b6;">저장된 말뭉치 목록 (한-인사전 ↔ 문법사전 연동)</h3>
-            <span id="grammar-corpus-total">전체 0개</span>
-        </div>
-        <div id="corpus-list"></div>
-        <div id="corpus-pagination"></div>
-    </div>
 </div>

@@ -1,24 +1,75 @@
 var loadedGrammarItems = [];
 var editingGrammarId = null;
 var currentGrammarPage = 1;
-var wordPickerTimer = null;
-var grammarPickerTimer = null;
-var pickedWordObj = null;
-var pickedGrammarObj = null;
+
+var gqQuestions = [];
+var gqUserSelections = {};
+var gqTimerInterval = null;
+var gqTotalSeconds = 300;
+var gqRemainingSeconds = 300;
+var gqLastGradedData = null;
 
 async function initGrammarModule() {
   editingGrammarId = null;
   currentGrammarPage = 1;
-  pickedWordObj = null;
-  pickedGrammarObj = null;
+  stopGrammarQuizTimer();
 
   const isAdmin = currentUser && currentUser.grade === "ADMIN";
-  document.getElementById("grammar-admin-area").classList.toggle("hidden", !isAdmin);
+  const adminArea = document.getElementById("grammar-admin-area");
+  if (adminArea) adminArea.classList.toggle("hidden", !isAdmin);
 
+  switchGrammarMainTab("DICT");
   await searchGrammar(null, 1);
-  await loadLinkedCorpusList();
+  await loadGrammarDropdownOptions();
+  if (isAdmin) {
+    await loadAdminGrammarQuizList();
+  }
 }
 
+function switchGrammarMainTab(tab) {
+  const isDict = tab === "DICT";
+  document.getElementById("grammar-dict-view").classList.toggle("hidden", !isDict);
+  document.getElementById("grammar-quiz-view").classList.toggle("hidden", isDict);
+
+  document.getElementById("g-tab-dict-btn").className = isDict ? "" : "secondary";
+  const qBtn = document.getElementById("g-tab-quiz-btn");
+  qBtn.className = !isDict ? "" : "secondary";
+  if (!isDict) qBtn.style.background = "#7c3aed";
+}
+
+function openQuizForSpecificGrammar(grammarId) {
+  switchGrammarMainTab("QUIZ");
+  resetGrammarQuizSetup();
+  const sel = document.getElementById("gq-filter-grammar");
+  if (sel) sel.value = grammarId || "";
+}
+
+async function loadGrammarDropdownOptions() {
+  const res = await fetch("/api/v1/modules/ko_grammar_dict/items?page=1&page_size=200", {
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) return;
+  const data = await res.json();
+  const items = data.items || [];
+
+  const adminSel = document.getElementById("gq-grammar-id");
+  if (adminSel) {
+    adminSel.innerHTML =
+      `<option value="">일반 문법 문제 (특정 문법 미지정)</option>` +
+      items.map(g => `<option value="${g.id}">[${g.level}] ${g.pattern} (${g.meaning_id})</option>`).join("");
+  }
+
+  const filterSel = document.getElementById("gq-filter-grammar");
+  if (filterSel) {
+    filterSel.innerHTML =
+      `<option value="">전체 문법 혼합 출제</option>` +
+      items.map(g => `<option value="${g.id}">[${g.level}] ${g.pattern} (${g.meaning_id})</option>`).join("");
+  }
+}
+
+/* =========================================================
+   1. 문법사전 목록 · 등록 · 수정 · 삭제
+========================================================= */
 function goGrammarPage(page) {
   searchGrammar(null, page);
   document.getElementById("grammar-title").scrollIntoView({ behavior: "smooth" });
@@ -44,7 +95,7 @@ async function searchGrammar(e, page = 1) {
   const totalInfo = document.getElementById("grammar-total-info");
 
   const res = await fetch(`/api/v1/modules/ko_grammar_dict/items?${params.toString()}`, {
-    headers: getAuthHeaders(false)
+    headers: getAuthHeaders(false),
   });
 
   if (!res.ok) {
@@ -68,46 +119,61 @@ async function searchGrammar(e, page = 1) {
   }
 
   const isAdmin = currentUser && currentUser.grade === "ADMIN";
-  container.innerHTML = loadedGrammarItems.map(g => `
-    <div class="word-card">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div>
-          <strong style="font-size:18px; color:#0f172a;">${g.pattern}</strong>
-          <span class="pos-badge">${g.level}</span>
-          <span style="margin-left:8px; font-size:15px; font-weight:600; color:#2563eb;">${g.meaning_id}</span>
+  container.innerHTML = loadedGrammarItems
+    .map(
+      g => `
+      <div class="word-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <strong style="font-size:18px; color:#0f172a;">${g.pattern}</strong>
+            <span class="pos-badge">${g.level}</span>
+            <span style="margin-left:8px; font-size:15px; font-weight:600; color:#2563eb;">${g.meaning_id}</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" style="padding:4px 9px; font-size:12px; background:#7c3aed;" onclick="openQuizForSpecificGrammar('${g.id}')">📝 문법 시험</button>
+            ${
+              isAdmin
+                ? `
+                  <button type="button" style="padding:4px 9px; font-size:12px;" onclick="startEditGrammarItem('${g.id}')">수정</button>
+                  <button type="button" class="danger" onclick="deleteGrammarItem('${g.id}')">삭제</button>
+                `
+                : ""
+            }
+          </div>
         </div>
-        ${isAdmin ? `
-          <div style="display:flex; gap:6px;">
-            <button style="padding:4px 9px; font-size:12px;" onclick="startEditGrammarItem('${g.id}')">수정</button>
-            <button class="danger" onclick="deleteGrammarItem('${g.id}')">삭제</button>
-          </div>` : ""}
+        ${g.usage_rule ? `<div style="font-size:13px; color:#475569; margin-top:6px;"><b>결합 규칙:</b> ${g.usage_rule}</div>` : ""}
+        ${
+          g.examples && g.examples.length
+            ? `<div style="margin-top:8px; padding:8px; background:#fff; border-radius:6px; font-size:13px;">
+                ${g.examples.map(ex => `<div>• <b>${ex.ko}</b><br/><span style="color:#64748b;">&nbsp;&nbsp;${ex.id}</span></div>`).join("")}
+              </div>`
+            : ""
+        }
+        <div style="margin-top:8px;">
+          ${(g.tags || []).map(t => `<span class="tag">#${t}</span>`).join("")}
+        </div>
       </div>
-      ${g.usage_rule ? `<div style="font-size:13px; color:#475569; margin-top:6px;"><b>결합 규칙:</b> ${g.usage_rule}</div>` : ""}
-      ${(g.examples && g.examples.length) ? `
-        <div style="margin-top:8px; padding:8px; background:#fff; border-radius:6px; font-size:13px;">
-          ${g.examples.map(ex => `<div>• <b>${ex.ko}</b><br/><span style="color:#64748b;">&nbsp;&nbsp;${ex.id}</span></div>`).join("")}
-        </div>` : ""}
-      <div style="margin-top:8px;">
-        ${(g.tags || []).map(t => `<span class="tag">#${t}</span>`).join("")}
-      </div>
-    </div>
-  `).join("");
+    `
+    )
+    .join("");
 
-  pagContainer.innerHTML = renderPaginationBar(data.page, data.total_pages, "goGrammarPage");
+  if (pagContainer && typeof renderPaginationBar === "function") {
+    pagContainer.innerHTML = renderPaginationBar(data.page, data.total_pages, "goGrammarPage");
+  }
 }
 
-function startEditGrammarItem(grammarId) {
-  const item = loadedGrammarItems.find(g => g.id === grammarId);
+function startEditGrammarItem(id) {
+  const item = loadedGrammarItems.find(g => g.id === id);
   if (!item) return;
 
-  editingGrammarId = grammarId;
-  document.getElementById("g-pattern").value = item.pattern;
-  document.getElementById("g-meaning").value = item.meaning_id;
+  editingGrammarId = id;
+  document.getElementById("g-pattern").value = item.pattern || "";
+  document.getElementById("g-meaning").value = item.meaning_id || "";
   document.getElementById("g-level").value = item.level || "초급";
   document.getElementById("g-rule").value = item.usage_rule || "";
   document.getElementById("g-tags").value = (item.tags || []).join(", ");
 
-  const firstEx = (item.examples && item.examples.length) ? item.examples[0] : null;
+  const firstEx = item.examples && item.examples.length ? item.examples[0] : null;
   document.getElementById("g-ex-ko").value = firstEx ? firstEx.ko : "";
   document.getElementById("g-ex-id").value = firstEx ? firstEx.id : "";
 
@@ -145,313 +211,315 @@ async function submitGrammarItem(e) {
       level: document.getElementById("g-level").value,
       usage_rule: document.getElementById("g-rule").value,
       tags: document.getElementById("g-tags").value.split(","),
-      examples: (exKo || exId) ? [{ ko: exKo, id: exId }] : []
-    })
+      examples: exKo || exId ? [{ ko: exKo, id: exId }] : [],
+    }),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(`저장 실패: ${data.detail || "오류"}`, true);
 
   const wasEditing = Boolean(editingGrammarId);
   cancelEditGrammarItem();
   showMsg(wasEditing ? "문법 항목이 수정되었습니다." : "새 문법 항목이 등록되었습니다.");
   await searchGrammar(null, currentGrammarPage);
+  await loadGrammarDropdownOptions();
 }
 
 async function deleteGrammarItem(id) {
+  if (!confirm("이 문법 항목을 삭제하시겠습니까?")) return;
   if (editingGrammarId === id) cancelEditGrammarItem();
   await fetch(`/api/v1/modules/ko_grammar_dict/items/${id}`, {
     method: "DELETE",
-    headers: getAuthHeaders(false)
+    headers: getAuthHeaders(false),
   });
   await searchGrammar(null, currentGrammarPage);
+  await loadGrammarDropdownOptions();
 }
 
-/* 실시간 자동완성 검색 피커 */
-function onSearchWordPicker(keyword) {
-  clearTimeout(wordPickerTimer);
-  const dropdown = document.getElementById("picker-word-dropdown");
-
-  wordPickerTimer = setTimeout(async () => {
-    const params = new URLSearchParams({ page: "1", page_size: "15" });
-    if (keyword && keyword.trim()) params.append("q", keyword.trim());
-
-    const res = await fetch(`/api/v1/modules/ko_id_dict/words?${params.toString()}`, {
-      headers: getAuthHeaders(false)
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    const words = data.items || [];
-
-    if (!words.length) {
-      dropdown.innerHTML = `<div class="picker-item" style="color:#94a3b8; cursor:default;">일치하는 단어가 없습니다.</div>`;
-    } else {
-      dropdown.innerHTML = words.map(w => `
-        <div class="picker-item" onclick='selectWordFromPicker(${JSON.stringify({ id: w.id, word_ko: w.word_ko, meaning_id: w.meaning_id, pos: w.pos })})'>
-          <span><b>${w.word_ko}</b> <small style="color:#64748b;">(${w.pos})</small></span>
-          <span style="color:#2563eb; font-weight:600;">${w.meaning_id}</span>
-        </div>
-      `).join("");
-    }
-    dropdown.classList.remove("hidden");
-  }, 220);
-}
-
-function selectWordFromPicker(wordObj) {
-  pickedWordObj = wordObj;
-  document.getElementById("selected-word-id").value = wordObj.id;
-  document.getElementById("selected-word-text").textContent = `${wordObj.word_ko} (${wordObj.meaning_id})`;
-  document.getElementById("selected-word-chip").classList.remove("hidden");
-  document.getElementById("picker-word-input").classList.add("hidden");
-  document.getElementById("picker-word-dropdown").classList.add("hidden");
-  autoFillCorpusNote();
-}
-
-function clearPickedWord() {
-  pickedWordObj = null;
-  document.getElementById("selected-word-id").value = "";
-  document.getElementById("selected-word-chip").classList.add("hidden");
-  const input = document.getElementById("picker-word-input");
-  input.value = "";
-  input.classList.remove("hidden");
-  input.focus();
-}
-
-function onSearchGrammarPicker(keyword) {
-  clearTimeout(grammarPickerTimer);
-  const dropdown = document.getElementById("picker-grammar-dropdown");
-
-  grammarPickerTimer = setTimeout(async () => {
-    const params = new URLSearchParams({ page: "1", page_size: "15" });
-    if (keyword && keyword.trim()) params.append("q", keyword.trim());
-
-    const res = await fetch(`/api/v1/modules/ko_grammar_dict/items?${params.toString()}`, {
-      headers: getAuthHeaders(false)
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    const items = data.items || [];
-
-    if (!items.length) {
-      dropdown.innerHTML = `<div class="picker-item" style="color:#94a3b8; cursor:default;">일치하는 문법이 없습니다.</div>`;
-    } else {
-      dropdown.innerHTML = items.map(g => `
-        <div class="picker-item" onclick='selectGrammarFromPicker(${JSON.stringify({ id: g.id, pattern: g.pattern, meaning_id: g.meaning_id, level: g.level })})'>
-          <span><b>${g.pattern}</b> <small style="color:#64748b;">[${g.level}]</small></span>
-          <span style="color:#7c3aed; font-weight:600;">${g.meaning_id}</span>
-        </div>
-      `).join("");
-    }
-    dropdown.classList.remove("hidden");
-  }, 220);
-}
-
-function selectGrammarFromPicker(gramObj) {
-  pickedGrammarObj = gramObj;
-  document.getElementById("selected-grammar-id").value = gramObj.id;
-  document.getElementById("selected-grammar-text").textContent = `${gramObj.pattern} (${gramObj.meaning_id})`;
-  document.getElementById("selected-grammar-chip").classList.remove("hidden");
-  document.getElementById("picker-grammar-input").classList.add("hidden");
-  document.getElementById("picker-grammar-dropdown").classList.add("hidden");
-  autoFillCorpusNote();
-}
-
-function clearPickedGrammar() {
-  pickedGrammarObj = null;
-  document.getElementById("selected-grammar-id").value = "";
-  document.getElementById("selected-grammar-chip").classList.add("hidden");
-  const input = document.getElementById("picker-grammar-input");
-  input.value = "";
-  input.classList.remove("hidden");
-  input.focus();
-}
-
-function autoFillCorpusNote() {
-  const noteInput = document.getElementById("corpus-note");
-  if (pickedWordObj && pickedGrammarObj && !noteInput.value.trim()) {
-    noteInput.value = `${pickedWordObj.word_ko} + ${pickedGrammarObj.pattern}`;
-  }
-}
-
-document.addEventListener("click", (e) => {
-  if (!e.target.closest(".picker-box")) {
-    const wd = document.getElementById("picker-word-dropdown");
-    const gd = document.getElementById("picker-grammar-dropdown");
-    if (wd) wd.classList.add("hidden");
-    if (gd) gd.classList.add("hidden");
-  }
-});
-
-async function createLinkedCorpus(e) {
+/* =========================================================
+   2. 관리자 문법 퀴즈 문항 등록 · 조회 · 삭제
+========================================================= */
+async function submitGrammarQuizItem(e) {
   e.preventDefault();
-  const dict_word_id = document.getElementById("selected-word-id").value;
-  const grammar_id = document.getElementById("selected-grammar-id").value;
-  if (!dict_word_id || !grammar_id) {
-    return showMsg("검색창에서 연결할 단어와 문법을 각각 클릭해 선택해 주세요.", true);
-  }
+  clearMsg();
 
-  const res = await fetch("/api/v1/modules/conn_dict_grammar/corpus", {
+  const payload = {
+    grammar_id: document.getElementById("gq-grammar-id").value || null,
+    level: document.getElementById("gq-level").value,
+    question_sentence: document.getElementById("gq-sentence").value.trim(),
+    correct_answer: document.getElementById("gq-correct").value.trim(),
+    translation_id: document.getElementById("gq-trans-id").value.trim(),
+    explanation: document.getElementById("gq-explanation").value.trim(),
+  };
+
+  const res = await fetch("/api/v1/modules/ko_grammar_dict/quizzes", {
     method: "POST",
     headers: getAuthHeaders(),
-    body: JSON.stringify({
-      dict_word_id,
-      grammar_id,
-      note: document.getElementById("corpus-note").value,
-      sentence_ko: document.getElementById("corpus-sent-ko").value,
-      sentence_id: document.getElementById("corpus-sent-id").value
-    })
-  });
-  const data = await res.json();
-  if (!res.ok) return showMsg(`말뭉치 저장 실패: ${data.detail || "오류"}`, true);
-
-  clearPickedWord();
-  clearPickedGrammar();
-  document.getElementById("corpus-note").value = "";
-  document.getElementById("corpus-sent-ko").value = "";
-  document.getElementById("corpus-sent-id").value = "";
-  showMsg("한-인사전 단어와 문법이 연결된 말뭉치가 저장되었습니다!");
-  await loadLinkedCorpusList();
-}
-
-var loadedGrammarCorpusList = [];
-var editingGrammarCorpusId = null;
-var currentGrammarCorpusPage = 1;
-
-function startEditLinkedCorpus(corpusId) {
-  const item = loadedGrammarCorpusList.find(c => c.id === corpusId);
-  if (!item) return;
-
-  editingGrammarCorpusId = corpusId;
-  const w = item.ko_id_dictionary || {};
-  const g = item.ko_grammar_dictionary || {};
-
-  selectWordFromPicker({
-    id: item.dict_word_id,
-    word_ko: w.word_ko || "선택된 단어",
-    meaning_id: w.meaning_id || "-"
-  });
-  selectGrammarFromPicker({
-    id: item.grammar_id,
-    pattern: g.pattern || "선택된 문법",
-    meaning_id: g.meaning_id || "-"
-  });
-
-  document.getElementById("corpus-note").value = item.note || "";
-  document.getElementById("corpus-sent-ko").value = item.sentence_ko || "";
-  document.getElementById("corpus-sent-id").value = item.sentence_id || "";
-
-  document.getElementById("corpus-form-title").textContent = "[연결 모듈] ② 말뭉치 수정 중";
-  document.getElementById("corpus-submit-btn").textContent = "수정 내용 저장";
-  document.getElementById("corpus-cancel-btn").classList.remove("hidden");
-  document.getElementById("grammar-corpus-box").scrollIntoView({ behavior: "smooth" });
-}
-
-function cancelEditLinkedCorpus() {
-  editingGrammarCorpusId = null;
-  clearPickedWord();
-  clearPickedGrammar();
-  document.getElementById("corpus-note").value = "";
-  document.getElementById("corpus-sent-ko").value = "";
-  document.getElementById("corpus-sent-id").value = "";
-  document.getElementById("corpus-form-title").textContent = "[연결 모듈] ② 한-인사전 단어 + 문법 검색 결합 말뭉치 저장";
-  document.getElementById("corpus-submit-btn").textContent = "말뭉치 연결 및 저장";
-  document.getElementById("corpus-cancel-btn").classList.add("hidden");
-}
-
-async function submitLinkedCorpus(e) {
-  e.preventDefault();
-  const dict_word_id = document.getElementById("selected-word-id").value;
-  const grammar_id = document.getElementById("selected-grammar-id").value;
-  if (!dict_word_id || !grammar_id) {
-    return showMsg("검색창에서 연결할 단어와 문법을 각각 클릭해 선택해 주세요.", true);
-  }
-
-  const url = editingGrammarCorpusId
-    ? `/api/v1/modules/conn_dict_grammar/corpus/${editingGrammarCorpusId}`
-    : "/api/v1/modules/conn_dict_grammar/corpus";
-  const method = editingGrammarCorpusId ? "PUT" : "POST";
-
-  const res = await fetch(url, {
-    method,
-    headers: getAuthHeaders(),
-    body: JSON.stringify({
-      dict_word_id,
-      grammar_id,
-      note: document.getElementById("corpus-note").value,
-      sentence_ko: document.getElementById("corpus-sent-ko").value,
-      sentence_id: document.getElementById("corpus-sent-id").value
-    })
+    body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) return showMsg(`말뭉치 저장 실패: ${data.detail || "오류"}`, true);
+  if (!res.ok) return showMsg(data.detail || "문법 퀴즈 등록 실패", true);
 
-  const wasEditing = Boolean(editingGrammarCorpusId);
-  cancelEditLinkedCorpus();
-  showMsg(wasEditing ? "말뭉치가 수정되었습니다." : "한-인사전 단어와 문법이 연결된 말뭉치가 저장되었습니다!");
-  await loadLinkedCorpusList(wasEditing ? currentGrammarCorpusPage : 1);
+  document.getElementById("gq-sentence").value = "";
+  document.getElementById("gq-correct").value = "";
+  document.getElementById("gq-trans-id").value = "";
+  document.getElementById("gq-explanation").value = "";
+  showMsg("문법 비교 시험 문항이 등록되었습니다!");
+  await loadAdminGrammarQuizList();
 }
 
-async function loadLinkedCorpusList(page = 1) {
-  currentGrammarCorpusPage = page;
-  const container = document.getElementById("corpus-list");
-  const pagContainer = document.getElementById("corpus-pagination");
-  const totalEl = document.getElementById("grammar-corpus-total");
+async function loadAdminGrammarQuizList() {
+  const container = document.getElementById("gq-admin-list");
+  if (!container) return;
 
-  const res = await fetch(`/api/v1/modules/conn_dict_grammar/corpus?page=${page}&page_size=10`, {
-    headers: getAuthHeaders(false)
+  const res = await fetch("/api/v1/modules/ko_grammar_dict/quizzes", {
+    headers: getAuthHeaders(false),
   });
-  if (!res.ok) {
-    if (totalEl) totalEl.textContent = "";
-    if (pagContainer) pagContainer.innerHTML = "";
-    container.innerHTML = `<p style="color:#64748b;">말뭉치 연결 모듈이 비활성화되었거나 접근 권한이 없습니다.</p>`;
+  const list = res.ok ? await res.json() : [];
+
+  if (!list.length) {
+    container.innerHTML = `<p style="font-size:12px; color:#6b21a8; margin:0;">아직 등록된 문법 시험 문항이 없습니다.</p>`;
     return;
   }
 
-  const data = await res.json();
-  loadedGrammarCorpusList = data.items || [];
-  if (totalEl) totalEl.innerHTML = `전체 <b>${data.total}</b>개 (${data.page} / ${data.total_pages} 페이지)`;
-
-  if (!loadedGrammarCorpusList.length) {
-    if (pagContainer) pagContainer.innerHTML = "";
-    container.innerHTML = `<p style="color:#64748b; font-size:13px;">아직 연결되어 저장된 말뭉치가 없습니다.</p>`;
-    return;
-  }
-
-  const isAdmin = currentUser && currentUser.grade === "ADMIN";
-  container.innerHTML = loadedGrammarCorpusList.map(c => {
-    const w = c.ko_id_dictionary || {};
-    const g = c.ko_grammar_dictionary || {};
-    return `
-      <div class="word-card" style="background:#faf5ff; border-color:#e9d5ff;">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <div>
-            <span class="tag" style="background:#dbeafe; color:#1e40af;">단어: ${w.word_ko || "-"} (${w.meaning_id || "-"})</span>
-            <span class="tag" style="background:#f3e8ff; color:#6b21a8;">문법: ${g.pattern || "-"} (${g.meaning_id || "-"})</span>
-            ${c.note ? `<small style="color:#64748b; margin-left:6px;">[${c.note}]</small>` : ""}
+  container.innerHTML =
+    `<div style="font-size:12px; font-weight:700; color:#5b21b6; margin-bottom:6px;">등록된 문법 시험 문항 (${list.length}개)</div>` +
+    list
+      .map(item => {
+        const gram = item.ko_grammar_dictionary;
+        return `
+          <div style="background:#fff; border:1px solid #ddd6fe; border-radius:6px; padding:8px 10px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div style="font-size:13px;">
+              <span class="pos-badge">${item.level}</span>
+              ${gram ? `<span class="tag" style="background:#ede9fe; color:#5b21b6;">${gram.pattern}</span>` : ""}
+              <strong>${item.question_sentence}</strong>
+              <span style="color:#15803d; font-weight:700; margin-left:6px;">✔ 정답: ${item.correct_answer}</span>
+            </div>
+            <button type="button" class="danger" style="padding:3px 8px; font-size:11px;" onclick="deleteGrammarQuizItem('${item.id}')">삭제</button>
           </div>
-          ${isAdmin ? `
-            <div style="display:flex; gap:6px;">
-              <button style="padding:4px 9px; font-size:12px;" onclick="startEditLinkedCorpus('${c.id}')">수정</button>
-              <button class="danger" onclick="deleteLinkedCorpus('${c.id}')">삭제</button>
-            </div>` : ""}
+        `;
+      })
+      .join("");
+}
+
+async function deleteGrammarQuizItem(quizId) {
+  if (!confirm("이 문법 시험 문항을 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/ko_grammar_dict/quizzes/${quizId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) return showMsg("삭제 실패", true);
+  await loadAdminGrammarQuizList();
+}
+
+/* =========================================================
+   3. 학생용 문법 시험 응시 · 타이머 · 채점
+========================================================= */
+function stopGrammarQuizTimer() {
+  if (gqTimerInterval) {
+    clearInterval(gqTimerInterval);
+    gqTimerInterval = null;
+  }
+}
+
+function resetGrammarQuizSetup() {
+  stopGrammarQuizTimer();
+  document.getElementById("gq-setup-box").classList.remove("hidden");
+  document.getElementById("gq-play-box").classList.add("hidden");
+  document.getElementById("gq-result-box").classList.add("hidden");
+}
+
+async function startGrammarQuiz(e) {
+  e.preventDefault();
+  clearMsg();
+
+  const question_count = parseInt(document.getElementById("gq-count").value, 10) || 10;
+  const mins = parseInt(document.getElementById("gq-mins").value, 10) || 5;
+  const time_limit_seconds = mins * 60;
+  const level = document.getElementById("gq-filter-level").value || null;
+  const grammar_id = document.getElementById("gq-filter-grammar").value || null;
+
+  const res = await fetch("/api/v1/modules/ko_grammar_dict/quiz/generate", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ question_count, time_limit_seconds, level, grammar_id }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(data.detail || "문법 시험을 생성할 수 없습니다.", true);
+
+  gqQuestions = data.questions || [];
+  gqUserSelections = {};
+  gqTotalSeconds = data.time_limit_seconds;
+  gqRemainingSeconds = data.time_limit_seconds;
+
+  document.getElementById("gq-setup-box").classList.add("hidden");
+  document.getElementById("gq-result-box").classList.add("hidden");
+  document.getElementById("gq-play-box").classList.remove("hidden");
+
+  renderGrammarQuizQuestions();
+  updateGrammarQuizProgress();
+  startGrammarQuizCountdown();
+}
+
+function renderInlineSentenceWithChoices(q) {
+  const selected = gqUserSelections[q.question_no] || "";
+  const buttonsHtml = q.options
+    .map(opt => {
+      const isSelected = selected === opt;
+      return `<button
+        type="button"
+        onclick='selectGrammarOption(${q.question_no}, ${JSON.stringify(opt)})'
+        style="display:inline-block; margin:0 3px; padding:4px 12px; border-radius:6px; font-size:16px; font-weight:800; cursor:pointer; border:2px solid ${
+          isSelected ? "#7c3aed" : "#94a3b8"
+        }; background:${isSelected ? "#7c3aed" : "#f8fafc"}; color:${isSelected ? "#fff" : "#1e293b"};"
+      >${opt}</button>`;
+    })
+    .join("<span style='color:#94a3b8; font-weight:700;'> / </span>");
+
+  // 문장 내 (에/에서) 괄호 위치를 인라인 선택 버튼 그룹으로 치환
+  const parenRegex = /\([^()]+?\/[^()]+?\)/;
+  if (parenRegex.test(q.question_sentence)) {
+    return q.question_sentence.replace(
+      parenRegex,
+      `<span style="display:inline-flex; align-items:center; background:#f3e8ff; padding:3px 6px; border-radius:8px; margin:0 4px;">${buttonsHtml}</span>`
+    );
+  }
+
+  // 괄호가 없는 문장일 경우 문장 아래에 보기 버튼 배치
+  return `${q.question_sentence}<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">${buttonsHtml}</div>`;
+}
+
+function renderGrammarQuizQuestions() {
+  const container = document.getElementById("gq-questions-container");
+  container.innerHTML = gqQuestions
+    .map(
+      q => `
+      <div class="word-card" style="background:#fff; margin-bottom:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <div>
+            <span class="tag" style="background:#4c1d95; color:#fff;">문제 ${q.question_no}</span>
+            <span class="pos-badge">${q.level}</span>
+            ${q.grammar_pattern ? `<span class="tag" style="background:#ede9fe; color:#5b21b6;">힌트: ${q.grammar_meaning}</span>` : ""}
+          </div>
+          <small style="color:#64748b;">알맞은 표현을 클릭하세요</small>
         </div>
-        <div style="margin-top:8px; font-size:14px;">
-          <b>${c.sentence_ko}</b><br/>
-          <span style="color:#475569; font-size:13px;">${c.sentence_id}</span>
+
+        <div style="font-size:19px; font-weight:700; color:#0f172a; line-height:1.9; margin:6px 0;">
+          ${renderInlineSentenceWithChoices(q)}
+        </div>
+
+        ${
+          q.translation_id
+            ? `<div style="font-size:13px; color:#64748b; margin-top:4px;">뜻: ${q.translation_id}</div>`
+            : ""
+        }
+      </div>
+    `
+    )
+    .join("");
+}
+
+function selectGrammarOption(questionNo, optionText) {
+  gqUserSelections[questionNo] = optionText;
+  renderGrammarQuizQuestions();
+  updateGrammarQuizProgress();
+}
+
+function updateGrammarQuizProgress() {
+  const answered = Object.keys(gqUserSelections).length;
+  const el = document.getElementById("gq-progress");
+  if (el) el.textContent = `${answered} / ${gqQuestions.length} 문항 선택 완료`;
+}
+
+function startGrammarQuizCountdown() {
+  stopGrammarQuizTimer();
+  const timerEl = document.getElementById("gq-timer");
+
+  const tick = () => {
+    const m = String(Math.floor(gqRemainingSeconds / 60)).padStart(2, "0");
+    const s = String(gqRemainingSeconds % 60).padStart(2, "0");
+    if (timerEl) timerEl.textContent = `${m}:${s}`;
+
+    if (gqRemainingSeconds <= 0) {
+      stopGrammarQuizTimer();
+      finishGrammarQuiz(true);
+      return;
+    }
+    gqRemainingSeconds -= 1;
+  };
+  tick();
+  gqTimerInterval = setInterval(tick, 1000);
+}
+
+async function finishGrammarQuiz(isTimeout) {
+  stopGrammarQuizTimer();
+  if (isTimeout) showMsg("제한 시간이 종료되어 자동 채점합니다.", true);
+
+  const elapsed_seconds = Math.max(0, gqTotalSeconds - gqRemainingSeconds);
+  const answers = gqQuestions.map(q => ({
+    quiz_id: q.quiz_id,
+    question_no: q.question_no,
+    selected_answer: gqUserSelections[q.question_no] || null,
+  }));
+
+  const res = await fetch("/api/v1/modules/ko_grammar_dict/quiz/grade", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ elapsed_seconds, answers }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(data.detail || "채점 오류", true);
+
+  gqLastGradedData = data;
+  document.getElementById("gq-play-box").classList.add("hidden");
+  document.getElementById("gq-result-box").classList.remove("hidden");
+
+  document.getElementById("gq-result-summary").innerHTML = `
+    <div style="font-size:14px; color:#5b21b6; font-weight:700;">문법 실전 시험 채점 결과</div>
+    <div style="font-size:34px; font-weight:900; color:#4c1d95; margin:6px 0;">${data.score}점</div>
+    <div style="font-size:13px; color:#334155;">
+      정답 <b>${data.correct_count}</b>개 / 오답 <b>${data.wrong_count}</b>개 (총 ${data.total_questions}문항 · 소요시간 ${data.elapsed_seconds}초)
+    </div>
+  `;
+
+  renderGrammarQuizResults("ALL");
+}
+
+function renderGrammarQuizResults(filterMode) {
+  if (!gqLastGradedData) return;
+  document.getElementById("gq-res-all").className = filterMode === "ALL" ? "" : "secondary";
+  document.getElementById("gq-res-wrong").className = filterMode === "WRONG" ? "" : "secondary";
+
+  const items =
+    filterMode === "WRONG"
+      ? gqLastGradedData.results.filter(r => !r.is_correct)
+      : gqLastGradedData.results;
+
+  const container = document.getElementById("gq-result-list");
+  if (!items.length) {
+    container.innerHTML = `<p style="text-align:center; color:#15803d; padding:16px;">틀린 문항이 없습니다! 완벽합니다.</p>`;
+    return;
+  }
+
+  container.innerHTML = items
+    .map(
+      r => `
+      <div class="word-card" style="background:${r.is_correct ? "#f0fdf4" : "#fef2f2"}; border-color:${r.is_correct ? "#bbf7d0" : "#fecaca"};">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <div>
+            <span class="tag" style="background:${r.is_correct ? "#16a34a" : "#dc2626"}; color:#fff;">
+              문제 ${r.question_no} · ${r.is_correct ? "정답 (O)" : "오답 (X)"}
+            </span>
+            ${r.grammar_pattern ? `<span class="pos-badge">${r.grammar_pattern}</span>` : ""}
+          </div>
+        </div>
+        <div style="font-size:16px; font-weight:700; color:#0f172a; margin-bottom:6px;">${r.completed_sentence}</div>
+        <div style="font-size:13px; line-height:1.7;">
+          <div><b>내가 선택한 답:</b> <span style="color:${r.is_correct ? "#166534" : "#b91c1c"}; font-weight:700;">${r.user_answer}</span></div>
+          ${!r.is_correct ? `<div><b>정답:</b> <span style="color:#15803d; font-weight:800;">${r.correct_answer}</span></div>` : ""}
+          ${r.explanation ? `<div style="margin-top:6px; padding:8px; background:#fff; border-radius:6px; color:#334155;"><b>해설:</b> ${r.explanation}</div>` : ""}
         </div>
       </div>
-    `;
-  }).join("");
-
-  if (pagContainer) {
-    pagContainer.innerHTML = renderPaginationBar(data.page, data.total_pages, "loadLinkedCorpusList");
-  }
-}
-
-async function deleteLinkedCorpus(id) {
-  if (editingGrammarCorpusId === id) cancelEditLinkedCorpus();
-  await fetch(`/api/v1/modules/conn_dict_grammar/corpus/${id}`, {
-    method: "DELETE",
-    headers: getAuthHeaders(false)
-  });
-  await loadLinkedCorpusList(currentGrammarCorpusPage);
+    `
+    )
+    .join("");
 }
