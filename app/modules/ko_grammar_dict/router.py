@@ -12,6 +12,7 @@ from app.modules.ko_grammar_dict.schemas import (
     PaginatedGrammarResponse,
     GrammarQuizCreateRequest,
     GrammarQuizGenerateRequest,
+    GrammarQuizRetryRequest,
     GrammarQuizGradeRequest,
 )
 
@@ -23,13 +24,31 @@ def _extract_options_from_sentence(sentence: str, explicit_options: List[str]) -
     if len(cleaned) >= 2:
         return cleaned
 
-    # 문장 내 (에/에서) 또는 (으려고/려고) 패턴에서 보기 자동 추출
     match = re.search(r"\(([^()]+/[^()]+)\)", sentence)
     if match:
         parsed = [part.strip() for part in match.group(1).split("/") if part.strip()]
         if len(parsed) >= 2:
             return parsed
     return cleaned
+
+
+def _format_quiz_questions(rows: List[dict]) -> List[dict]:
+    questions = []
+    for idx, row in enumerate(rows, start=1):
+        opts = list(row.get("options") or [])
+        random.shuffle(opts)
+        gram = row.get("ko_grammar_dictionary") or {}
+        questions.append({
+            "question_no": idx,
+            "quiz_id": str(row["id"]),
+            "question_sentence": row["question_sentence"],
+            "options": opts,
+            "translation_id": row.get("translation_id", ""),
+            "level": row.get("level", "초급"),
+            "grammar_pattern": gram.get("pattern", ""),
+            "grammar_meaning": gram.get("meaning_id", ""),
+        })
+    return questions
 
 
 ### 1. 문법사전 CRUD
@@ -119,7 +138,7 @@ def delete_grammar(grammar_uuid: str, admin: dict = Depends(require_admin)):
     return {"message": "문법 항목이 삭제되었습니다."}
 
 
-### 2. 문법 시험(퀴즈) 문항 관리 & 출제/채점
+### 2. 문법 시험(퀴즈) 문항 관리 & 출제/재시험/채점
 @router.get("/quizzes")
 def list_grammar_quizzes(
     grammar_id: Optional[str] = Query(None),
@@ -207,26 +226,47 @@ def generate_grammar_quiz_session(
         )
 
     picked = random.sample(pool, min(req.question_count, len(pool)))
-    questions = []
-    for idx, row in enumerate(picked, start=1):
-        opts = list(row.get("options") or [])
-        random.shuffle(opts)
-        gram = row.get("ko_grammar_dictionary") or {}
-        questions.append({
-            "question_no": idx,
-            "quiz_id": str(row["id"]),
-            "question_sentence": row["question_sentence"],
-            "options": opts,
-            "translation_id": row.get("translation_id", ""),
-            "level": row.get("level", "초급"),
-            "grammar_pattern": gram.get("pattern", ""),
-            "grammar_meaning": gram.get("meaning_id", ""),
-        })
+    questions = _format_quiz_questions(picked)
 
     return {
         "total_available": len(pool),
         "question_count": len(questions),
         "time_limit_seconds": req.time_limit_seconds,
+        "round_no": 1,
+        "attempt_mode": "NEW",
+        "questions": questions,
+    }
+
+
+@router.post("/quiz/retry")
+def retry_grammar_quiz_session(
+    req: GrammarQuizRetryRequest,
+    user: Optional[dict] = Depends(require_module_access("ko_grammar_dict")),
+):
+    unique_ids = list(dict.fromkeys([qid for qid in req.quiz_ids if qid]))
+    if not unique_ids:
+        raise HTTPException(status_code=400, detail="다시 출제할 문항이 없습니다.")
+
+    res = (
+        supabase.table("ko_grammar_quizzes")
+        .select("*, ko_grammar_dictionary(id, pattern, meaning_id, usage_rule)")
+        .in_("id", unique_ids)
+        .execute()
+    )
+    rows = res.data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="다시 출제할 문항을 DB에서 찾을 수 없습니다.")
+
+    random.shuffle(rows)
+    questions = _format_quiz_questions(rows)
+    time_limit = req.time_limit_seconds if req.time_limit_seconds else max(30, len(questions) * 30)
+
+    return {
+        "total_available": len(questions),
+        "question_count": len(questions),
+        "time_limit_seconds": time_limit,
+        "round_no": req.round_no,
+        "attempt_mode": req.retry_mode,
         "questions": questions,
     }
 
@@ -261,7 +301,6 @@ def grade_grammar_quiz_session(
             correct_count += 1
 
         gram = q_row.get("ko_grammar_dictionary") or {}
-        # 괄호 부분을 정답으로 치환한 완성 문장 생성
         completed_sentence = re.sub(
             r"\([^()]+/[^()]+\)",
             f"[{correct_ans}]",
@@ -285,6 +324,8 @@ def grade_grammar_quiz_session(
     total = len(results)
     score = round((correct_count / total) * 100) if total else 0
     return {
+        "round_no": req.round_no,
+        "attempt_mode": req.attempt_mode,
         "total_questions": total,
         "correct_count": correct_count,
         "wrong_count": total - correct_count,

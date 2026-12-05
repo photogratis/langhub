@@ -7,7 +7,15 @@ var gqUserSelections = {};
 var gqTimerInterval = null;
 var gqTotalSeconds = 300;
 var gqRemainingSeconds = 300;
+var gqCurrentRoundNo = 1;
+var gqCurrentAttemptMode = "NEW";
 var gqLastGradedData = null;
+
+function getGrammarAttemptModeLabel(mode) {
+  if (mode === "RETRY_WRONG") return "틀린 문항 다시보기";
+  if (mode === "RETRY_ALL") return "전체 다시보기";
+  return "본시험";
+}
 
 async function initGrammarModule() {
   editingGrammarId = null;
@@ -312,7 +320,7 @@ async function deleteGrammarQuizItem(quizId) {
 }
 
 /* =========================================================
-   3. 학생용 문법 시험 응시 · 타이머 · 채점
+   3. 학생용 문법 시험 응시 · 타이머 · 채점 · 오답 다시풀기
 ========================================================= */
 function stopGrammarQuizTimer() {
   if (gqTimerInterval) {
@@ -323,9 +331,39 @@ function stopGrammarQuizTimer() {
 
 function resetGrammarQuizSetup() {
   stopGrammarQuizTimer();
+  gqCurrentRoundNo = 1;
+  gqCurrentAttemptMode = "NEW";
   document.getElementById("gq-setup-box").classList.remove("hidden");
   document.getElementById("gq-play-box").classList.add("hidden");
   document.getElementById("gq-result-box").classList.add("hidden");
+}
+
+function _launchLoadedGrammarQuizSession(data) {
+  gqQuestions = data.questions || [];
+  gqUserSelections = {};
+  gqTotalSeconds = data.time_limit_seconds || 300;
+  gqRemainingSeconds = gqTotalSeconds;
+  gqCurrentRoundNo = data.round_no || 1;
+  gqCurrentAttemptMode = data.attempt_mode || "NEW";
+
+  const badgeEl = document.getElementById("gq-round-badge");
+  if (badgeEl) {
+    badgeEl.textContent = `${gqCurrentRoundNo}회차 · ${getGrammarAttemptModeLabel(gqCurrentAttemptMode)}`;
+    badgeEl.style.background =
+      gqCurrentAttemptMode === "RETRY_WRONG"
+        ? "#d97706"
+        : gqCurrentAttemptMode === "RETRY_ALL"
+        ? "#7c3aed"
+        : "#2563eb";
+  }
+
+  document.getElementById("gq-setup-box").classList.add("hidden");
+  document.getElementById("gq-result-box").classList.add("hidden");
+  document.getElementById("gq-play-box").classList.remove("hidden");
+
+  renderGrammarQuizQuestions();
+  updateGrammarQuizProgress();
+  startGrammarQuizCountdown();
 }
 
 async function startGrammarQuiz(e) {
@@ -346,18 +384,38 @@ async function startGrammarQuiz(e) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "문법 시험을 생성할 수 없습니다.", true);
 
-  gqQuestions = data.questions || [];
-  gqUserSelections = {};
-  gqTotalSeconds = data.time_limit_seconds;
-  gqRemainingSeconds = data.time_limit_seconds;
+  _launchLoadedGrammarQuizSession(data);
+}
 
-  document.getElementById("gq-setup-box").classList.add("hidden");
-  document.getElementById("gq-result-box").classList.add("hidden");
-  document.getElementById("gq-play-box").classList.remove("hidden");
+async function retryGrammarQuiz(retryMode) {
+  if (!gqLastGradedData || !Array.isArray(gqLastGradedData.results)) return;
+  clearMsg();
 
-  renderGrammarQuizQuestions();
-  updateGrammarQuizProgress();
-  startGrammarQuizCountdown();
+  const targetRows =
+    retryMode === "RETRY_WRONG"
+      ? gqLastGradedData.results.filter(r => !r.is_correct)
+      : gqLastGradedData.results;
+
+  const quizIds = targetRows.map(r => r.quiz_id).filter(Boolean);
+  if (!quizIds.length) {
+    return showMsg("다시 풀 문항이 없습니다.", true);
+  }
+
+  const nextRoundNo = (gqLastGradedData.round_no || 1) + 1;
+  const res = await fetch("/api/v1/modules/ko_grammar_dict/quiz/retry", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
+      quiz_ids: quizIds,
+      retry_mode: retryMode,
+      round_no: nextRoundNo,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(data.detail || "재시험을 생성할 수 없습니다.", true);
+
+  _launchLoadedGrammarQuizSession(data);
+  document.getElementById("grammar-title").scrollIntoView({ behavior: "smooth" });
 }
 
 function renderInlineSentenceWithChoices(q) {
@@ -375,7 +433,6 @@ function renderInlineSentenceWithChoices(q) {
     })
     .join("<span style='color:#94a3b8; font-weight:700;'> / </span>");
 
-  // 문장 내 (에/에서) 괄호 위치를 인라인 선택 버튼 그룹으로 치환
   const parenRegex = /\([^()]+?\/[^()]+?\)/;
   if (parenRegex.test(q.question_sentence)) {
     return q.question_sentence.replace(
@@ -384,7 +441,6 @@ function renderInlineSentenceWithChoices(q) {
     );
   }
 
-  // 괄호가 없는 문장일 경우 문장 아래에 보기 버튼 배치
   return `${q.question_sentence}<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">${buttonsHtml}</div>`;
 }
 
@@ -451,6 +507,13 @@ function startGrammarQuizCountdown() {
 }
 
 async function finishGrammarQuiz(isTimeout) {
+  if (!isTimeout) {
+    const unanswered = gqQuestions.filter(q => !gqUserSelections[q.question_no]).length;
+    if (unanswered > 0 && !confirm(`아직 선택하지 않은 문항이 ${unanswered}개 있습니다. 제출하시겠습니까?`)) {
+      return;
+    }
+  }
+
   stopGrammarQuizTimer();
   if (isTimeout) showMsg("제한 시간이 종료되어 자동 채점합니다.", true);
 
@@ -464,7 +527,12 @@ async function finishGrammarQuiz(isTimeout) {
   const res = await fetch("/api/v1/modules/ko_grammar_dict/quiz/grade", {
     method: "POST",
     headers: getAuthHeaders(),
-    body: JSON.stringify({ elapsed_seconds, answers }),
+    body: JSON.stringify({
+      elapsed_seconds,
+      round_no: gqCurrentRoundNo,
+      attempt_mode: gqCurrentAttemptMode,
+      answers,
+    }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "채점 오류", true);
@@ -473,13 +541,37 @@ async function finishGrammarQuiz(isTimeout) {
   document.getElementById("gq-play-box").classList.add("hidden");
   document.getElementById("gq-result-box").classList.remove("hidden");
 
+  const roundLabel = `${data.round_no || 1}회차 (${getGrammarAttemptModeLabel(data.attempt_mode)})`;
   document.getElementById("gq-result-summary").innerHTML = `
-    <div style="font-size:14px; color:#5b21b6; font-weight:700;">문법 실전 시험 채점 결과</div>
-    <div style="font-size:34px; font-weight:900; color:#4c1d95; margin:6px 0;">${data.score}점</div>
-    <div style="font-size:13px; color:#334155;">
-      정답 <b>${data.correct_count}</b>개 / 오답 <b>${data.wrong_count}</b>개 (총 ${data.total_questions}문항 · 소요시간 ${data.elapsed_seconds}초)
+    <div style="font-size:14px; color:#5b21b6; font-weight:700;">문법 실전 시험 · [${roundLabel}] 채점 결과</div>
+    <div style="font-size:36px; font-weight:900; color:#4c1d95; margin:6px 0;">${data.score}점</div>
+    <div style="font-size:13.5px; color:#334155;">
+      총 <b>${data.total_questions}</b>문항 중
+      <span style="color:#16a34a; font-weight:700;">정답 ${data.correct_count}개</span> /
+      <span style="color:#dc2626; font-weight:700;">오답 ${data.wrong_count}개</span>
+      &nbsp;|&nbsp; 소요 시간: <b>${data.elapsed_seconds}초</b>
     </div>
   `;
+
+  const nextRound = (data.round_no || 1) + 1;
+  const actionsEl = document.getElementById("gq-result-actions");
+  if (actionsEl) {
+    actionsEl.innerHTML = `
+      ${
+        data.wrong_count > 0
+          ? `<button type="button" style="flex:1; background:#d97706; padding:11px;" onclick="retryGrammarQuiz('RETRY_WRONG')">
+              틀린 문항만 다시 시험보기 (${data.wrong_count}문항 · ${nextRound}회차)
+            </button>`
+          : ""
+      }
+      <button type="button" style="flex:1; background:#7c3aed; padding:11px;" onclick="retryGrammarQuiz('RETRY_ALL')">
+        전체 시험 다시보기 (${data.total_questions}문항 · ${nextRound}회차)
+      </button>
+      <button type="button" class="secondary" style="padding:11px 16px;" onclick="resetGrammarQuizSetup()">
+        새 시험 응시하기
+      </button>
+    `;
+  }
 
   renderGrammarQuizResults("ALL");
 }
@@ -496,7 +588,7 @@ function renderGrammarQuizResults(filterMode) {
 
   const container = document.getElementById("gq-result-list");
   if (!items.length) {
-    container.innerHTML = `<p style="text-align:center; color:#15803d; padding:16px;">틀린 문항이 없습니다! 완벽합니다.</p>`;
+    container.innerHTML = `<p style="text-align:center; color:#15803d; font-weight:700; padding:16px;">틀린 문항이 없습니다! 완벽합니다.</p>`;
     return;
   }
 
@@ -513,6 +605,7 @@ function renderGrammarQuizResults(filterMode) {
           </div>
         </div>
         <div style="font-size:16px; font-weight:700; color:#0f172a; margin-bottom:6px;">${r.completed_sentence}</div>
+        ${r.translation_id ? `<div style="font-size:12.5px; color:#64748b; margin-bottom:6px;">뜻: ${r.translation_id}</div>` : ""}
         <div style="font-size:13px; line-height:1.7;">
           <div><b>내가 선택한 답:</b> <span style="color:${r.is_correct ? "#166534" : "#b91c1c"}; font-weight:700;">${r.user_answer}</span></div>
           ${!r.is_correct ? `<div><b>정답:</b> <span style="color:#15803d; font-weight:800;">${r.correct_answer}</span></div>` : ""}

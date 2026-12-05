@@ -155,8 +155,9 @@
     <div id="gq-play-box" class="hidden">
       <div style="position:sticky; top:0; z-index:15; background:#3b0764; color:#fff; padding:12px 16px; border-radius:8px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
-          <strong style="font-size:15px;">문법 실전 테스트 진행 중</strong>
-          <div id="gq-progress" style="font-size:12px; color:#e9d5ff; margin-top:2px;">0 / 0 문항 선택 완료</div>
+          <span id="gq-round-badge" class="tag" style="background:#7c3aed; color:#fff;">1회차 · 본시험</span>
+          <strong style="font-size:15px; margin-left:6px;">문법 실전 테스트 진행 중</strong>
+          <div id="gq-progress" style="font-size:12px; color:#e9d5ff; margin-top:4px;">0 / 0 문항 선택 완료</div>
         </div>
         <div style="display:flex; align-items:center; gap:12px;">
           <div style="text-align:right;">
@@ -173,11 +174,14 @@
 
     <!-- 2-3. 채점 결과 화면 -->
     <div id="gq-result-box" class="hidden">
-      <div id="gq-result-summary" style="background:#f5f3ff; border:2px solid #a78bfa; border-radius:10px; padding:16px; text-align:center; margin-bottom:14px;"></div>
+      <div id="gq-result-summary" style="background:#f5f3ff; border:2px solid #a78bfa; border-radius:10px; padding:16px; text-align:center; margin-bottom:12px;"></div>
+
+      <!-- 오답 다시보기 / 전체 다시보기 / 새 시험 보기 액션 버튼 영역 -->
+      <div id="gq-result-actions" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;"></div>
+
       <div style="display:flex; gap:8px; margin-bottom:12px;">
         <button type="button" id="gq-res-all" onclick="renderGrammarQuizResults('ALL')">전체 문항 해설</button>
         <button type="button" id="gq-res-wrong" class="secondary" onclick="renderGrammarQuizResults('WRONG')">틀린 문항만 보기</button>
-        <button type="button" style="margin-left:auto; background:#7c3aed;" onclick="resetGrammarQuizSetup()">새 시험 다시 보기</button>
       </div>
       <div id="gq-result-list"></div>
     </div>

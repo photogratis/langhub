@@ -55,6 +55,13 @@ class GrammarQuizGenerateRequest(BaseModel):
     grammar_id: Optional[str] = Field(None, description="특정 문법만 집중 시험 시 UUID")
 
 
+class GrammarQuizRetryRequest(BaseModel):
+    quiz_ids: List[str] = Field(..., min_length=1, description="다시 출제할 문항 UUID 목록")
+    retry_mode: str = Field("RETRY_WRONG", description="RETRY_WRONG | RETRY_ALL")
+    round_no: int = Field(2, ge=2, description="다음 회차 번호")
+    time_limit_seconds: Optional[int] = Field(None, ge=10, le=3600)
+
+
 class GrammarQuizAnswerItem(BaseModel):
     quiz_id: str
     question_no: int
@@ -63,4 +70,6 @@ class GrammarQuizAnswerItem(BaseModel):
 
 class GrammarQuizGradeRequest(BaseModel):
     elapsed_seconds: int = Field(0, ge=0)
+    round_no: int = Field(1, ge=1)
+    attempt_mode: str = Field("NEW", description="NEW | RETRY_WRONG | RETRY_ALL")
     answers: List[GrammarQuizAnswerItem]
