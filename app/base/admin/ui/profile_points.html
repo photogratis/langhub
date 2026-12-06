@@ -1,0 +1,54 @@
+<div style="margin-top:18px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+    <h4 style="margin:0; font-size:16px;">💰 내 포인트 지갑 & 이용 내역</h4>
+    <button type="button" class="secondary" style="padding:5px 12px; font-size:12.5px;" onclick="loadMyProfilePoints()">
+      🔄 잔액·내역 새로고침
+    </button>
+  </div>
+
+  <!-- 3종 포인트 잔액 요약 카드 -->
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:16px;">
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
+      <div style="font-size:12px; color:#64748b;">총 보유 포인트</div>
+      <div id="my-pt-total" style="font-size:20px; font-weight:800; color:#0f172a; margin-top:4px;">0 P</div>
+    </div>
+    <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px;">
+      <div style="font-size:12px; color:#1d4ed8;">무료 포인트 (FREE · 출금불가)</div>
+      <div id="my-pt-free" style="font-size:20px; font-weight:800; color:#1e40af; margin-top:4px;">0 P</div>
+    </div>
+    <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:12px;">
+      <div style="font-size:12px; color:#15803d;">캐시 포인트 (CASH · 출금가능)</div>
+      <div id="my-pt-cash" style="font-size:20px; font-weight:800; color:#166534; margin-top:4px;">0 P</div>
+    </div>
+  </div>
+
+  <!-- 필터 및 내역 테이블 -->
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+    <span style="font-size:13px; font-weight:700; color:#334155;">📜 최근 포인트 변동 내역</span>
+    <select id="my-pt-filter" onchange="loadMyProfilePoints()" style="width:auto; padding:5px 10px; font-size:12.5px;">
+      <option value="ALL">전체 내역</option>
+      <option value="FREE">무료 포인트(FREE) 변동만</option>
+      <option value="CASH">캐시 포인트(CASH) 변동만</option>
+    </select>
+  </div>
+
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:18%;">일시</th>
+          <th style="width:12%;">구분</th>
+          <th style="width:15%;">무료(FREE) 변동</th>
+          <th style="width:15%;">캐시(CASH) 변동</th>
+          <th style="width:15%;">거래 후 잔액</th>
+          <th style="width:25%;">사유 / 상세</th>
+        </tr>
+      </thead>
+      <tbody id="my-pt-ledger-list">
+        <tr>
+          <td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">내역을 불러오는 중...</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
