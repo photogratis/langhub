@@ -10,139 +10,206 @@ def get_or_create_wallet(user_id: str) -> dict:
     if res.data:
         return res.data[0]
 
-    ins = (
-        supabase.table("user_wallets")
-        .insert({"user_id": uid, "free_point": 0, "cash_point": 0})
-        .execute()
-    )
-    return ins.data[0]
+    new_wallet = {
+        "user_id": uid,
+        "free_point": 0,
+        "cash_point": 0,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    ins = supabase.table("user_wallets").insert(new_wallet).execute()
+    return ins.data[0] if ins.data else new_wallet
 
 
 def earn_points(
     user_id: str,
-    point_type: str,  # "FREE" 또는 "CASH"
+    point_type: str,
     amount: int,
     description: str,
     ref_module: Optional[str] = None,
     ref_id: Optional[str] = None,
-    tx_type: Optional[str] = None,
+    tx_type: str = "EARN",
 ) -> dict:
     if amount <= 0:
-        raise HTTPException(status_code=400, detail="적립 포인트는 1 이상이어야 합니다.")
+        wallet = get_or_create_wallet(user_id)
+        f_pt = int(wallet.get("free_point") or 0)
+        c_pt = int(wallet.get("cash_point") or 0)
+        return {"free_point": f_pt, "cash_point": c_pt, "total_point": f_pt + c_pt}
 
     ptype = point_type.strip().upper()
     if ptype not in ("FREE", "CASH"):
-        raise HTTPException(status_code=400, detail="포인트 구분은 FREE 또는 CASH 여야 합니다.")
+        raise ValueError("point_type은 FREE 또는 CASH 여야 합니다.")
 
     wallet = get_or_create_wallet(user_id)
     cur_free = int(wallet.get("free_point") or 0)
     cur_cash = int(wallet.get("cash_point") or 0)
 
-    free_delta = amount if ptype == "FREE" else 0
-    cash_delta = amount if ptype == "CASH" else 0
-    new_free = cur_free + free_delta
-    new_cash = cur_cash + cash_delta
+    if ptype == "FREE":
+        new_free = cur_free + amount
+        new_cash = cur_cash
+        free_delta = amount
+        cash_delta = 0
+    else:
+        new_free = cur_free
+        new_cash = cur_cash + amount
+        free_delta = 0
+        cash_delta = amount
 
-    supabase.table("user_wallets").update(
-        {
-            "free_point": new_free,
-            "cash_point": new_cash,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-    ).eq("user_id", str(user_id)).execute()
+    supabase.table("user_wallets").update({
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("user_id", str(user_id)).execute()
 
-    ledger_row = {
+    supabase.table("point_ledger").insert({
         "user_id": str(user_id),
-        "tx_type": tx_type or ("EARN_FREE" if ptype == "FREE" else "EARN_CASH"),
+        "tx_type": tx_type,
         "free_delta": free_delta,
         "cash_delta": cash_delta,
         "free_balance_after": new_free,
         "cash_balance_after": new_cash,
-        "allow_free_used": True,
+        "allow_free_used": ptype == "FREE",
         "ref_module": ref_module,
-        "ref_id": str(ref_id) if ref_id else None,
-        "description": description.strip(),
-    }
-    ins = supabase.table("point_ledger").insert(ledger_row).execute()
+        "ref_id": ref_id,
+        "description": description,
+    }).execute()
+
     return {
         "free_point": new_free,
         "cash_point": new_cash,
         "total_point": new_free + new_cash,
-        "ledger": ins.data[0] if ins.data else ledger_row,
     }
 
 
 def spend_points(
     user_id: str,
-    cost: int,
+    amount: int,
     description: str,
-    allow_free_point: bool = True,
+    allow_free: bool = True,
     ref_module: Optional[str] = None,
     ref_id: Optional[str] = None,
 ) -> dict:
-    """
-    - allow_free_point=True: free_point를 최우선으로 차감하고, 부족분만 cash_point에서 차감
-    - allow_free_point=False: free_point 사용 불가, 오직 cash_point에서만 차감
-    """
-    if cost <= 0:
+    if amount <= 0:
         wallet = get_or_create_wallet(user_id)
-        f = int(wallet.get("free_point") or 0)
-        c = int(wallet.get("cash_point") or 0)
-        return {"free_point": f, "cash_point": c, "used_free": 0, "used_cash": 0}
+        f_pt = int(wallet.get("free_point") or 0)
+        c_pt = int(wallet.get("cash_point") or 0)
+        return {"free_point": f_pt, "cash_point": c_pt, "total_point": f_pt + c_pt}
 
     wallet = get_or_create_wallet(user_id)
     cur_free = int(wallet.get("free_point") or 0)
     cur_cash = int(wallet.get("cash_point") or 0)
 
-    if allow_free_point:
-        if cur_free + cur_cash < cost:
+    if allow_free:
+        total_avail = cur_free + cur_cash
+        if total_avail < amount:
             raise HTTPException(
-                status_code=400,
-                detail=f"포인트가 부족합니다. (필요: {cost:,}P / 보유: {cur_free + cur_cash:,}P)",
+                status_code=402,
+                detail=f"포인트가 부족합니다. (필요: {amount:,}P / 보유: {total_avail:,}P)",
             )
-        used_free = min(cur_free, cost)
-        used_cash = cost - used_free
+        use_free = min(cur_free, amount)
+        use_cash = amount - use_free
     else:
-        if cur_cash < cost:
+        if cur_cash < amount:
             raise HTTPException(
-                status_code=400,
-                detail=f"캐시 포인트(cash_point)가 부족합니다. 이 서비스는 무료 포인트를 사용할 수 없습니다. (필요: {cost:,}CP / 보유: {cur_cash:,}CP)",
+                status_code=402,
+                detail=f"캐시 포인트가 부족합니다. (필요: {amount:,}P / 보유 캐시: {cur_cash:,}P)",
             )
-        used_free = 0
-        used_cash = cost
+        use_free = 0
+        use_cash = amount
 
-    new_free = cur_free - used_free
-    new_cash = cur_cash - used_cash
+    new_free = cur_free - use_free
+    new_cash = cur_cash - use_cash
 
-    supabase.table("user_wallets").update(
-        {
-            "free_point": new_free,
-            "cash_point": new_cash,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-    ).eq("user_id", str(user_id)).execute()
+    supabase.table("user_wallets").update({
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("user_id", str(user_id)).execute()
 
-    ledger_row = {
+    supabase.table("point_ledger").insert({
         "user_id": str(user_id),
         "tx_type": "SPEND",
-        "free_delta": -used_free,
-        "cash_delta": -used_cash,
+        "free_delta": -use_free,
+        "cash_delta": -use_cash,
         "free_balance_after": new_free,
         "cash_balance_after": new_cash,
-        "allow_free_used": allow_free_point,
+        "allow_free_used": use_free > 0,
         "ref_module": ref_module,
-        "ref_id": str(ref_id) if ref_id else None,
-        "description": description.strip(),
-    }
-    ins = supabase.table("point_ledger").insert(ledger_row).execute()
+        "ref_id": ref_id,
+        "description": description,
+    }).execute()
 
     return {
         "free_point": new_free,
         "cash_point": new_cash,
-        "used_free": used_free,
-        "used_cash": used_cash,
-        "ledger": ins.data[0] if ins.data else ledger_row,
+        "total_point": new_free + new_cash,
+        "spent_free": use_free,
+        "spent_cash": use_cash,
     }
+
+
+def get_module_point_policy(module_id: str) -> dict:
+    res = (
+        supabase.table("system_modules")
+        .select("cost_points, allow_free_points, reward_points")
+        .eq("module_id", module_id)
+        .execute()
+    )
+    if not res.data:
+        return {"cost_points": 0, "allow_free_points": True, "reward_points": 0}
+    row = res.data[0]
+    return {
+        "cost_points": int(row.get("cost_points") or 0),
+        "allow_free_points": bool(row.get("allow_free_points", True)),
+        "reward_points": int(row.get("reward_points") or 0),
+    }
+
+
+def charge_module_usage(
+    user: Optional[dict],
+    module_id: str,
+    description: str,
+    ref_id: Optional[str] = None,
+) -> Optional[dict]:
+    policy = get_module_point_policy(module_id)
+    cost = policy["cost_points"]
+    if cost <= 0:
+        return None
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail=f"이 기능은 {cost:,}P가 필요합니다. 로그인 후 이용해 주세요.",
+        )
+    return spend_points(
+        user_id=str(user["id"]),
+        amount=cost,
+        description=description,
+        allow_free=policy["allow_free_points"],
+        ref_module=module_id,
+        ref_id=ref_id,
+    )
+
+
+def reward_module_completion(
+    user: Optional[dict],
+    module_id: str,
+    description: str,
+    ref_id: Optional[str] = None,
+) -> Optional[dict]:
+    if not user:
+        return None
+    policy = get_module_point_policy(module_id)
+    reward = policy["reward_points"]
+    if reward <= 0:
+        return None
+    return earn_points(
+        user_id=str(user["id"]),
+        point_type="FREE",
+        amount=reward,
+        description=description,
+        ref_module=module_id,
+        ref_id=ref_id,
+        tx_type="EARN",
+    )
 
 '''
     # free_point 사용할 때

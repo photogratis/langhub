@@ -215,6 +215,22 @@ function renderAdminModulesPage(page = 1) {
         <td>
           <input type="text" id="mod-gr-${m.module_id}" value="${(m.allowed_grades || []).join(", ")}" placeholder="예: VIP, ADMIN" />
         </td>
+        <td style="font-size:11.5px;">
+          <div style="margin-bottom:4px;">
+            <span style="color:#dc2626; font-weight:700;">이용료(P):</span>
+            <input type="number" id="mod-cost-${m.module_id}" min="0" value="${Number(m.cost_points || 0)}" style="padding:3px 6px; margin-top:2px;" />
+          </div>
+          <div style="margin-bottom:4px;">
+            <label style="display:inline-flex; align-items:center; gap:4px; margin:0; font-weight:400; cursor:pointer;">
+              <input type="checkbox" id="mod-allow-free-${m.module_id}" ${m.allow_free_points !== false ? "checked" : ""} style="width:auto;" />
+              무료P 차감 허용
+            </label>
+          </div>
+          <div>
+            <span style="color:#16a34a; font-weight:700;">완료보상(P):</span>
+            <input type="number" id="mod-reward-${m.module_id}" min="0" value="${Number(m.reward_points || 0)}" style="padding:3px 6px; margin-top:2px;" />
+          </div>
+        </td>
         <td>
           <button type="button" onclick="saveModulePolicy('${m.module_id}')">저장</button>
         </td>
@@ -236,6 +252,9 @@ async function saveModulePolicy(moduleId) {
     is_enabled: document.getElementById(`mod-en-${moduleId}`).checked,
     access_type: document.getElementById(`mod-acc-${moduleId}`).value,
     allowed_grades: document.getElementById(`mod-gr-${moduleId}`).value.split(",").map(s => s.trim()).filter(Boolean),
+    cost_points: parseInt(document.getElementById(`mod-cost-${moduleId}`).value || "0", 10),
+    allow_free_points: document.getElementById(`mod-allow-free-${moduleId}`).checked,
+    reward_points: parseInt(document.getElementById(`mod-reward-${moduleId}`).value || "0", 10),
   };
 
   const res = await fetch(`/api/v1/admin/modules/${moduleId}`, {
@@ -246,8 +265,15 @@ async function saveModulePolicy(moduleId) {
   const data = await res.json();
   if (!res.ok) return showMsg(data.detail || "도구 설정 저장 실패", true);
 
+  const target = adminCachedModules.find(m => m.module_id === moduleId);
+  if (target) {
+    target.cost_points = payload.cost_points;
+    target.allow_free_points = payload.allow_free_points;
+    target.reward_points = payload.reward_points;
+  }
+
   if (typeof fetchToolsList === "function") await fetchToolsList();
-  showMsg("도구 설정이 저장되었습니다.");
+  showMsg("도구 및 포인트 정책이 저장되었습니다.");
 }
 
 /* =========================================================

@@ -23,6 +23,9 @@ class ModulePolicyUpdate(BaseModel):
     is_enabled: bool = True
     access_type: str = "PUBLIC"
     allowed_grades: List[str] = Field(default_factory=list)
+    cost_points: int = Field(0, ge=0)
+    allow_free_points: bool = True
+    reward_points: int = Field(0, ge=0)
 
 
 class UserAdminUpdate(BaseModel):
@@ -70,6 +73,9 @@ def list_admin_modules(admin: dict = Depends(require_admin)):
             "is_enabled": row.get("is_enabled", True),
             "access_type": row.get("access_type") or "PUBLIC",
             "allowed_grades": row.get("allowed_grades") or [],
+            "cost_points": int(row.get("cost_points") or 0),
+            "allow_free_points": bool(row.get("allow_free_points", True)),
+            "reward_points": int(row.get("reward_points") or 0),
         })
     return result
 
@@ -89,6 +95,9 @@ def update_admin_module(
         "is_enabled": req.is_enabled,
         "access_type": req.access_type.strip().upper(),
         "allowed_grades": [g.strip().upper() for g in req.allowed_grades if g.strip()],
+        "cost_points": int(req.cost_points or 0),
+        "allow_free_points": bool(req.allow_free_points),
+        "reward_points": int(req.reward_points or 0),
     }
 
     try:
