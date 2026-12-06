@@ -13,12 +13,13 @@ var adminPointsAssetsLoaded = false;
 
 function loadExternalScriptOnce(src) {
   return new Promise((resolve, reject) => {
-    if (document.querySelector(`script[data-dynamic-src="${src}"]`)) {
+    const cleanKey = src.split("?")[0];
+    if (document.querySelector(`script[data-dynamic-src="${cleanKey}"]`)) {
       return resolve();
     }
     const s = document.createElement("script");
     s.src = src;
-    s.dataset.dynamicSrc = src;
+    s.dataset.dynamicSrc = cleanKey;
     s.onload = () => resolve();
     s.onerror = () => reject(new Error(`스크립트 로드 실패: ${src}`));
     document.body.appendChild(s);
@@ -29,12 +30,14 @@ async function ensureProfilePointsAssets() {
   if (profilePointsAssetsLoaded) return;
   const slot = document.getElementById("profile-points-slot");
   if (slot && !slot.innerHTML.trim()) {
-    const htmlRes = await fetch("/base-ui/admin/profile_points.html");
+    const htmlRes = await fetch("/static/base/admin/profile_points.html?v=" + Date.now());
     if (htmlRes.ok) {
       slot.innerHTML = await htmlRes.text();
+    } else {
+      console.error("profile_points.html 로드 실패:", htmlRes.status);
     }
   }
-  await loadExternalScriptOnce("/base-ui/admin/profile_points.js");
+  await loadExternalScriptOnce("/static/base/admin/profile_points.js?v=" + Date.now());
   profilePointsAssetsLoaded = true;
 }
 
@@ -42,12 +45,14 @@ async function ensureAdminPointsAssets() {
   if (adminPointsAssetsLoaded) return;
   const slot = document.getElementById("admin-points-slot");
   if (slot && !slot.innerHTML.trim()) {
-    const htmlRes = await fetch("/base-ui/admin/admin_points.html");
+    const htmlRes = await fetch("/static/base/admin/admin_points.html?v=" + Date.now());
     if (htmlRes.ok) {
       slot.innerHTML = await htmlRes.text();
+    } else {
+      console.error("admin_points.html 로드 실패:", htmlRes.status);
     }
   }
-  await loadExternalScriptOnce("/base-ui/admin/admin_points.js");
+  await loadExternalScriptOnce("/static/base/admin/admin_points.js?v=" + Date.now());
   adminPointsAssetsLoaded = true;
 }
 
