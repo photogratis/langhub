@@ -4,9 +4,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from app.core.database import supabase
 from app.core.points import get_or_create_wallet, earn_points
-from app.base.admin.router import require_admin
+from app.base.auth.dependencies import get_current_user
 
 router = APIRouter()
+
+
+def require_super_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    if str(current_user.get("grade") or "").strip().upper() != "ADMIN":
+        raise HTTPException(status_code=403, detail="최고 관리자(ADMIN) 권한이 필요합니다.")
+    return current_user
 
 
 class AdminPointAdjustRequest(BaseModel):
@@ -18,7 +24,7 @@ class AdminPointAdjustRequest(BaseModel):
 
 
 @router.get("/wallets")
-def list_all_user_wallets(admin: dict = Depends(require_admin)):
+def list_all_user_wallets(admin: dict = Depends(require_super_admin)):
     users = (
         supabase.table("users")
         .select("id, email, nickname, grade, is_active")
@@ -53,7 +59,7 @@ def list_all_user_wallets(admin: dict = Depends(require_admin)):
 @router.post("/adjust")
 def admin_adjust_user_points(
     req: AdminPointAdjustRequest,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_super_admin),
 ):
     action = req.action.strip().upper()
     ptype = req.point_type.strip().upper()
@@ -86,7 +92,6 @@ def admin_adjust_user_points(
         )
         return {"message": f"{req.amount:,}P 충전이 완료되었습니다.", **res}
 
-    # DEDUCT (관리자 직접 차감: 지정한 포인트 종류에서 정확히 차감)
     wallet = get_or_create_wallet(req.user_id)
     cur_free = int(wallet.get("free_point") or 0)
     cur_cash = int(wallet.get("cash_point") or 0)
@@ -95,7 +100,7 @@ def admin_adjust_user_points(
         if cur_free < req.amount:
             raise HTTPException(
                 status_code=400,
-                detail=f"보유 free_point({cur_free:,}P)가 차감할 수량({req.amount:,}P)보다 적습니다.",
+                detail=f"보유 무료 포인트({cur_free:,}P)가 차감할 수량({req.amount:,}P)보다 적습니다.",
             )
         new_free = cur_free - req.amount
         new_cash = cur_cash
@@ -105,7 +110,7 @@ def admin_adjust_user_points(
         if cur_cash < req.amount:
             raise HTTPException(
                 status_code=400,
-                detail=f"보유 cash_point({cur_cash:,}P)가 차감할 수량({req.amount:,}P)보다 적습니다.",
+                detail=f"보유 캐시 포인트({cur_cash:,}P)가 차감할 수량({req.amount:,}P)보다 적습니다.",
             )
         new_free = cur_free
         new_cash = cur_cash - req.amount
@@ -143,7 +148,7 @@ def admin_adjust_user_points(
 @router.get("/ledger")
 def list_all_point_ledger(
     user_id: Optional[str] = Query(None),
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_super_admin),
 ):
     query = (
         supabase.table("point_ledger")

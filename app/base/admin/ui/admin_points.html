@@ -1,0 +1,98 @@
+<!-- 1. 관리자 수동 포인트 지급 / 차감 폼 -->
+<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px; margin-bottom:18px;">
+  <h4 style="margin:0 0 10px 0; color:#0f172a;">💳 회원 포인트 수동 충전(지급) 및 차감</h4>
+  <form onsubmit="handleAdminAdjustPoints(event)">
+    <div class="row" style="margin-bottom:10px;">
+      <div style="flex:1.5;">
+        <label>대상 회원 선택</label>
+        <select id="adm-pt-user" required></select>
+      </div>
+      <div>
+        <label>작업 구분</label>
+        <select id="adm-pt-action">
+          <option value="CHARGE">➕ 충전 / 지급 (+)</option>
+          <option value="DEDUCT">➖ 차감 (-)</option>
+        </select>
+      </div>
+      <div>
+        <label>포인트 종류</label>
+        <select id="adm-pt-type">
+          <option value="FREE">무료 포인트 (FREE · 출금불가)</option>
+          <option value="CASH">캐시 포인트 (CASH · 출금가능)</option>
+        </select>
+      </div>
+      <div>
+        <label>포인트 수량 (P)</label>
+        <input type="number" id="adm-pt-amount" min="1" required placeholder="예: 1000" />
+      </div>
+    </div>
+
+    <div class="row" style="align-items:flex-end;">
+      <div style="flex:3;">
+        <label>지급 또는 차감 사유 (필수 기록)</label>
+        <input type="text" id="adm-pt-desc" required placeholder="예: 신규 가입 이벤트 지급 / 무통장 입금 충전 확인 / 오지급 회수" />
+      </div>
+      <div>
+        <button type="submit" style="width:100%;">포인트 반영하기</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<!-- 2. 전체 회원별 포인트 지갑 현황 (검색 + 페이지네이션) -->
+<div style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px; margin-bottom:18px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <h4 style="margin:0; color:#0f172a;">👥 회원별 포인트 보유 현황</h4>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <input type="text" id="adm-pt-wallet-search" placeholder="닉네임 또는 이메일 검색..." oninput="renderAdminPointWalletsPage(1)" style="width:240px;" />
+      <button type="button" class="secondary" onclick="initAdminPointsTab()">🔄 새로고침</button>
+    </div>
+  </div>
+
+  <div id="adm-pt-wallet-summary" style="font-size:13px; color:#475569; margin-bottom:8px;"></div>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>회원 (닉네임 / 이메일)</th>
+          <th>등급</th>
+          <th>무료 포인트 (FREE)</th>
+          <th>캐시 포인트 (CASH)</th>
+          <th>총 보유 합계</th>
+          <th>빠른 선택</th>
+        </tr>
+      </thead>
+      <tbody id="adm-pt-wallet-list"></tbody>
+    </table>
+  </div>
+  <div id="adm-pt-wallet-pagination" style="margin-top:10px;"></div>
+</div>
+
+<!-- 3. 전체 포인트 거래 원장 (최근 200건 + 회원 필터 + 페이지네이션) -->
+<div style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <h4 style="margin:0; color:#0f172a;">📜 전체 포인트 입출금 원장 (최근 200건)</h4>
+    <select id="adm-pt-ledger-user-filter" onchange="loadAdminPointLedger()" style="width:auto; min-width:220px;">
+      <option value="">전체 회원 원장 보기</option>
+    </select>
+  </div>
+
+  <div id="adm-pt-ledger-summary" style="font-size:13px; color:#475569; margin-bottom:8px;"></div>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>일시</th>
+          <th>회원</th>
+          <th>구분</th>
+          <th>무료(FREE) 변동</th>
+          <th>캐시(CASH) 변동</th>
+          <th>거래 후 잔액</th>
+          <th>사유 / 상세</th>
+        </tr>
+      </thead>
+      <tbody id="adm-pt-ledger-list"></tbody>
+    </table>
+  </div>
+  <div id="adm-pt-ledger-pagination" style="margin-top:10px;"></div>
+</div>
