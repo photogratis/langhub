@@ -76,6 +76,7 @@ def list_admin_modules(admin: dict = Depends(require_admin)):
             "cost_points": int(row.get("cost_points") or 0),
             "allow_free_points": bool(row.get("allow_free_points", True)),
             "reward_points": int(row.get("reward_points") or 0),
+            "point_actions": meta.get("point_actions") or [],
         })
     return result
 

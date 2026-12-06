@@ -49,6 +49,68 @@ function populateAdminPointRuleDropdowns() {
     gradeSel.innerHTML = `<option value="ALL">전체 등급 공통 (ALL)</option>` + gradeOpts;
     if (prevG) gradeSel.value = prevG;
   }
+
+  onAdminRuleModuleChange();
+}
+
+function onAdminRuleModuleChange() {
+  const modId = document.getElementById("adm-rule-module")?.value || "";
+  const actSel = document.getElementById("adm-rule-action-select");
+  if (!actSel) return;
+
+  const modObj = (adminCachedModules || []).find(m => m.module_id === modId);
+  const actions = Array.isArray(modObj?.point_actions) ? modObj.point_actions : [];
+
+  let opts = actions
+    .map(a => `<option value="${a.action_key}">${a.label} (${a.action_key})</option>`)
+    .join("");
+
+  opts += `<option value="DEFAULT">도구 기본 동작 공통 (DEFAULT)</option>`;
+  opts += `<option value="__CUSTOM__">✏️ 직접 액션 키 입력...</option>`;
+
+  actSel.innerHTML = opts;
+  onAdminRuleActionSelectChange();
+}
+
+function onAdminRuleActionSelectChange() {
+  const modId = document.getElementById("adm-rule-module")?.value || "";
+  const actSel = document.getElementById("adm-rule-action-select");
+  const customInput = document.getElementById("adm-rule-action-custom");
+  const labelInput = document.getElementById("adm-rule-label");
+  const helpBox = document.getElementById("adm-rule-action-help");
+  if (!actSel) return;
+
+  const selectedVal = actSel.value;
+  const modObj = (adminCachedModules || []).find(m => m.module_id === modId);
+  const actions = Array.isArray(modObj?.point_actions) ? modObj.point_actions : [];
+  const matched = actions.find(a => a.action_key === selectedVal);
+
+  if (selectedVal === "__CUSTOM__") {
+    if (customInput) {
+      customInput.classList.remove("hidden");
+      customInput.focus();
+    }
+    if (labelInput) labelInput.value = "";
+    if (helpBox) {
+      helpBox.innerHTML = `💡 <b>직접 입력 모드:</b> 모듈 코드에서 <code>action_key="..."</code>로 연결한 키 이름을 대문자로 입력해 주세요.`;
+    }
+  } else {
+    if (customInput) {
+      customInput.classList.add("hidden");
+      customInput.value = "";
+    }
+    if (matched) {
+      if (labelInput) labelInput.value = matched.label || "";
+      if (helpBox) {
+        helpBox.innerHTML = `📌 <b>[${matched.action_key}] ${matched.label}:</b> ${matched.description || ""}`;
+      }
+    } else {
+      if (labelInput) labelInput.value = "도구 기본 정책";
+      if (helpBox) {
+        helpBox.innerHTML = `📌 <b>[DEFAULT] 도구 기본 정책:</b> 별도 세부 액션 키가 지정되지 않은 기본 동작 시 이 등급에 적용할 요금/보상입니다.`;
+      }
+    }
+  }
 }
 
 function renderAdminPointRulesTable() {
@@ -64,6 +126,8 @@ function renderAdminPointRulesTable() {
     .map(r => {
       const modObj = (adminCachedModules || []).find(m => m.module_id === r.module_id);
       const modName = modObj ? modObj.name : r.module_id;
+      const actMeta = (modObj?.point_actions || []).find(a => a.action_key === r.action_key);
+      const descTip = actMeta?.description ? `<div style="font-size:11px; color:#64748b;">${actMeta.description}</div>` : "";
       return `
         <tr>
           <td>
@@ -72,7 +136,8 @@ function renderAdminPointRulesTable() {
           </td>
           <td>
             <span class="tag">${r.action_key}</span>
-            ${r.action_label ? `<div style="font-size:11.5px; color:#334155; margin-top:2px;">${r.action_label}</div>` : ""}
+            ${r.action_label ? `<div style="font-size:12px; font-weight:600; color:#1e293b; margin-top:2px;">${r.action_label}</div>` : ""}
+            ${descTip}
           </td>
           <td><b>${r.target_grade}</b></td>
           <td style="color:#dc2626; font-weight:700;">${Number(r.cost_points || 0).toLocaleString("ko-KR")} P</td>
@@ -90,9 +155,19 @@ function renderAdminPointRulesTable() {
 
 async function handleSaveModulePointRule(e) {
   e.preventDefault();
+  const selVal = document.getElementById("adm-rule-action-select").value;
+  const actionKey =
+    selVal === "__CUSTOM__"
+      ? document.getElementById("adm-rule-action-custom").value.trim().toUpperCase()
+      : selVal.trim().toUpperCase();
+
+  if (!actionKey) {
+    return showMsg("세부 기능 액션 키를 입력해 주세요.", true);
+  }
+
   const payload = {
     module_id: document.getElementById("adm-rule-module").value,
-    action_key: document.getElementById("adm-rule-action").value.trim().toUpperCase() || "DEFAULT",
+    action_key: actionKey,
     action_label: document.getElementById("adm-rule-label").value.trim(),
     target_grade: document.getElementById("adm-rule-grade").value.trim().toUpperCase() || "ALL",
     cost_points: parseInt(document.getElementById("adm-rule-cost").value || "0", 10),
