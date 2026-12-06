@@ -2,7 +2,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.database import supabase
-from app.core.module_loader import discovered_modules
+from app.core.module_loader import LOADED_MANIFESTS
 from app.base.auth.dependencies import get_current_user
 from app.base.admin.points_router import router as points_router
 
@@ -50,15 +50,23 @@ def list_admin_modules(admin: dict = Depends(require_admin)):
     db_map = {r["module_id"]: r for r in db_rows}
 
     result = []
-    for mid, mod in discovered_modules.items():
-        manifest = mod.get("manifest", {})
+    for mid, meta in LOADED_MANIFESTS.items():
         row = db_map.get(mid, {})
+        default_name = meta.get("name", mid)
+        default_desc = meta.get("description", "")
+        default_name_id = meta.get("name_id", "")
+        default_desc_id = meta.get("description_id", "")
+
         result.append({
             "module_id": mid,
-            "name": row.get("custom_name") or manifest.get("name") or mid,
-            "name_id": row.get("custom_name_id") or manifest.get("name_id") or "",
-            "description": row.get("custom_description") or manifest.get("description") or "",
-            "description_id": row.get("custom_description_id") or manifest.get("description_id") or "",
+            "default_name": default_name,
+            "default_description": default_desc,
+            "default_name_id": default_name_id,
+            "default_description_id": default_desc_id,
+            "name": (row.get("custom_name") or "").strip() or default_name,
+            "description": (row.get("custom_description") or "").strip() or default_desc,
+            "name_id": (row.get("custom_name_id") or "").strip() or default_name_id,
+            "description_id": (row.get("custom_description_id") or "").strip() or default_desc_id,
             "is_enabled": row.get("is_enabled", True),
             "access_type": row.get("access_type") or "PUBLIC",
             "allowed_grades": row.get("allowed_grades") or [],
@@ -83,11 +91,10 @@ def update_admin_module(
         "allowed_grades": [g.strip().upper() for g in req.allowed_grades if g.strip()],
     }
 
-    existing = supabase.table("system_modules").select("module_id").eq("module_id", module_id).execute()
-    if existing.data:
-        supabase.table("system_modules").update(payload).eq("module_id", module_id).execute()
-    else:
-        supabase.table("system_modules").insert(payload).execute()
+    try:
+        supabase.table("system_modules").upsert(payload, on_conflict="module_id").execute()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"도구 설정 저장 실패: {str(e)}")
 
     return {"message": "도구 정책이 저장되었습니다."}
 
