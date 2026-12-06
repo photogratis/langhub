@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from app.core.database import supabase
 from app.core.module_guard import require_module_access
+from app.core.points import charge_module_usage
 from app.base.auth.dependencies import get_current_user
 from app.modules.korean_exam.schemas import (
     QuestionGroupCreate,
@@ -48,22 +49,27 @@ async def upload_exam_media(
         raise HTTPException(status_code=400, detail=f"지원하지 않는 파일 형식입니다: {ext}")
 
     content = await file.read()
-    storage_path = f"uploads/{uuid.uuid4().hex}{ext}"
+    if len(content) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="파일 크기는 15MB 이하여야 합니다.")
+
+    file_path = f"exam_media/{uuid.uuid4().hex}{ext}"
+    content_type = file.content_type or "application/octet-stream"
 
     try:
-        supabase.storage.from_("exam-media").upload(
-            path=storage_path,
-            file=content,
-            file_options={"content-type": file.content_type or "application/octet-stream"},
+        supabase.storage.from_("exam-assets").upload(
+            file_path,
+            content,
+            {"content-type": content_type},
         )
-        public_url = supabase.storage.from_("exam-media").get_public_url(storage_path)
+        public_url = supabase.storage.from_("exam-assets").get_public_url(file_path)
+        return {"url": public_url, "filename": file.filename}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"미디어 업로드 실패: {str(e)}")
 
-    return {"url": public_url, "filename": file.filename}
 
-
+# =========================================================
 # 1. 문제 그룹 CRUD
+# =========================================================
 @router.get("/groups")
 def list_question_groups(
     user: Optional[dict] = Depends(require_module_access("korean_exam")),
@@ -93,17 +99,19 @@ def update_question_group(
     payload["tags"] = [t.strip() for t in req.tags if t.strip()]
     res = supabase.table("exam_question_groups").update(payload).eq("id", group_id).execute()
     if not res.data:
-        raise HTTPException(status_code=404, detail="그룹을 찾을 수 없습니다.")
+        raise HTTPException(status_code=404, detail="문제 그룹을 찾을 수 없습니다.")
     return res.data[0]
 
 
 @router.delete("/groups/{group_id}")
 def delete_question_group(group_id: str, staff: dict = Depends(require_teacher_or_admin)):
     supabase.table("exam_question_groups").delete().eq("id", group_id).execute()
-    return {"message": "그룹과 소속 문항이 삭제되었습니다."}
+    return {"message": "문제 그룹이 삭제되었습니다."}
 
 
-# 2. 문제은행 문항 조회 (검색 + 다중 필터 + 페이지네이션 지원)
+# =========================================================
+# 2. 문제은행 문항 조회 · 등록 · 수정 · 삭제
+# =========================================================
 @router.get("/questions")
 def list_bank_questions(
     level: Optional[str] = Query(None),
@@ -129,32 +137,19 @@ def list_bank_questions(
         query = query.eq("question_type", question_type)
     if group_id:
         query = query.eq("group_id", group_id)
+    if tag and tag.strip():
+        query = query.contains("tags", [tag.strip()])
     if q and q.strip():
         kw = q.strip()
         query = query.or_(f"prompt_text.ilike.%{kw}%,passage_text.ilike.%{kw}%")
 
-    has_tag = bool(tag and tag.strip())
-    if not has_tag:
-        start = (page - 1) * page_size
-        end = start + page_size - 1
-        res = query.range(start, end).execute()
-        items = res.data or []
-        total = res.count if res.count is not None else len(items)
-    else:
-        res = query.execute()
-        all_items = res.data or []
-        target_tag = tag.strip().lower()
-        filtered = [
-            item for item in all_items
-            if any(target_tag in t.lower() for t in (item.get("tags") or []))
-        ]
-        total = len(filtered)
-        start = (page - 1) * page_size
-        items = filtered[start : start + page_size]
-
+    offset = (page - 1) * page_size
+    res = query.range(offset, offset + page_size - 1).execute()
+    total = res.count or 0
     total_pages = max(1, math.ceil(total / page_size))
+
     return {
-        "items": items,
+        "items": res.data or [],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -168,11 +163,9 @@ def create_bank_question(
     staff: dict = Depends(require_teacher_or_admin),
 ):
     payload = req.model_dump()
-    payload["group_id"] = req.group_id if req.group_id else None
     payload["choices"] = [c.model_dump() for c in req.choices]
-    payload["correct_answers"] = [a.strip() for a in req.correct_answers if a.strip()]
     payload["tags"] = [t.strip() for t in req.tags if t.strip()]
-
+    payload["correct_answers"] = [a.strip() for a in req.correct_answers if a.strip()]
     res = supabase.table("exam_questions").insert(payload).execute()
     return res.data[0]
 
@@ -184,11 +177,9 @@ def update_bank_question(
     staff: dict = Depends(require_teacher_or_admin),
 ):
     payload = req.model_dump()
-    payload["group_id"] = req.group_id if req.group_id else None
     payload["choices"] = [c.model_dump() for c in req.choices]
-    payload["correct_answers"] = [a.strip() for a in req.correct_answers if a.strip()]
     payload["tags"] = [t.strip() for t in req.tags if t.strip()]
-
+    payload["correct_answers"] = [a.strip() for a in req.correct_answers if a.strip()]
     res = supabase.table("exam_questions").update(payload).eq("id", question_id).execute()
     if not res.data:
         raise HTTPException(status_code=404, detail="문항을 찾을 수 없습니다.")
@@ -201,7 +192,9 @@ def delete_bank_question(question_id: str, staff: dict = Depends(require_teacher
     return {"message": "문항이 삭제되었습니다."}
 
 
+# =========================================================
 # 3. 선생님/관리자 제작 시험지(exam_papers) CRUD
+# =========================================================
 @router.get("/papers")
 def list_exam_papers(
     include_unpublished: bool = Query(False),
@@ -215,25 +208,32 @@ def list_exam_papers(
     return res.data or []
 
 
+@router.get("/papers/{paper_id}/info")
+def get_exam_paper_public_info(paper_id: str):
+    res = supabase.table("exam_papers").select("*").eq("id", paper_id).execute()
+    if not res.data or not res.data[0].get("is_published", False):
+        raise HTTPException(status_code=404, detail="유효하지 않거나 비공개된 시험지입니다.")
+    return res.data[0]
+
+
 @router.post("/papers")
 def create_exam_paper(
     req: ExamPaperCreate,
     staff: dict = Depends(require_teacher_or_admin),
 ):
-    items_data = [item.model_dump() for item in req.items]
-    total_points = sum(item["points"] for item in items_data)
-
+    items_data = [it.model_dump() for it in req.items]
+    total_pts = sum(int(it.get("points", 10)) for it in items_data)
     payload = {
         "title": req.title.strip(),
         "description": req.description.strip(),
         "level": req.level,
         "category": req.category,
         "time_limit_seconds": req.time_limit_seconds,
-        "total_points": total_points,
-        "items": items_data,
         "is_published": req.is_published,
-        "created_by": str(staff["id"]),
-        "creator_name": staff.get("nickname") or staff.get("username") or "선생님",
+        "items": items_data,
+        "total_points": total_pts,
+        "creator_id": str(staff["id"]),
+        "creator_name": staff.get("nickname", "선생님"),
     }
     res = supabase.table("exam_papers").insert(payload).execute()
     return res.data[0]
@@ -245,18 +245,17 @@ def update_exam_paper(
     req: ExamPaperCreate,
     staff: dict = Depends(require_teacher_or_admin),
 ):
-    items_data = [item.model_dump() for item in req.items]
-    total_points = sum(item["points"] for item in items_data)
-
+    items_data = [it.model_dump() for it in req.items]
+    total_pts = sum(int(it.get("points", 10)) for it in items_data)
     payload = {
         "title": req.title.strip(),
         "description": req.description.strip(),
         "level": req.level,
         "category": req.category,
         "time_limit_seconds": req.time_limit_seconds,
-        "total_points": total_points,
-        "items": items_data,
         "is_published": req.is_published,
+        "items": items_data,
+        "total_points": total_pts,
     }
     res = supabase.table("exam_papers").update(payload).eq("id", paper_id).execute()
     if not res.data:
@@ -275,16 +274,37 @@ def start_published_exam_paper(
     paper_id: str,
     user: Optional[dict] = Depends(require_module_access("korean_exam")),
 ):
-    return generate_exam_from_paper(paper_id)
+    paper_data = generate_exam_from_paper(paper_id)
+    wallet_info = charge_module_usage(
+        user=user,
+        module_id="korean_exam",
+        description=f"한국어 시험 응시: {paper_data.get('exam_title', paper_id)}",
+        action_key="PAPER_START",
+        ref_id=paper_id,
+    )
+    if wallet_info:
+        paper_data["point_transaction"] = wallet_info
+    return paper_data
 
 
+# =========================================================
 # 4. 랜덤 시험지 추출 / 다시보기 시험지 추출 / 채점 및 회차 저장
+# =========================================================
 @router.post("/generate")
 def api_generate_exam(
     req: ExamGenerateRequest,
     user: Optional[dict] = Depends(require_module_access("korean_exam")),
 ):
-    return generate_exam_paper(req)
+    paper_data = generate_exam_paper(req)
+    wallet_info = charge_module_usage(
+        user=user,
+        module_id="korean_exam",
+        description=f"랜덤 모의고사 응시: {req.exam_title}",
+        action_key="RANDOM_START",
+    )
+    if wallet_info:
+        paper_data["point_transaction"] = wallet_info
+    return paper_data
 
 
 @router.post("/retry")
@@ -292,7 +312,17 @@ def api_retry_exam(
     req: ExamRetryRequest,
     user: Optional[dict] = Depends(require_module_access("korean_exam")),
 ):
-    return generate_retry_exam_paper(req, user)
+    paper_data = generate_retry_exam_paper(req, user)
+    wallet_info = charge_module_usage(
+        user=user,
+        module_id="korean_exam",
+        description=f"재시험 응시 ({req.retry_mode}): {paper_data.get('exam_title', '')}",
+        action_key="RETRY_EXAM",
+        ref_id=req.attempt_id,
+    )
+    if wallet_info:
+        paper_data["point_transaction"] = wallet_info
+    return paper_data
 
 
 @router.post("/submit")
@@ -303,7 +333,9 @@ def api_submit_exam(
     return grade_and_save_exam(req, user)
 
 
+# =========================================================
 # 5. 내 시험 응시 이력 조회 및 삭제
+# =========================================================
 @router.get("/my-attempts")
 def get_my_exam_attempts(current_user: dict = Depends(get_current_user)):
     res = (
@@ -318,45 +350,17 @@ def get_my_exam_attempts(current_user: dict = Depends(get_current_user)):
 
 
 @router.delete("/my-attempts/{attempt_id}")
-def delete_single_exam_attempt(
-    attempt_id: str,
-    current_user: dict = Depends(get_current_user),
-):
+def delete_my_exam_attempt(attempt_id: str, current_user: dict = Depends(get_current_user)):
     supabase.table("exam_attempts").delete().eq("id", attempt_id).eq("user_id", str(current_user["id"])).execute()
-    return {"message": "해당 회차 시험 기록이 삭제되었습니다."}
+    return {"message": "시험 회차 기록이 삭제되었습니다."}
 
 
 @router.delete("/my-series/{series_id}")
-def delete_exam_series(
-    series_id: str,
-    current_user: dict = Depends(get_current_user),
-):
+def delete_my_exam_series(series_id: str, current_user: dict = Depends(get_current_user)):
     supabase.table("exam_attempts").delete().eq("series_id", series_id).eq("user_id", str(current_user["id"])).execute()
-    return {"message": "연관된 모든 회차의 시험 기록이 삭제되었습니다."}
-
-# 특정 배포 시험지 단건 요약 조회 (비회원 공유 링크 접속 시 제목·안내·문항수 미리보기용)
-@router.get("/papers/{paper_id}/info")
-def get_public_exam_paper_info(paper_id: str):
-    res = supabase.table("exam_papers").select("*").eq("id", paper_id).execute()
-    if not res.data:
-        raise HTTPException(status_code=404, detail="해당 시험지를 찾을 수 없습니다.")
-    p = res.data[0]
-    if not p.get("is_published", True):
-        raise HTTPException(status_code=403, detail="현재 비공개 상태인 시험지입니다.")
-    return {
-        "id": str(p["id"]),
-        "title": p["title"],
-        "description": p.get("description", ""),
-        "level": p.get("level", "혼합"),
-        "category": p.get("category", "종합"),
-        "time_limit_seconds": p.get("time_limit_seconds", 600),
-        "total_points": p.get("total_points", 100),
-        "question_count": len(p.get("items") or []),
-        "creator_name": p.get("creator_name", "선생님"),
-    }
+    return {"message": "시험 시리즈 전체 기록이 삭제되었습니다."}
 
 
-# 비회원이 방금 본 시험 결과를 회원가입/로그인 직후 내 계정으로 영구 저장
 @router.post("/claim-guest-attempt")
 def claim_guest_exam_attempt(
     req: ClaimGuestAttemptRequest,
@@ -381,13 +385,4 @@ def claim_guest_exam_attempt(
     ins_res = supabase.table("exam_attempts").insert(payload).execute()
     if not ins_res.data:
         raise HTTPException(status_code=500, detail="시험 기록 이관 저장에 실패했습니다.")
-
-    saved = ins_res.data[0]
-    saved_id = str(saved["id"])
-    supabase.table("exam_attempts").update({"series_id": saved_id}).eq("id", saved_id).execute()
-
-    return {
-        "attempt_id": saved_id,
-        "series_id": saved_id,
-        "message": "비회원 상태로 응시한 시험 결과가 회원 계정에 1회차 기록으로 안전하게 저장되었습니다.",
-    }
+    return {"message": "비회원 시험 결과가 내 계정에 저장되었습니다.", "attempt": ins_res.data[0]}
