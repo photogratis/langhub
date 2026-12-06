@@ -2,7 +2,7 @@ import os
 import json
 from typing import List, Optional
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from app.core.database import supabase
 from app.base.auth.router import get_current_user
 from app.base.auth.schemas import UserResponse
