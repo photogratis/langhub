@@ -39,7 +39,80 @@
   </form>
 </div>
 
-<!-- 2. 전체 회원별 포인트 지갑 현황 (검색 + 페이지네이션) -->
+<!-- 2. 도구 · 세부 기능 · 회원 등급별 차등 요금/보상 규칙 -->
+<div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:16px; margin-bottom:18px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+    <h4 style="margin:0; color:#1e3a8a;">⚙️ 도구 · 세부 기능 · 회원 등급별 차등 요금/보상 규칙</h4>
+    <span style="font-size:12px; color:#1d4ed8;">우선순위: ① 기능+특정등급 → ② 기능+전체등급(ALL) → ③ 도구 기본정책</span>
+  </div>
+
+  <form onsubmit="handleSaveModulePointRule(event)" style="background:#fff; border:1px solid #dbeafe; border-radius:8px; padding:12px; margin-bottom:12px;">
+    <div class="row" style="margin-bottom:8px;">
+      <div style="flex:1.3;">
+        <label>대상 도구 (모듈)</label>
+        <select id="adm-rule-module" required></select>
+      </div>
+      <div style="flex:1.1;">
+        <label>세부 기능 키 (Action Key)</label>
+        <input type="text" id="adm-rule-action" value="DEFAULT" placeholder="예: DEFAULT, EXAM_START, AI_GRADE" required />
+      </div>
+      <div style="flex:1.3;">
+        <label>기능 설명 (관리용)</label>
+        <input type="text" id="adm-rule-label" placeholder="예: 모의고사 응시 / AI 상세 첨삭" />
+      </div>
+      <div style="flex:1;">
+        <label>적용 회원 등급</label>
+        <select id="adm-rule-grade"></select>
+      </div>
+    </div>
+
+    <div class="row" style="align-items:flex-end;">
+      <div>
+        <label>이용료 (차감 P)</label>
+        <input type="number" id="adm-rule-cost" min="0" value="0" required />
+      </div>
+      <div>
+        <label>완료 보상 (적립 P)</label>
+        <input type="number" id="adm-rule-reward" min="0" value="0" required />
+      </div>
+      <div>
+        <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; cursor:pointer;">
+          <input type="checkbox" id="adm-rule-allow-free" checked style="width:auto;" />
+          무료P 차감 허용
+        </label>
+      </div>
+      <div>
+        <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; cursor:pointer;">
+          <input type="checkbox" id="adm-rule-active" checked style="width:auto;" />
+          규칙 활성화
+        </label>
+      </div>
+      <div>
+        <button type="submit" style="width:100%;">규칙 저장 / 덮어쓰기</button>
+      </div>
+    </div>
+  </form>
+
+  <div style="overflow-x:auto; background:#fff; border-radius:8px; border:1px solid #dbeafe;">
+    <table>
+      <thead>
+        <tr>
+          <th>도구 (모듈)</th>
+          <th>세부 기능 (Action)</th>
+          <th>대상 등급</th>
+          <th>이용료 (차감)</th>
+          <th>무료P 허용</th>
+          <th>완료 보상</th>
+          <th>상태</th>
+          <th>삭제</th>
+        </tr>
+      </thead>
+      <tbody id="adm-rule-list"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- 3. 전체 회원별 포인트 지갑 현황 (검색 + 페이지네이션) -->
 <div style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px; margin-bottom:18px;">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
     <h4 style="margin:0; color:#0f172a;">👥 회원별 포인트 보유 현황</h4>
@@ -68,7 +141,7 @@
   <div id="adm-pt-wallet-pagination" style="margin-top:10px;"></div>
 </div>
 
-<!-- 3. 전체 포인트 거래 원장 (최근 200건 + 회원 필터 + 페이지네이션) -->
+<!-- 4. 전체 포인트 거래 원장 (최근 200건 + 회원 필터 + 페이지네이션) -->
 <div style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
     <h4 style="margin:0; color:#0f172a;">📜 전체 포인트 입출금 원장 (최근 200건)</h4>

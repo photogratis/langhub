@@ -1,5 +1,6 @@
 var adminPointWalletsCache = [];
 var adminPointLedgerCache = [];
+var adminPointRulesCache = [];
 var currentAdminPtWalletPage = 1;
 var currentAdminPtLedgerPage = 1;
 
@@ -13,14 +14,116 @@ function fmtAdmPtDelta(val) {
 async function initAdminPointsTab() {
   if (!currentUser || currentUser.grade !== "ADMIN") return;
 
-  const walletRes = await fetch("/api/v1/admin/points/wallets", {
-    headers: getAuthHeaders(false),
-  });
+  populateAdminPointRuleDropdowns();
+
+  const [walletRes, rulesRes] = await Promise.all([
+    fetch("/api/v1/admin/points/wallets", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/admin/points/rules", { headers: getAuthHeaders(false) }),
+  ]);
+
   adminPointWalletsCache = walletRes.ok ? await walletRes.json() : [];
+  adminPointRulesCache = rulesRes.ok ? await rulesRes.json() : [];
 
   populateAdminPointUserSelects();
+  renderAdminPointRulesTable();
   renderAdminPointWalletsPage(1);
   await loadAdminPointLedger();
+}
+
+function populateAdminPointRuleDropdowns() {
+  const modSel = document.getElementById("adm-rule-module");
+  if (modSel && Array.isArray(adminCachedModules)) {
+    const prev = modSel.value;
+    modSel.innerHTML = adminCachedModules
+      .map(m => `<option value="${m.module_id}">${m.name} (${m.module_id})</option>`)
+      .join("");
+    if (prev) modSel.value = prev;
+  }
+
+  const gradeSel = document.getElementById("adm-rule-grade");
+  if (gradeSel) {
+    const prevG = gradeSel.value;
+    const gradeOpts = Array.isArray(adminCachedGrades)
+      ? adminCachedGrades.map(g => `<option value="${g.code}">${g.name} (${g.code})</option>`).join("")
+      : "";
+    gradeSel.innerHTML = `<option value="ALL">전체 등급 공통 (ALL)</option>` + gradeOpts;
+    if (prevG) gradeSel.value = prevG;
+  }
+}
+
+function renderAdminPointRulesTable() {
+  const tbody = document.getElementById("adm-rule-list");
+  if (!tbody) return;
+
+  if (!adminPointRulesCache.length) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:#94a3b8; padding:14px;">등록된 세부 기능·등급별 차등 규칙이 없습니다. (현재는 각 도구의 기본 포인트 정책이 적용됩니다)</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = adminPointRulesCache
+    .map(r => {
+      const modObj = (adminCachedModules || []).find(m => m.module_id === r.module_id);
+      const modName = modObj ? modObj.name : r.module_id;
+      return `
+        <tr>
+          <td>
+            <b>${modName}</b>
+            <div style="font-size:11px; color:#64748b;">${r.module_id}</div>
+          </td>
+          <td>
+            <span class="tag">${r.action_key}</span>
+            ${r.action_label ? `<div style="font-size:11.5px; color:#334155; margin-top:2px;">${r.action_label}</div>` : ""}
+          </td>
+          <td><b>${r.target_grade}</b></td>
+          <td style="color:#dc2626; font-weight:700;">${Number(r.cost_points || 0).toLocaleString("ko-KR")} P</td>
+          <td>${r.allow_free_points ? "허용" : "<span style='color:#b45309;'>캐시전용</span>"}</td>
+          <td style="color:#16a34a; font-weight:700;">+${Number(r.reward_points || 0).toLocaleString("ko-KR")} P</td>
+          <td>${r.is_active ? "<span style='color:#16a34a;'>활성</span>" : "<span style='color:#94a3b8;'>비활성</span>"}</td>
+          <td>
+            <button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="deleteModulePointRule('${r.id}')">삭제</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function handleSaveModulePointRule(e) {
+  e.preventDefault();
+  const payload = {
+    module_id: document.getElementById("adm-rule-module").value,
+    action_key: document.getElementById("adm-rule-action").value.trim().toUpperCase() || "DEFAULT",
+    action_label: document.getElementById("adm-rule-label").value.trim(),
+    target_grade: document.getElementById("adm-rule-grade").value.trim().toUpperCase() || "ALL",
+    cost_points: parseInt(document.getElementById("adm-rule-cost").value || "0", 10),
+    allow_free_points: document.getElementById("adm-rule-allow-free").checked,
+    reward_points: parseInt(document.getElementById("adm-rule-reward").value || "0", 10),
+    is_active: document.getElementById("adm-rule-active").checked,
+  };
+
+  const res = await fetch("/api/v1/admin/points/rules", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "규칙 저장 실패", true);
+
+  showMsg(data.message || "세부 포인트 규칙이 저장되었습니다.");
+  await initAdminPointsTab();
+}
+
+async function deleteModulePointRule(ruleId) {
+  if (!confirm("이 세부 포인트 규칙을 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/admin/points/rules/${ruleId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "규칙 삭제 실패", true);
+
+  showMsg("세부 포인트 규칙이 삭제되었습니다.");
+  await initAdminPointsTab();
 }
 
 function populateAdminPointUserSelects() {

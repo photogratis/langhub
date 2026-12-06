@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.core.database import supabase
 from app.core.points import get_or_create_wallet, earn_points
 from app.base.auth.dependencies import get_current_user
@@ -23,6 +23,20 @@ class AdminPointAdjustRequest(BaseModel):
     description: str
 
 
+class ModulePointRuleUpsert(BaseModel):
+    module_id: str = Field(..., min_length=1)
+    action_key: str = Field("DEFAULT", min_length=1, max_length=60)
+    action_label: str = Field("", max_length=100)
+    target_grade: str = Field("ALL", min_length=1, max_length=30)
+    cost_points: int = Field(0, ge=0)
+    allow_free_points: bool = True
+    reward_points: int = Field(0, ge=0)
+    is_active: bool = True
+
+
+# =========================================================
+# 1. 회원별 지갑 조회 · 수동 충전/차감 · 전체 원장 조회
+# =========================================================
 @router.get("/wallets")
 def list_all_user_wallets(admin: dict = Depends(require_super_admin)):
     users = (
@@ -160,3 +174,62 @@ def list_all_point_ledger(
         query = query.eq("user_id", user_id)
     res = query.execute()
     return res.data or []
+
+
+# =========================================================
+# 2. 도구 · 세부 기능(action_key) · 등급(grade)별 차등 포인트 규칙
+# =========================================================
+@router.get("/rules")
+def list_module_point_rules(
+    module_id: Optional[str] = Query(None),
+    admin: dict = Depends(require_super_admin),
+):
+    query = (
+        supabase.table("module_point_rules")
+        .select("*")
+        .order("module_id")
+        .order("action_key")
+        .order("target_grade")
+    )
+    if module_id:
+        query = query.eq("module_id", module_id)
+    return query.execute().data or []
+
+
+@router.post("/rules")
+def upsert_module_point_rule(
+    req: ModulePointRuleUpsert,
+    admin: dict = Depends(require_super_admin),
+):
+    mod_id = req.module_id.strip()
+    act_key = req.action_key.strip().upper() or "DEFAULT"
+    grade_code = req.target_grade.strip().upper() or "ALL"
+
+    payload = {
+        "module_id": mod_id,
+        "action_key": act_key,
+        "action_label": req.action_label.strip(),
+        "target_grade": grade_code,
+        "cost_points": int(req.cost_points or 0),
+        "allow_free_points": bool(req.allow_free_points),
+        "reward_points": int(req.reward_points or 0),
+        "is_active": bool(req.is_active),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    try:
+        res = (
+            supabase.table("module_point_rules")
+            .upsert(payload, on_conflict="module_id,action_key,target_grade")
+            .execute()
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"세부 포인트 규칙 저장 실패: {str(e)}")
+
+    return {"message": "세부 기능·등급별 포인트 규칙이 저장되었습니다.", "rule": (res.data or [payload])[0]}
+
+
+@router.delete("/rules/{rule_id}")
+def delete_module_point_rule(rule_id: str, admin: dict = Depends(require_super_admin)):
+    supabase.table("module_point_rules").delete().eq("id", rule_id).execute()
+    return {"message": "세부 포인트 규칙이 삭제되었습니다."}
