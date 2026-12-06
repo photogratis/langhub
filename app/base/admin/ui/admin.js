@@ -2,6 +2,7 @@ var adminCachedModules = [];
 var adminCachedUsers = [];
 var adminCachedGrades = [];
 var adminCachedForbidden = [];
+var adminCachedWallets = [];
 var currentAdminModPage = 1;
 var currentAdminUserPage = 1;
 var currentAdminGradePage = 1;
@@ -11,6 +12,7 @@ async function initAdminView(initialTab = "profile") {
   if (!currentUser) return openBaseView("auth");
 
   renderMyProfileSummary();
+  await loadMyPointWalletAndLedger();
 
   const isAdmin = currentUser.grade === "ADMIN";
   document.querySelectorAll(".admin-tab-only").forEach(el => {
@@ -44,34 +46,40 @@ async function initAdminView(initialTab = "profile") {
     }
   }
 
+  await loadAdminPointsData();
   switchAdminTab(initialTab);
 }
 
 function renderMyProfileSummary() {
-  document.getElementById("my-profile-card").innerHTML = `
-    <div style="font-size:14px; line-height:1.8;">
-      <div><b>닉네임:</b> ${currentUser.nickname}</div>
-      <div><b>이메일:</b> ${currentUser.email}</div>
-      <div><b>현재 등급:</b> <span class="tag">${currentUser.grade}</span></div>
-    </div>
-  `;
+  const target = document.getElementById("my-profile-summary") || document.getElementById("my-profile-card");
+  if (target) {
+    target.innerHTML = `
+      <div style="font-size:14px; line-height:1.8;">
+        <div><b>닉네임:</b> ${currentUser.nickname}</div>
+        <div><b>이메일:</b> ${currentUser.email}</div>
+        <div><b>현재 등급:</b> <span class="tag">${currentUser.grade}</span></div>
+      </div>
+    `;
+  }
   const nickInput = document.getElementById("profile-new-nickname");
   if (nickInput) nickInput.value = currentUser.nickname;
 }
 
 function switchAdminTab(tabName) {
   clearMsg();
-  ["profile", "modules", "users", "grades", "forbidden"].forEach(t => {
+  ["profile", "modules", "users", "grades", "forbidden", "points"].forEach(t => {
     const sec = document.getElementById(`admin-sec-${t}`);
     const btn = document.getElementById(`btn-subtab-${t}`);
     if (sec) sec.classList.toggle("hidden", t !== tabName);
     if (btn) btn.classList.toggle("active", t === tabName);
   });
 
+  if (tabName === "profile") loadMyPointWalletAndLedger();
   if (tabName === "modules") renderAdminModulesPage(currentAdminModPage);
   if (tabName === "users") renderAdminUsersPage(currentAdminUserPage);
   if (tabName === "grades") renderAdminGradesPage(currentAdminGradePage);
   if (tabName === "forbidden") renderForbiddenNicknamesPage(currentAdminFnPage);
+  if (tabName === "points") loadAdminPointsData();
 }
 
 /* =========================================================
@@ -146,10 +154,14 @@ function renderAdminModulesPage(page = 1) {
   const start = (currentAdminModPage - 1) * pageSize;
   const pagedItems = filtered.slice(start, start + pageSize);
 
-  document.getElementById("admin-mod-summary").innerHTML =
-    `전체 <b>${total}</b>개 도구 (${currentAdminModPage} / ${totalPages} 페이지)`;
+  const summaryEl = document.getElementById("admin-mod-summary");
+  if (summaryEl) {
+    summaryEl.innerHTML = `전체 <b>${total}</b>개 도구 (${currentAdminModPage} / ${totalPages} 페이지)`;
+  }
 
   const tbody = document.getElementById("admin-module-list");
+  if (!tbody) return;
+
   if (!pagedItems.length) {
     tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#64748b; padding:18px;">조건에 일치하는 도구가 없습니다.</td></tr>`;
   } else {
@@ -201,8 +213,10 @@ function renderAdminModulesPage(page = 1) {
     `).join("");
   }
 
-  document.getElementById("admin-mod-pagination").innerHTML =
-    renderPaginationBar(currentAdminModPage, totalPages, "renderAdminModulesPage");
+  const pagEl = document.getElementById("admin-mod-pagination");
+  if (pagEl) {
+    pagEl.innerHTML = renderPaginationBar(currentAdminModPage, totalPages, "renderAdminModulesPage");
+  }
 }
 
 function renderAdminUsersPage(page = 1) {
@@ -226,9 +240,14 @@ function renderAdminUsersPage(page = 1) {
   const start = (currentAdminUserPage - 1) * pageSize;
   const pagedItems = filtered.slice(start, start + pageSize);
 
-  document.getElementById("admin-user-summary").innerHTML = `전체 <b>${total}</b>명 회원 (${currentAdminUserPage} / ${totalPages} 페이지)`;
+  const summaryEl = document.getElementById("admin-user-summary");
+  if (summaryEl) {
+    summaryEl.innerHTML = `전체 <b>${total}</b>명 회원 (${currentAdminUserPage} / ${totalPages} 페이지)`;
+  }
 
   const tbody = document.getElementById("admin-user-list");
+  if (!tbody) return;
+
   if (!pagedItems.length) {
     tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:#64748b; padding:18px;">조건에 일치하는 회원이 없습니다.</td></tr>`;
   } else {
@@ -252,7 +271,10 @@ function renderAdminUsersPage(page = 1) {
     `).join("");
   }
 
-  document.getElementById("admin-user-pagination").innerHTML = renderPaginationBar(currentAdminUserPage, totalPages, "renderAdminUsersPage");
+  const pagEl = document.getElementById("admin-user-pagination");
+  if (pagEl) {
+    pagEl.innerHTML = renderPaginationBar(currentAdminUserPage, totalPages, "renderAdminUsersPage");
+  }
 }
 
 function renderAdminGradesPage(page = 1) {
@@ -267,9 +289,13 @@ function renderAdminGradesPage(page = 1) {
   const start = (currentAdminGradePage - 1) * pageSize;
   const pagedItems = sortedGrades.slice(start, start + pageSize);
 
-  document.getElementById("admin-grade-summary").innerHTML = `전체 <b>${total}</b>개 등급 (${currentAdminGradePage} / ${totalPages} 페이지)`;
+  const summaryEl = document.getElementById("admin-grade-summary");
+  if (summaryEl) {
+    summaryEl.innerHTML = `전체 <b>${total}</b>개 등급 (${currentAdminGradePage} / ${totalPages} 페이지)`;
+  }
 
   const tbody = document.getElementById("admin-grade-list");
+  if (!tbody) return;
   const systemCodes = ["FREE", "ADMIN"];
 
   if (!pagedItems.length) {
@@ -285,7 +311,10 @@ function renderAdminGradesPage(page = 1) {
     `).join("");
   }
 
-  document.getElementById("admin-grade-pagination").innerHTML = renderPaginationBar(currentAdminGradePage, totalPages, "renderAdminGradesPage");
+  const pagEl = document.getElementById("admin-grade-pagination");
+  if (pagEl) {
+    pagEl.innerHTML = renderPaginationBar(currentAdminGradePage, totalPages, "renderAdminGradesPage");
+  }
 }
 
 function renderForbiddenNicknamesPage(page = 1) {
@@ -306,9 +335,13 @@ function renderForbiddenNicknamesPage(page = 1) {
   const start = (currentAdminFnPage - 1) * pageSize;
   const pagedItems = filtered.slice(start, start + pageSize);
 
-  document.getElementById("admin-fn-summary").innerHTML = `전체 <b>${total}</b>개 금지어 (${currentAdminFnPage} / ${totalPages} 페이지)`;
+  const summaryEl = document.getElementById("admin-fn-summary");
+  if (summaryEl) {
+    summaryEl.innerHTML = `전체 <b>${total}</b>개 금지어 (${currentAdminFnPage} / ${totalPages} 페이지)`;
+  }
 
   const tbody = document.getElementById("admin-fn-list");
+  if (!tbody) return;
   if (!pagedItems.length) {
     tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:#64748b; padding:18px;">등록된 금지 닉네임 단어가 없습니다.</td></tr>`;
   } else {
@@ -321,13 +354,16 @@ function renderForbiddenNicknamesPage(page = 1) {
     `).join("");
   }
 
-  document.getElementById("admin-fn-pagination").innerHTML = renderPaginationBar(currentAdminFnPage, totalPages, "renderForbiddenNicknamesPage");
+  const pagEl = document.getElementById("admin-fn-pagination");
+  if (pagEl) {
+    pagEl.innerHTML = renderPaginationBar(currentAdminFnPage, totalPages, "renderForbiddenNicknamesPage");
+  }
 }
 
 async function handleAddForbiddenNickname(e) {
   e.preventDefault();
-  const word = document.getElementById("fn-word").value;
-  const reason = document.getElementById("fn-reason").value;
+  const word = (document.getElementById("fn-word") || document.getElementById("new-fn-word")).value;
+  const reason = (document.getElementById("fn-reason") || document.getElementById("new-fn-reason")).value;
 
   const res = await fetch("/api/v1/admin/forbidden-nicknames", {
     method: "POST",
@@ -341,6 +377,10 @@ async function handleAddForbiddenNickname(e) {
   adminCachedForbidden.unshift(data);
   showMsg("금지 닉네임 단어가 등록되었습니다.");
   renderForbiddenNicknamesPage(1);
+}
+
+async function handleCreateForbiddenWord(e) {
+  return handleAddForbiddenNickname(e);
 }
 
 async function handleDeleteForbiddenNickname(wordId) {
@@ -402,13 +442,17 @@ async function saveModulePolicy(moduleId) {
 
 async function handleCreateGrade(e) {
   e.preventDefault();
+  const codeEl = document.getElementById("grade-code") || document.getElementById("new-grade-code");
+  const nameEl = document.getElementById("grade-name") || document.getElementById("new-grade-name");
+  const levelEl = document.getElementById("grade-level") || document.getElementById("new-grade-level");
+
   const res = await fetch("/api/v1/admin/grades", {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify({
-      code: document.getElementById("grade-code").value.trim().toUpperCase(),
-      name: document.getElementById("grade-name").value.trim(),
-      level: parseInt(document.getElementById("grade-level").value, 10)
+      code: codeEl.value.trim().toUpperCase(),
+      name: nameEl.value.trim(),
+      level: parseInt(levelEl.value, 10)
     })
   });
   if (!res.ok) return showMsg("등급 생성 실패", true);
@@ -436,7 +480,9 @@ async function saveUserAdmin(userId) {
   renderAdminUsersPage(currentAdminUserPage);
 }
 
-var adminCachedWallets = [];
+/* =========================================================
+   [포인트 유틸 및 개인페이지 지갑 · 영구 원장 조회]
+   ========================================================= */
 
 function formatPointTxLabel(txType) {
   const map = {
@@ -458,9 +504,6 @@ function formatDeltaHtml(val) {
   return `<span style="color:#94a3b8;">0P</span>`;
 }
 
-/* =========================================================
-   개인페이지: 내 포인트 지갑 및 영구 원장 조회
-========================================================= */
 async function loadMyPointWalletAndLedger() {
   const sumEl = document.getElementById("my-wallet-summary");
   const listEl = document.getElementById("my-point-ledger-list");
@@ -490,6 +533,8 @@ async function loadMyPointWalletAndLedger() {
         <div style="font-size:11px; color:#64748b; margin-top:2px;">Free + Cash 합계</div>
       </div>
     `;
+  } else {
+    sumEl.innerHTML = `<div style="color:#b91c1c; font-size:13px;">지갑 정보를 불러오지 못했습니다. (백엔드 API 및 DB 테이블 확인 필요)</div>`;
   }
 
   if (lRes.ok) {
@@ -515,8 +560,9 @@ async function loadMyPointWalletAndLedger() {
 }
 
 /* =========================================================
-   관리자: 회원 포인트 충전 · 차감 및 전체 원장 관리
-========================================================= */
+   [관리자 탭 6: 회원 포인트 충전 · 차감 및 전체 원장 관리]
+   ========================================================= */
+
 async function loadAdminPointsData() {
   const [wRes, lRes] = await Promise.all([
     fetch("/api/v1/admin/points/wallets", { headers: getAuthHeaders(false) }),
