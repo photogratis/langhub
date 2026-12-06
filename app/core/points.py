@@ -164,13 +164,74 @@ def get_module_point_policy(module_id: str) -> dict:
     }
 
 
+def resolve_module_point_policy(
+    module_id: str,
+    action_key: str = "DEFAULT",
+    user: Optional[dict] = None,
+) -> dict:
+    """
+    우선순위:
+    1) (module_id, action_key, user_grade)
+    2) (module_id, action_key, 'ALL')
+    3) (module_id, 'DEFAULT', user_grade)
+    4) system_modules 기본 정책 (fallback)
+    """
+    clean_action = (action_key or "DEFAULT").strip().upper() or "DEFAULT"
+    user_grade = str((user or {}).get("grade") or "GUEST").strip().upper() or "GUEST"
+
+    try:
+        rules = (
+            supabase.table("module_point_rules")
+            .select("*")
+            .eq("module_id", module_id)
+            .eq("is_active", True)
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        rules = []
+
+    if rules:
+        rule_map = {
+            (str(r.get("action_key") or "").upper(), str(r.get("target_grade") or "").upper()): r
+            for r in rules
+        }
+        candidates = [
+            (clean_action, user_grade),
+            (clean_action, "ALL"),
+            ("DEFAULT", user_grade),
+        ]
+        for key in candidates:
+            matched = rule_map.get(key)
+            if matched:
+                return {
+                    "source": "RULE",
+                    "rule_id": matched.get("id"),
+                    "action_key": clean_action,
+                    "target_grade": matched.get("target_grade"),
+                    "cost_points": int(matched.get("cost_points") or 0),
+                    "allow_free_points": bool(matched.get("allow_free_points", True)),
+                    "reward_points": int(matched.get("reward_points") or 0),
+                }
+
+    base = get_module_point_policy(module_id)
+    return {
+        "source": "MODULE_DEFAULT",
+        "action_key": clean_action,
+        "target_grade": user_grade,
+        **base,
+    }
+
+
 def charge_module_usage(
     user: Optional[dict],
     module_id: str,
     description: str,
+    action_key: str = "DEFAULT",
     ref_id: Optional[str] = None,
 ) -> Optional[dict]:
-    policy = get_module_point_policy(module_id)
+    policy = resolve_module_point_policy(module_id, action_key=action_key, user=user)
     cost = policy["cost_points"]
     if cost <= 0:
         return None
@@ -193,11 +254,12 @@ def reward_module_completion(
     user: Optional[dict],
     module_id: str,
     description: str,
+    action_key: str = "DEFAULT",
     ref_id: Optional[str] = None,
 ) -> Optional[dict]:
     if not user:
         return None
-    policy = get_module_point_policy(module_id)
+    policy = resolve_module_point_policy(module_id, action_key=action_key, user=user)
     reward = policy["reward_points"]
     if reward <= 0:
         return None
