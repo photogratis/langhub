@@ -6,6 +6,7 @@
       <button type="button" id="btn-subtab-users" class="subtab-btn admin-tab-only hidden" onclick="switchAdminTab('users')">회원 관리</button>
       <button type="button" id="btn-subtab-grades" class="subtab-btn admin-tab-only hidden" onclick="switchAdminTab('grades')">등급 관리</button>
       <button type="button" id="btn-subtab-forbidden" class="subtab-btn admin-tab-only hidden" onclick="switchAdminTab('forbidden')">금지 닉네임 관리</button>
+      <button type="button" id="btn-subtab-points" class="subtab-btn admin-tab-only hidden" onclick="switchAdminTab('points')">💰 포인트 관리</button>
     </div>
   </div>
 
@@ -47,6 +48,33 @@
         </form>
       </div>
     </div>
+
+    <!-- 내 포인트 지갑 & 원장 (개인페이지) -->
+    <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px; margin-top:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h4 style="margin:0; color:#0f172a;">💰 내 포인트 지갑</h4>
+        <button type="button" class="secondary" style="padding:4px 10px; font-size:12px;" onclick="loadMyPointWalletAndLedger()">↻ 새로고침</button>
+      </div>
+      <div id="my-wallet-summary" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; margin-bottom:14px;"></div>
+
+      <h5 style="margin:0 0 8px 0; color:#334155;">📜 포인트 적립 · 이용 · 차감 내역 (영구 보존)</h5>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>일시</th>
+              <th>구분</th>
+              <th>무료 포인트(Free)</th>
+              <th>캐시 포인트(Cash)</th>
+              <th>내용 / 사유</th>
+              <th>잔액 (Free / Cash)</th>
+            </tr>
+          </thead>
+          <tbody id="my-point-ledger-list"></tbody>
+        </table>
+      </div>
+    </div>
+
   </div>
 
   <!-- 탭 2: 도구(모듈) 관리 -->
@@ -212,5 +240,99 @@
       <tbody id="admin-fn-list"></tbody>
     </table>
     <div id="admin-fn-pagination"></div>
+  </div>
+
+  <!-- =========================================================
+     관리자 탭: 회원 포인트 충전 · 차감 및 전체 원장 조회
+  ========================================================= -->
+  <div id="admin-sec-points" class="hidden">
+    <form onsubmit="handleAdminAdjustPoints(event)" style="background:#f5f3ff; border:1px solid #c4b5fd; border-radius:10px; padding:16px; margin-bottom:18px;">
+      <h4 style="margin:0 0 10px 0; color:#4c1d95;">💳 회원 포인트 충전 / 직접 차감</h4>
+      <div class="row" style="margin-bottom:10px;">
+        <div style="flex:1.6;">
+          <label>대상 회원 선택</label>
+          <select id="admin-pt-user-id" required>
+            <option value="">회원을 선택하세요...</option>
+          </select>
+        </div>
+        <div>
+          <label>처리 구분</label>
+          <select id="admin-pt-action">
+            <option value="CHARGE">➕ 포인트 충전 (지급)</option>
+            <option value="DEDUCT">➖ 포인트 직접 차감</option>
+          </select>
+        </div>
+        <div>
+          <label>포인트 종류</label>
+          <select id="admin-pt-type">
+            <option value="FREE">무료 포인트 (free_point)</option>
+            <option value="CASH">캐시 포인트 (cash_point)</option>
+          </select>
+        </div>
+        <div>
+          <label>수량 (P)</label>
+          <input type="number" id="admin-pt-amount" min="1" placeholder="예: 1000" required />
+        </div>
+      </div>
+      <div class="row" style="align-items:flex-end;">
+        <div style="flex:3;">
+          <label>지급 / 차감 사유 (원장에 영구 기록되며 삭제 불가)</label>
+          <input type="text" id="admin-pt-desc" placeholder="예: 이벤트 보상 지급 / 오지급 회수 / 출금 정산 차감" required />
+        </div>
+        <div style="flex:0;">
+          <button type="submit" style="background:#6d28d9; white-space:nowrap;">실행 및 원장 기록</button>
+        </div>
+      </div>
+    </form>
+
+    <!-- 회원별 보유 포인트 현황 -->
+    <div style="margin-bottom:20px;">
+      <div class="row" style="margin-bottom:10px; align-items:flex-end;">
+        <div style="flex:2;">
+          <label>회원별 보유 포인트 검색</label>
+          <input type="text" id="admin-pt-wallet-search" placeholder="닉네임 또는 이메일 검색..." oninput="renderAdminPointWallets()" />
+        </div>
+        <div style="flex:0;">
+          <button type="button" class="secondary" onclick="loadAdminPointsData()">↻ 새로고침</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>닉네임 (이메일)</th>
+            <th>등급</th>
+            <th>무료 포인트 (free_point)</th>
+            <th>캐시 포인트 (cash_point)</th>
+            <th>총 보유 포인트</th>
+            <th>빠른 선택</th>
+          </tr>
+        </thead>
+        <tbody id="admin-pt-wallet-list"></tbody>
+      </table>
+    </div>
+
+    <!-- 전체 포인트 입출금·차감 원장 (삭제 불가) -->
+    <div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h4 style="margin:0; color:#0f172a;">🔒 전체 포인트 이용 · 충전 · 차감 기록 (수정/삭제 불가)</h4>
+        <select id="admin-pt-ledger-user-filter" style="width:auto;" onchange="loadAdminPointLedgerOnly()">
+          <option value="">전체 회원 내역</option>
+        </select>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>일시</th>
+            <th>회원</th>
+            <th>구분</th>
+            <th>무료(Free) 변동</th>
+            <th>캐시(Cash) 변동</th>
+            <th>사유</th>
+            <th>처리 후 잔액</th>
+          </tr>
+        </thead>
+        <tbody id="admin-pt-ledger-list"></tbody>
+      </table>
+    </div>
   </div>
 </div>

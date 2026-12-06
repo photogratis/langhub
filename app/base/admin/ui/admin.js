@@ -435,3 +435,224 @@ async function saveUserAdmin(userId) {
   showMsg("회원 등급 및 상태가 저장되었습니다.");
   renderAdminUsersPage(currentAdminUserPage);
 }
+
+var adminCachedWallets = [];
+
+function formatPointTxLabel(txType) {
+  const map = {
+    EARN_FREE: "무료 적립",
+    EARN_CASH: "캐시 적립",
+    SPEND: "서비스 이용 차감",
+    ADMIN_ADJUST: "관리자 조정",
+    WITHDRAW_REQ: "출금 신청",
+    WITHDRAW_DONE: "출금 완료",
+    WITHDRAW_REJECT: "출금 반려 복구",
+  };
+  return map[txType] || txType;
+}
+
+function formatDeltaHtml(val) {
+  const num = Number(val || 0);
+  if (num > 0) return `<span style="color:#16a34a; font-weight:700;">+${num.toLocaleString()}P</span>`;
+  if (num < 0) return `<span style="color:#dc2626; font-weight:700;">${num.toLocaleString()}P</span>`;
+  return `<span style="color:#94a3b8;">0P</span>`;
+}
+
+/* =========================================================
+   개인페이지: 내 포인트 지갑 및 영구 원장 조회
+========================================================= */
+async function loadMyPointWalletAndLedger() {
+  const sumEl = document.getElementById("my-wallet-summary");
+  const listEl = document.getElementById("my-point-ledger-list");
+  if (!sumEl || !listEl) return;
+
+  const [wRes, lRes] = await Promise.all([
+    fetch("/api/v1/auth/me/wallet", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/auth/me/point-ledger", { headers: getAuthHeaders(false) }),
+  ]);
+
+  if (wRes.ok) {
+    const w = await wRes.json();
+    sumEl.innerHTML = `
+      <div style="background:#fff; border:1px solid #bfdbfe; border-radius:8px; padding:12px;">
+        <div style="font-size:12px; color:#1d4ed8; font-weight:700;">무료 포인트 (free_point)</div>
+        <div style="font-size:20px; font-weight:900; color:#1e3a8a; margin-top:4px;">${Number(w.free_point || 0).toLocaleString()} P</div>
+        <div style="font-size:11px; color:#64748b; margin-top:2px;">일반 서비스 우선 차감 · 현금화 불가</div>
+      </div>
+      <div style="background:#fff; border:1px solid #bbf7d0; border-radius:8px; padding:12px;">
+        <div style="font-size:12px; color:#15803d; font-weight:700;">캐시 포인트 (cash_point)</div>
+        <div style="font-size:20px; font-weight:900; color:#14532d; margin-top:4px;">${Number(w.cash_point || 0).toLocaleString()} CP</div>
+        <div style="font-size:11px; color:#64748b; margin-top:2px;">전체 서비스 이용 및 출금 가능</div>
+      </div>
+      <div style="background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
+        <div style="font-size:12px; color:#475569; font-weight:700;">총 합산 포인트</div>
+        <div style="font-size:20px; font-weight:900; color:#0f172a; margin-top:4px;">${Number(w.total_point || 0).toLocaleString()} P</div>
+        <div style="font-size:11px; color:#64748b; margin-top:2px;">Free + Cash 합계</div>
+      </div>
+    `;
+  }
+
+  if (lRes.ok) {
+    const logs = await lRes.json();
+    if (!logs.length) {
+      listEl.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#64748b; padding:16px;">아직 포인트 이용·적립 내역이 없습니다.</td></tr>`;
+    } else {
+      listEl.innerHTML = logs.map(l => `
+        <tr>
+          <td style="font-size:12px; color:#64748b;">${new Date(l.created_at).toLocaleString()}</td>
+          <td><span class="tag">${formatPointTxLabel(l.tx_type)}</span></td>
+          <td>${formatDeltaHtml(l.free_delta)}</td>
+          <td>${formatDeltaHtml(l.cash_delta)}</td>
+          <td style="font-size:13px;">${l.description || "-"}</td>
+          <td style="font-size:12px; color:#334155;">
+            Free <b>${Number(l.free_balance_after || 0).toLocaleString()}</b> /
+            Cash <b>${Number(l.cash_balance_after || 0).toLocaleString()}</b>
+          </td>
+        </tr>
+      `).join("");
+    }
+  }
+}
+
+/* =========================================================
+   관리자: 회원 포인트 충전 · 차감 및 전체 원장 관리
+========================================================= */
+async function loadAdminPointsData() {
+  const [wRes, lRes] = await Promise.all([
+    fetch("/api/v1/admin/points/wallets", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/admin/points/ledger", { headers: getAuthHeaders(false) }),
+  ]);
+
+  if (wRes.ok) {
+    adminCachedWallets = await wRes.json();
+    const userOptions = adminCachedWallets
+      .map(u => `<option value="${u.user_id}">${u.nickname} (${u.email}) - Free:${u.free_point.toLocaleString()} / Cash:${u.cash_point.toLocaleString()}</option>`)
+      .join("");
+
+    const sel = document.getElementById("admin-pt-user-id");
+    if (sel) {
+      sel.innerHTML = `<option value="">회원을 선택하세요...</option>` + userOptions;
+    }
+    const filterSel = document.getElementById("admin-pt-ledger-user-filter");
+    if (filterSel) {
+      const curVal = filterSel.value;
+      filterSel.innerHTML =
+        `<option value="">전체 회원 내역</option>` +
+        adminCachedWallets.map(u => `<option value="${u.user_id}">${u.nickname} (${u.email})</option>`).join("");
+      filterSel.value = curVal;
+    }
+    renderAdminPointWallets();
+  }
+
+  if (lRes.ok) {
+    renderAdminPointLedgerRows(await lRes.json());
+  }
+}
+
+function selectUserForPointAdjust(userId) {
+  const sel = document.getElementById("admin-pt-user-id");
+  if (sel) {
+    sel.value = userId;
+    sel.scrollIntoView({ behavior: "smooth" });
+  }
+}
+
+function renderAdminPointWallets() {
+  const tbody = document.getElementById("admin-pt-wallet-list");
+  if (!tbody) return;
+  const kw = (document.getElementById("admin-pt-wallet-search")?.value || "").trim().toLowerCase();
+
+  const filtered = adminCachedWallets.filter(u =>
+    !kw ||
+    (u.nickname || "").toLowerCase().includes(kw) ||
+    (u.email || "").toLowerCase().includes(kw)
+  );
+
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#64748b; padding:16px;">검색된 회원이 없습니다.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(u => `
+    <tr>
+      <td><b>${u.nickname}</b> <small style="color:#64748b;">(${u.email})</small></td>
+      <td><span class="tag">${u.grade}</span></td>
+      <td style="color:#1d4ed8; font-weight:700;">${Number(u.free_point || 0).toLocaleString()} P</td>
+      <td style="color:#15803d; font-weight:700;">${Number(u.cash_point || 0).toLocaleString()} CP</td>
+      <td><b>${Number(u.total_point || 0).toLocaleString()} P</b></td>
+      <td><button type="button" class="secondary" style="padding:4px 9px; font-size:12px;" onclick="selectUserForPointAdjust('${u.user_id}')">충전/차감 선택</button></td>
+    </tr>
+  `).join("");
+}
+
+async function loadAdminPointLedgerOnly() {
+  const uid = document.getElementById("admin-pt-ledger-user-filter")?.value || "";
+  const url = uid
+    ? `/api/v1/admin/points/ledger?user_id=${encodeURIComponent(uid)}`
+    : "/api/v1/admin/points/ledger";
+  const res = await fetch(url, { headers: getAuthHeaders(false) });
+  if (res.ok) {
+    renderAdminPointLedgerRows(await res.json());
+  }
+}
+
+function renderAdminPointLedgerRows(logs) {
+  const tbody = document.getElementById("admin-pt-ledger-list");
+  if (!tbody) return;
+
+  if (!logs || !logs.length) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#64748b; padding:16px;">기록된 포인트 원장이 없습니다.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = logs.map(l => {
+    const u = l.users || {};
+    return `
+      <tr>
+        <td style="font-size:12px; color:#64748b;">${new Date(l.created_at).toLocaleString()}</td>
+        <td><b>${u.nickname || "-"}</b><br/><small style="color:#64748b;">${u.email || ""}</small></td>
+        <td><span class="tag">${formatPointTxLabel(l.tx_type)}</span></td>
+        <td>${formatDeltaHtml(l.free_delta)}</td>
+        <td>${formatDeltaHtml(l.cash_delta)}</td>
+        <td style="font-size:13px;">${l.description || "-"}</td>
+        <td style="font-size:12px;">
+          Free <b>${Number(l.free_balance_after || 0).toLocaleString()}</b> /
+          Cash <b>${Number(l.cash_balance_after || 0).toLocaleString()}</b>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+async function handleAdminAdjustPoints(e) {
+  e.preventDefault();
+  clearMsg();
+
+  const user_id = document.getElementById("admin-pt-user-id").value;
+  const action = document.getElementById("admin-pt-action").value;
+  const point_type = document.getElementById("admin-pt-type").value;
+  const amount = parseInt(document.getElementById("admin-pt-amount").value, 10) || 0;
+  const description = document.getElementById("admin-pt-desc").value.trim();
+
+  if (action === "DEDUCT") {
+    if (!confirm(`선택한 회원의 ${point_type}_point에서 ${amount.toLocaleString()}P를 차감하시겠습니까?\n(이 차감 기록은 원장에 영구 보존되며 관리자도 삭제할 수 없습니다.)`)) {
+      return;
+    }
+  }
+
+  const res = await fetch("/api/v1/admin/points/adjust", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ user_id, action, point_type, amount, description }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return showMsg(data.detail || "포인트 처리 실패", true);
+  }
+
+  document.getElementById("admin-pt-amount").value = "";
+  document.getElementById("admin-pt-desc").value = "";
+  showMsg(data.message || "포인트가 반영되었습니다.");
+  await loadAdminPointsData();
+  await loadMyPointWalletAndLedger();
+}

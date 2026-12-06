@@ -9,6 +9,7 @@ from app.core.database import supabase
 from app.core.security import hash_password, verify_password, create_access_token
 from app.core.validators import validate_and_check_nickname
 from app.base.auth.dependencies import get_current_user
+from app.core.points import get_or_create_wallet
 
 router = APIRouter()
 
@@ -147,3 +148,29 @@ def confirm_password_reset(req: PasswordResetConfirmModel):
     supabase.table("password_reset_tokens").update({"used": True}).eq("id", token_row["id"]).execute()
 
     return {"message": "비밀번호가 성공적으로 초기화되었습니다. 새 비밀번호로 로그인해 주세요."}
+
+@router.get("/me/wallet")
+def get_my_wallet(current_user: dict = Depends(get_current_user)):
+    wallet = get_or_create_wallet(str(current_user["id"]))
+    free_pt = int(wallet.get("free_point") or 0)
+    cash_pt = int(wallet.get("cash_point") or 0)
+    return {
+        "user_id": str(current_user["id"]),
+        "free_point": free_pt,
+        "cash_point": cash_pt,
+        "total_point": free_pt + cash_pt,
+        "updated_at": wallet.get("updated_at"),
+    }
+
+
+@router.get("/me/point-ledger")
+def get_my_point_ledger(current_user: dict = Depends(get_current_user)):
+    res = (
+        supabase.table("point_ledger")
+        .select("*")
+        .eq("user_id", str(current_user["id"]))
+        .order("created_at", desc=True)
+        .limit(100)
+        .execute()
+    )
+    return res.data or []

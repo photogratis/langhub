@@ -8,6 +8,7 @@ from app.base.auth.router import get_current_user
 from app.base.auth.schemas import UserResponse
 from app.base.admin.schemas import GradeCreateRequest, AdminUserUpdateRequest, ModulePolicyUpdateRequest
 from app.core.module_loader import LOADED_MANIFESTS
+from app.core.points import get_or_create_wallet, earn_points, spend_points
 
 router = APIRouter()
 
@@ -200,3 +201,151 @@ def add_forbidden_nickname(
         raise HTTPException(status_code=500, detail="금지어 등록에 실패했습니다.")
 
     return res.data[0]
+
+class AdminPointAdjustRequest(BaseModel):
+    user_id: str
+    action: str          # "CHARGE" (충전/지급) 또는 "DEDUCT" (차감)
+    point_type: str      # "FREE" (free_point) 또는 "CASH" (cash_point)
+    amount: int
+    description: str
+
+
+@router.get("/points/wallets")
+def list_all_user_wallets(admin: dict = Depends(require_admin)):
+    users = (
+        supabase.table("users")
+        .select("id, email, nickname, grade, is_active")
+        .order("created_at", desc=True)
+        .execute()
+        .data
+        or []
+    )
+    wallets = supabase.table("user_wallets").select("*").execute().data or []
+    wallet_map = {str(w["user_id"]): w for w in wallets}
+
+    result = []
+    for u in users:
+        uid = str(u["id"])
+        w = wallet_map.get(uid, {})
+        free_pt = int(w.get("free_point") or 0)
+        cash_pt = int(w.get("cash_point") or 0)
+        result.append({
+            "user_id": uid,
+            "email": u.get("email", ""),
+            "nickname": u.get("nickname", ""),
+            "grade": u.get("grade", ""),
+            "is_active": u.get("is_active", True),
+            "free_point": free_pt,
+            "cash_point": cash_pt,
+            "total_point": free_pt + cash_pt,
+            "updated_at": w.get("updated_at"),
+        })
+    return result
+
+
+@router.post("/points/adjust")
+def admin_adjust_user_points(
+    req: AdminPointAdjustRequest,
+    admin: dict = Depends(require_admin),
+):
+    action = req.action.strip().upper()
+    ptype = req.point_type.strip().upper()
+    desc = req.description.strip()
+
+    if action not in ("CHARGE", "DEDUCT"):
+        raise HTTPException(status_code=400, detail="작업 구분은 CHARGE 또는 DEDUCT 여야 합니다.")
+    if ptype not in ("FREE", "CASH"):
+        raise HTTPException(status_code=400, detail="포인트 종류는 FREE 또는 CASH 여야 합니다.")
+    if req.amount <= 0:
+        raise HTTPException(status_code=400, detail="포인트 수량은 1 이상이어야 합니다.")
+    if not desc:
+        raise HTTPException(status_code=400, detail="지급 또는 차감 사유를 반드시 입력해 주세요.")
+
+    target_res = supabase.table("users").select("id, nickname").eq("id", req.user_id).execute()
+    if not target_res.data:
+        raise HTTPException(status_code=404, detail="대상 회원을 찾을 수 없습니다.")
+
+    admin_tag = f"[관리자:{admin.get('nickname', 'ADMIN')}] {desc}"
+
+    if action == "CHARGE":
+        res = earn_points(
+            user_id=req.user_id,
+            point_type=ptype,
+            amount=req.amount,
+            description=admin_tag,
+            ref_module="admin",
+            ref_id=str(admin["id"]),
+            tx_type="ADMIN_ADJUST",
+        )
+        return {"message": f"{req.amount:,}P 충전이 완료되었습니다.", **res}
+
+    # DEDUCT (관리자 직접 차감: 지정한 포인트 종류에서 정확히 차감)
+    wallet = get_or_create_wallet(req.user_id)
+    cur_free = int(wallet.get("free_point") or 0)
+    cur_cash = int(wallet.get("cash_point") or 0)
+
+    if ptype == "FREE":
+        if cur_free < req.amount:
+            raise HTTPException(
+                status_code=400,
+                detail=f"보유 free_point({cur_free:,}P)가 차감할 수량({req.amount:,}P)보다 적습니다.",
+            )
+        new_free = cur_free - req.amount
+        new_cash = cur_cash
+        free_delta = -req.amount
+        cash_delta = 0
+    else:
+        if cur_cash < req.amount:
+            raise HTTPException(
+                status_code=400,
+                detail=f"보유 cash_point({cur_cash:,}P)가 차감할 수량({req.amount:,}P)보다 적습니다.",
+            )
+        new_free = cur_free
+        new_cash = cur_cash - req.amount
+        free_delta = 0
+        cash_delta = -req.amount
+
+    from datetime import datetime, timezone
+    supabase.table("user_wallets").update({
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("user_id", str(req.user_id)).execute()
+
+    ledger_row = {
+        "user_id": str(req.user_id),
+        "tx_type": "ADMIN_ADJUST",
+        "free_delta": free_delta,
+        "cash_delta": cash_delta,
+        "free_balance_after": new_free,
+        "cash_balance_after": new_cash,
+        "allow_free_used": ptype == "FREE",
+        "ref_module": "admin",
+        "ref_id": str(admin["id"]),
+        "description": admin_tag,
+    }
+    supabase.table("point_ledger").insert(ledger_row).execute()
+
+    return {
+        "message": f"{req.amount:,}P 차감이 완료되었습니다.",
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "total_point": new_free + new_cash,
+    }
+
+
+@router.get("/points/ledger")
+def list_all_point_ledger(
+    user_id: Optional[str] = Query(None),
+    admin: dict = Depends(require_admin),
+):
+    query = (
+        supabase.table("point_ledger")
+        .select("*, users(email, nickname)")
+        .order("created_at", desc=True)
+        .limit(200)
+    )
+    if user_id:
+        query = query.eq("user_id", user_id)
+    res = query.execute()
+    return res.data or []
