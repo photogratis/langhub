@@ -1,16 +1,16 @@
 {
-  "id": "korean_conversation",
+  "module_id": "korean_conversation",
   "name": "한국어 회화 연습",
   "name_id": "Latihan Percakapan Korea",
   "description": "남성·여성 다중 음성 TTS와 역할극(Role-play)으로 실전 한국어 대화를 연습합니다.",
   "description_id": "Berlatih percakapan bahasa Korea dengan TTS multi-suara (pria/wanita) dan mode bermain peran.",
-  "icon": "💬",
   "version": "1.0.0",
-  "enabled": true,
-  "order": 35,
+  "type": "feature",
+  "dependencies": [],
   "ui": {
-    "html": "ui/widget.html",
-    "js": "ui/widget.js",
+    "asset_module": "korean_conversation",
+    "html": "widget.html",
+    "js": "widget.js",
     "init_fn": "initKoreanConversationModule"
   }
 }
