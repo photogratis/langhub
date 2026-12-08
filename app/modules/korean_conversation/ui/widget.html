@@ -1,0 +1,158 @@
+<div id="korean-conversation-module">
+  <!-- 상단 탭 -->
+  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; border-bottom:1px solid #e2e8f0; padding-bottom:10px;">
+    <button type="button" id="kc-tab-practice" onclick="switchKconvTab('practice')">💬 회화 연습</button>
+    <button type="button" id="kc-tab-admin" class="secondary kconv-staff-only hidden" onclick="switchKconvTab('admin')">⚙️ 회화·역할 등록 관리</button>
+  </div>
+
+  <!-- =========================================================
+       탭 1: 회화 연습 (목록 + 대화 플레이어 + 역할극 모드)
+  ========================================================= -->
+  <div id="kc-view-practice">
+    <!-- 필터 바 -->
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+      <select id="kc-filter-group" onchange="loadKconvDialogues()" style="min-width:150px;"></select>
+      <select id="kc-filter-level" onchange="loadKconvDialogues()" style="min-width:120px;">
+        <option value="">전체 난이도</option>
+        <option value="초급">초급</option>
+        <option value="중급">중급</option>
+        <option value="고급">고급</option>
+      </select>
+      <input type="text" id="kc-filter-q" placeholder="회화 주제 검색..." oninput="loadKconvDialogues()" style="flex:1; min-width:160px;" />
+    </div>
+
+    <!-- 시나리오 목록 -->
+    <div id="kc-dialogue-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;"></div>
+
+    <!-- 선택된 회화 학습 스튜디오 -->
+    <div id="kc-studio-box" class="hidden" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:12px; padding:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div>
+          <span id="kc-active-level" class="pos-badge">초급</span>
+          <span id="kc-active-group" class="tag hidden" style="background:#f3e8ff; color:#6b21a8; margin-left:4px;"></span>
+          <h3 id="kc-active-title" style="margin:6px 0 2px 0; font-size:18px; color:#0f172a;"></h3>
+          <div id="kc-active-roles-badge" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;"></div>
+        </div>
+
+        <!-- 번역 표시 토글 -->
+        <label style="font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="kc-show-translation" checked onchange="renderConversationLines()" />
+          <span id="kc-lbl-show-trans">인도네시아어 번역 보기</span>
+        </label>
+      </div>
+
+      <!-- TTS & 역할극(Role-Play) 컨트롤 바 -->
+      <div style="background:#0f172a; color:#f8fafc; border-radius:10px; padding:12px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <button type="button" id="kc-btn-play-all" style="background:#16a34a;" onclick="playFullConversation(1.0)">▶️ 전체 대화 듣기 (1.0x)</button>
+            <button type="button" id="kc-btn-play-slow" style="background:#0284c7;" onclick="playFullConversation(0.8)">🐢 천천히 듣기 (0.8x)</button>
+            <button type="button" id="kc-btn-stop-tts" class="hidden" style="background:#dc2626;" onclick="stopKconvTts()">⏹️ 정지</button>
+          </div>
+
+          <!-- 역할극 선택 -->
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span id="kc-lbl-roleplay" style="font-size:12.5px; color:#94a3b8;">🎭 내 역할 선택:</span>
+            <select id="kc-my-role-select" onchange="onChangeMyRole()" style="padding:4px 8px; border-radius:6px; font-size:13px;">
+              <option value="">전체 듣기 모드</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="kc-player-status" style="font-size:12.5px; color:#38bdf8;">
+          대사를 클릭하면 해당 문장만 들을 수 있고, [전체 대화 듣기]를 누르면 역할별 목소리로 순서대로 재생됩니다.
+        </div>
+      </div>
+
+      <!-- 말풍선 대화 영역 -->
+      <div id="kc-chat-container" style="display:flex; flex-direction:column; gap:10px; max-height:480px; overflow-y:auto; padding:6px;"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       탭 2: 관리자/선생님 전용 회화 & 역할 등록 관리
+  ========================================================= -->
+  <div id="kc-view-admin" class="hidden">
+    <!-- 그룹 관리 -->
+    <div style="background:#faf5ff; border:1px solid #e9d5ff; border-radius:10px; padding:12px; margin-bottom:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="color:#581c87;">📁 회화 단원(그룹) 관리</strong>
+        <button type="button" class="secondary" style="font-size:12px; padding:4px 10px;" onclick="document.getElementById('kc-grp-body').classList.toggle('hidden')">+ 그룹 추가 / 목록</button>
+      </div>
+      <div id="kc-grp-body" class="hidden" style="margin-top:10px;">
+        <form onsubmit="handleCreateKconvGroup(event)" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+          <input type="text" id="kc-grp-title" placeholder="그룹명 (예: 1과. 카페에서 주문하기)" required style="flex:1; min-width:180px;" />
+          <input type="text" id="kc-grp-title-id" placeholder="인도네시아어 그룹명 (선택)" style="flex:1; min-width:180px;" />
+          <select id="kc-grp-level">
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+          </select>
+          <button type="submit" style="background:#7e22ce;">그룹 저장</button>
+        </form>
+        <div id="kc-admin-group-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+      </div>
+    </div>
+
+    <!-- 회화 등록 / 수정 폼 -->
+    <div style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px; margin-bottom:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h4 id="kc-form-heading" style="margin:0;">➕ 새 회화 시나리오 등록</h4>
+        <button type="button" id="kc-btn-reset-form" class="secondary hidden" style="font-size:12px;" onclick="resetKconvForm()">새로 작성 모드로 전환</button>
+      </div>
+
+      <form onsubmit="handleSaveKconvDialogue(event)">
+        <input type="hidden" id="kc-edit-id" value="" />
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:12px;">
+          <div>
+            <label style="font-size:12px; font-weight:700;">소속 그룹</label>
+            <select id="kc-form-group" style="width:100%;"></select>
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">난이도</label>
+            <select id="kc-form-level" style="width:100%;">
+              <option value="초급">초급</option>
+              <option value="중급">중급</option>
+              <option value="고급">고급</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">회화 제목 (한국어) *</label>
+            <input type="text" id="kc-form-title" required placeholder="예: 아메리카노 한 잔 주세요" style="width:100%;" />
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">회화 제목 (인도네시아어)</label>
+            <input type="text" id="kc-form-title-id" placeholder="Contoh: Pesan satu Americano" style="width:100%;" />
+          </div>
+        </div>
+
+        <!-- 1단계: 등장인물(역할) 및 목소리 설정 -->
+        <div style="background:#f1f5f9; border-radius:8px; padding:12px; margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="font-size:13.5px; color:#0f172a;">🎭 1. 등장인물(역할) 및 TTS 목소리 설정</strong>
+            <button type="button" style="background:#0284c7; padding:4px 10px; font-size:12px;" onclick="addKconvRoleRow()">+ 역할 추가</button>
+          </div>
+          <div style="font-size:12px; color:#475569; margin-bottom:8px;">
+            역할마다 <b>성별(남성/여성 톤)</b>과 <b>브라우저 한국어 음성/음높이(Pitch)</b>를 다르게 지정하고 [미리듣기]로 테스트할 수 있습니다.
+          </div>
+          <div id="kc-roles-editor" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
+        <!-- 2단계: 대화 문장(Turn) 입력 -->
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="font-size:13.5px; color:#0f172a;">💬 2. 대화 내용 입력 (순서대로 재생)</strong>
+            <button type="button" style="background:#16a34a; padding:4px 10px; font-size:12px;" onclick="addKconvLineRow()">+ 대사 추가</button>
+          </div>
+          <div id="kc-lines-editor" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
+        <button type="submit" style="width:100%; background:#2563eb; padding:10px; font-weight:700;">💾 회화 시나리오 저장하기</button>
+      </form>
+    </div>
+
+    <!-- 등록된 회화 목록 -->
+    <div id="kc-admin-dialogue-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+  </div>
+</div>
