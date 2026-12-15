@@ -1,17 +1,15 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from pathlib import Path
 import random
-import asyncio
-import json
-import uuid
+import time
 
 router = APIRouter(prefix="/village_world", tags=["village_world"])
 
 UI_DIR = Path(__file__).parent / "ui"
 
-# 초기 AI 주민 데이터
+# AI 주민 데이터
 AI_RESIDENTS = [
     {
         "id": "npc_1",
@@ -57,80 +55,16 @@ AI_RESIDENTS = [
     }
 ]
 
-
-class ConnectionManager:
-    def __init__(self):
-        # { player_id: {"ws": WebSocket, "name": str, "x": float, "y": float} }
-        self.active_players: dict[str, dict] = {}
-        self._npc_task_started = False
-
-    async def connect(self, player_id: str, name: str, ws: WebSocket):
-        await ws.accept()
-        self.active_players[player_id] = {
-            "ws": ws,
-            "name": name,
-            "x": 480,
-            "y": 480,
-        }
-        # AI 주민 이동 루프가 아직 안 돌고 있으면 시작
-        if not self._npc_task_started:
-            self._npc_task_started = True
-            asyncio.create_task(self._npc_wander_loop())
-
-        await self.broadcast_state()
-
-    def disconnect(self, player_id: str):
-        if player_id in self.active_players:
-            del self.active_players[player_id]
-
-    def update_player_pos(self, player_id: str, x: float, y: float):
-        if player_id in self.active_players:
-            self.active_players[player_id]["x"] = x
-            self.active_players[player_id]["y"] = y
-
-    async def broadcast_state(self):
-        if not self.active_players:
-            return
-
-        players_payload = [
-            {
-                "id": pid,
-                "name": info["name"],
-                "x": info["x"],
-                "y": info["y"],
-            }
-            for pid, info in self.active_players.items()
-        ]
-
-        message = json.dumps({
-            "type": "state",
-            "players": players_payload,
-            "residents": AI_RESIDENTS,
-        }, ensure_ascii=False)
-
-        disconnected = []
-        for pid, info in list(self.active_players.items()):
-            try:
-                await info["ws"].send_text(message)
-            except Exception:
-                disconnected.append(pid)
-
-        for pid in disconnected:
-            self.disconnect(pid)
-
-    async def _npc_wander_loop(self):
-        while True:
-            await asyncio.sleep(3)
-            if not self.active_players:
-                continue
-            for npc in AI_RESIDENTS:
-                if not npc["occupied_by_user"]:
-                    npc["x"] = max(100, min(860, npc["x"] + random.randint(-25, 25)))
-                    npc["y"] = max(100, min(500, npc["y"] + random.randint(-25, 25)))
-            await self.broadcast_state()
+# 접속 중인 플레이어 목록: { player_id: {"name": str, "x": float, "y": float, "last_seen": float} }
+ACTIVE_PLAYERS: dict[str, dict] = {}
+LAST_NPC_MOVE = 0.0
 
 
-manager = ConnectionManager()
+class SyncRequest(BaseModel):
+    player_id: str
+    name: str
+    x: float
+    y: float
 
 
 class InteractRequest(BaseModel):
@@ -145,33 +79,41 @@ async def get_village_widget():
     return HTMLResponse(content=widget_file.read_text(encoding="utf-8"))
 
 
-@router.websocket("/ws")
-async def village_websocket(websocket: WebSocket, name: str = ""):
-    player_id = str(uuid.uuid4())[:8]
-    display_name = name.strip() if name.strip() else f"모험가-{player_id[:4]}"
+@router.post("/api/sync")
+async def sync_world(req: SyncRequest):
+    global LAST_NPC_MOVE
+    now = time.time()
 
-    await manager.connect(player_id, display_name, websocket)
+    # 1. 내 위치 및 접속 시간 갱신
+    ACTIVE_PLAYERS[req.player_id] = {
+        "name": req.name,
+        "x": req.x,
+        "y": req.y,
+        "last_seen": now,
+    }
 
-    # 본인 ID 안내
-    await websocket.send_text(json.dumps({
-        "type": "welcome",
-        "player_id": player_id,
-        "name": display_name
-    }, ensure_ascii=False))
+    # 2. 5초 이상 응답 없는 접속자 정리
+    expired = [pid for pid, info in ACTIVE_PLAYERS.items() if now - info["last_seen"] > 5.0]
+    for pid in expired:
+        del ACTIVE_PLAYERS[pid]
 
-    try:
-        while True:
-            raw = await websocket.receive_text()
-            data = json.loads(raw)
-            if data.get("type") == "move":
-                manager.update_player_pos(player_id, data.get("x", 480), data.get("y", 480))
-                await manager.broadcast_state()
-    except WebSocketDisconnect:
-        manager.disconnect(player_id)
-        await manager.broadcast_state()
-    except Exception:
-        manager.disconnect(player_id)
-        await manager.broadcast_state()
+    # 3. 3초마다 AI 주민 위치 이동
+    if now - LAST_NPC_MOVE > 3.0:
+        LAST_NPC_MOVE = now
+        for npc in AI_RESIDENTS:
+            if not npc["occupied_by_user"]:
+                npc["x"] = max(100, min(860, npc["x"] + random.randint(-25, 25)))
+                npc["y"] = max(100, min(500, npc["y"] + random.randint(-25, 25)))
+
+    players_list = [
+        {"id": pid, "name": info["name"], "x": info["x"], "y": info["y"]}
+        for pid, info in ACTIVE_PLAYERS.items()
+    ]
+
+    return {
+        "players": players_list,
+        "residents": AI_RESIDENTS,
+    }
 
 
 @router.post("/api/interact")
@@ -198,7 +140,6 @@ async def interact_with_resident(req: InteractRequest):
             }
         npc["occupied_by_user"] = req.user_name
         npc["name"] = f"{req.user_name} (유저 운영 중)"
-        await manager.broadcast_state()
         return {
             "status": "ok",
             "message": f"축하합니다! 이제 '{npc['role']}' 자리를 AI로부터 인수했습니다."

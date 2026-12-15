@@ -1,12 +1,15 @@
 (function () {
   let userPoints = 100;
-  let myPlayerId = null;
-  let myPlayerName = '모험가';
+  let apiBase = '/village_world';
+
+  // 브라우저 탭(계정)마다 고유 ID 생성
+  const myPlayerId = 'p_' + Math.random().toString(36).substring(2, 10);
+  let myPlayerName = '모험가-' + myPlayerId.slice(2, 6);
   let selectedNpc = null;
 
   let npcSprites = {};
   let npcLabels = {};
-  let otherPlayers = {}; // { id: { sprite, label } }
+  let otherPlayers = {};
 
   let player = null;
   let playerLabel = null;
@@ -15,27 +18,48 @@
   let spaceKey = null;
   let escKey = null;
 
-  let socket = null;
+  let syncTimer = null;
+  let isSyncing = false;
   let gameInstance = null;
   let activeScene = null;
-  let lastSentX = 0;
-  let lastSentY = 0;
-  let lastSendTime = 0;
 
-  // 기존 로그인 유저 이름 가져오기 시도
   function detectUserName() {
     try {
       const savedUser = localStorage.getItem('user_name') || localStorage.getItem('username');
-      if (savedUser) return savedUser;
-      const headerName = document.querySelector('#user-display-name, .user-name');
+      if (savedUser && savedUser.trim()) return savedUser.trim();
+      const headerName = document.querySelector('#user-display-name, .user-name, [data-user-name]');
       if (headerName && headerName.textContent.trim()) {
         return headerName.textContent.trim();
       }
     } catch (e) {}
-    return '';
+    return myPlayerName;
+  }
+
+  async function detectApiBase() {
+    const candidates = ['/village_world', '/modules/village_world'];
+    for (const base of candidates) {
+      try {
+        const res = await fetch(`${base}/api/sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            player_id: myPlayerId,
+            name: myPlayerName,
+            x: 480,
+            y: 480
+          })
+        });
+        if (res.ok) {
+          apiBase = base;
+          return true;
+        }
+      } catch (e) {}
+    }
+    return false;
   }
 
   function loadPhaserAndInit() {
+    myPlayerName = detectUserName();
     if (window.Phaser) {
       initVillageWorld();
       return;
@@ -46,7 +70,7 @@
     document.head.appendChild(script);
   }
 
-  function initVillageWorld() {
+  async function initVillageWorld() {
     const container = document.getElementById('vw-phaser-container');
     if (!container) return;
 
@@ -54,9 +78,9 @@
       gameInstance.destroy(true);
       gameInstance = null;
     }
-    if (socket) {
-      socket.close();
-      socket = null;
+    if (syncTimer) {
+      clearInterval(syncTimer);
+      syncTimer = null;
     }
 
     npcSprites = {};
@@ -67,6 +91,13 @@
     document.getElementById('vw-btn-buy').onclick = () => sendAction('buy');
     document.getElementById('vw-btn-takeover').onclick = () => sendAction('takeover');
     document.getElementById('vw-btn-close').onclick = closeDialog;
+
+    const connected = await detectApiBase();
+    const statusEl = document.getElementById('vw-conn-status');
+    if (statusEl) {
+      statusEl.innerText = connected ? '실시간 동기화 중' : '서버 연결 실패';
+      statusEl.style.color = connected ? '#a3be8c' : '#bf616a';
+    }
 
     const config = {
       type: Phaser.AUTO,
@@ -114,7 +145,7 @@
     g.generateTexture('vw_npc_tex', 36, 36);
     g.clear();
 
-    // 유저가 인수한 직업 자리 (초록색)
+    // 유저가 인수한 자리 (초록색)
     g.fillStyle(0xa3be8c, 1);
     g.fillCircle(18, 18, 18);
     g.lineStyle(3, 0xffffff, 1);
@@ -151,7 +182,7 @@
     player = this.physics.add.sprite(480, 480, 'vw_player_tex');
     player.setCollideWorldBounds(true);
 
-    playerLabel = this.add.text(480, 508, '나 (접속 중...)', {
+    playerLabel = this.add.text(480, 508, `${myPlayerName} (나)`, {
       fontSize: '13px',
       color: '#88c0d0',
       fontStyle: 'bold'
@@ -162,42 +193,53 @@
     spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
 
-    connectWebSocket();
-  }
-
-  function connectWebSocket() {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const userName = encodeURIComponent(detectUserName());
-    const wsUrl = `${protocol}//${window.location.host}/village_world/ws?name=${userName}`;
-
-    socket = new WebSocket(wsUrl);
-
-    socket.onmessage = (event) => {
+    // 0.15초(150ms) 간격으로 실시간 좌표 및 마을 상태 동기화
+    syncWithServer();
+    syncTimer = setInterval(() => {
       if (!document.getElementById('vw-phaser-container')) {
-        socket.close();
+        clearInterval(syncTimer);
         return;
       }
+      syncWithServer();
+    }, 150);
+  }
 
-      const data = JSON.parse(event.data);
+  async function syncWithServer() {
+    if (isSyncing || !player) return;
+    isSyncing = true;
 
-      if (data.type === 'welcome') {
-        myPlayerId = data.player_id;
-        myPlayerName = data.name;
-        if (playerLabel) {
-          playerLabel.setText(`${myPlayerName} (나)`);
-        }
-      } else if (data.type === 'state') {
-        syncPlayers(data.players);
-        syncResidents(data.residents);
+    try {
+      const res = await fetch(`${apiBase}/api/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player_id: myPlayerId,
+          name: myPlayerName,
+          x: Math.round(player.x),
+          y: Math.round(player.y)
+        })
+      });
+
+      if (!res.ok) return;
+      const data = await res.json();
+
+      const statusEl = document.getElementById('vw-conn-status');
+      if (statusEl) {
+        statusEl.innerText = '실시간 동기화 중';
+        statusEl.style.color = '#a3be8c';
       }
-    };
 
-    socket.onclose = () => {
-      // 화면이 아직 열려있다면 2초 후 자동 재연결
-      if (document.getElementById('vw-phaser-container')) {
-        setTimeout(connectWebSocket, 2000);
+      syncPlayers(data.players || []);
+      syncResidents(data.residents || []);
+    } catch (e) {
+      const statusEl = document.getElementById('vw-conn-status');
+      if (statusEl) {
+        statusEl.innerText = '연결 재시도 중...';
+        statusEl.style.color = '#bf616a';
       }
-    };
+    } finally {
+      isSyncing = false;
+    }
   }
 
   function syncPlayers(players) {
@@ -216,8 +258,8 @@
         const sprite = activeScene.add.sprite(p.x, p.y, 'vw_other_player_tex');
         const label = activeScene.add.text(p.x, p.y + 28, p.name, {
           fontSize: '12px',
-          color: '#d8dee9',
-          backgroundColor: 'rgba(67,76,94,0.85)',
+          color: '#ffffff',
+          backgroundColor: 'rgba(180,142,173,0.85)',
           padding: { x: 5, y: 2 }
         }).setOrigin(0.5);
 
@@ -228,20 +270,19 @@
           targets: target.sprite,
           x: p.x,
           y: p.y,
-          duration: 120,
+          duration: 140,
           ease: 'Linear'
         });
         activeScene.tweens.add({
           targets: target.label,
           x: p.x,
           y: p.y + 28,
-          duration: 120,
+          duration: 140,
           ease: 'Linear'
         });
       }
     });
 
-    // 퇴장한 유저 제거
     Object.keys(otherPlayers).forEach(id => {
       if (!currentIds.has(id)) {
         otherPlayers[id].sprite.destroy();
@@ -293,7 +334,7 @@
     });
   }
 
-  function update(time) {
+  function update() {
     if (!player) return;
     const speed = 220;
     player.setVelocity(0);
@@ -314,24 +355,6 @@
 
     if (playerLabel) {
       playerLabel.setPosition(player.x, player.y + 28);
-    }
-
-    // 위치가 변했을 때 초당 약 15회 간격으로 서버에 좌표 전송
-    if (
-      socket &&
-      socket.readyState === WebSocket.OPEN &&
-      time - lastSendTime > 65 &&
-      (Math.abs(player.x - lastSentX) > 1 || Math.abs(player.y - lastSentY) > 1)
-    ) {
-      lastSentX = Math.round(player.x);
-      lastSentY = Math.round(player.y);
-      lastSendTime = time;
-
-      socket.send(JSON.stringify({
-        type: 'move',
-        x: lastSentX,
-        y: lastSentY
-      }));
     }
 
     if (Phaser.Input.Keyboard.JustDown(spaceKey)) {
@@ -368,7 +391,7 @@
       return;
     }
 
-    const res = await fetch('/village_world/api/interact', {
+    const res = await fetch(`${apiBase}/api/interact`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
