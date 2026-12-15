@@ -13,7 +13,6 @@
     user-select: none;
     -webkit-user-select: none;
   }
-  /* 모바일 또는 전체화면 버튼 클릭 시 화면 꽉 채우기 */
   #vw-wrapper.vw-fullscreen {
     position: fixed !important;
     inset: 0 !important;
@@ -63,15 +62,10 @@
   #vw-btn-fullscreen:hover {
     background: #4c566a;
   }
-  @media (max-width: 768px) {
-    #vw-hud-top {
-      right: 10px;
-      font-size: 12px;
-      padding: 6px 10px;
-    }
-    .vw-desktop-only {
-      display: none;
-    }
+  #vw-wrapper.vw-mobile-mode #vw-hud-top {
+    right: 10px;
+    font-size: 12px;
+    padding: 6px 10px;
   }
   #vw-dialog-box {
     position: absolute;
@@ -123,13 +117,11 @@
 
 <div id="vw-wrapper">
   <div id="vw-hud-top">
-    <div id="vw-hud-info">
-      <strong>2.5D 마을</strong><span class="vw-desktop-only"> | 이동: 방향키 | 대화: 스페이스</span>
-    </div>
+    <div id="vw-hud-guide"><strong>2.5D 마을 광장</strong></div>
     <div style="display:flex; align-items:center; gap:8px;">
       <div id="vw-hud-info">
         <span id="vw-conn-status" style="color:#ebcb8b;">연결 중</span> |
-        <span class="vw-desktop-only">좌표: <span id="vw-coords" style="color:#88c0d0;">1200, 850</span> | </span>
+        <span id="vw-coords-wrap">좌표: <span id="vw-coords" style="color:#88c0d0;">1200, 850</span> | </span>
         접속: <span id="vw-online-count" style="color:#a3be8c; font-weight:bold;">1</span>명 |
         <span id="vw-user-points" style="color:#ebcb8b; font-weight:bold;">100</span> P
       </div>
@@ -146,7 +138,7 @@
       <button class="vw-btn" id="vw-btn-talk">대화하기</button>
       <button class="vw-btn vw-btn-primary" id="vw-btn-buy">물품 구매하기</button>
       <button class="vw-btn vw-btn-takeover" id="vw-btn-takeover">이 직업 인수하기 (AI 대체)</button>
-      <button class="vw-btn vw-btn-close" id="vw-btn-close">닫기 (ESC)</button>
+      <button class="vw-btn vw-btn-close" id="vw-btn-close">닫기</button>
     </div>
   </div>
 </div>
