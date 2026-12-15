@@ -1,5 +1,5 @@
-from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from pathlib import Path
 import random
@@ -9,7 +9,6 @@ router = APIRouter(prefix="/village_world", tags=["village_world"])
 
 UI_DIR = Path(__file__).parent / "ui"
 
-# 넓은 2.5D 마을 광장(중심 1200, 800 기준)에 배치된 AI 주민 데이터
 AI_RESIDENTS = [
     {
         "id": "npc_1",
@@ -76,6 +75,23 @@ class InteractRequest(BaseModel):
 async def get_village_widget():
     widget_file = UI_DIR / "widget.html"
     return HTMLResponse(content=widget_file.read_text(encoding="utf-8"))
+
+
+# 분리된 JS 파일(world_core.js, pc.js, mobile.js) 제공 엔드포인트
+@router.get("/ui/{filename}")
+async def get_village_ui_script(filename: str):
+    allowed_files = {"world_core.js", "pc.js", "mobile.js", "widget.js"}
+    if filename not in allowed_files:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    target_file = UI_DIR / filename
+    if not target_file.exists():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    return Response(
+        content=target_file.read_text(encoding="utf-8"),
+        media_type="application/javascript; charset=utf-8"
+    )
 
 
 @router.post("/api/sync")

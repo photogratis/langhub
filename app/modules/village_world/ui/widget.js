@@ -13,25 +13,38 @@
       script.id = id;
       script.src = src + '?v=' + Date.now();
       script.onload = resolve;
-      script.onerror = reject;
+      script.onerror = () => reject(new Error('스크립트 로드 실패: ' + src));
       document.head.appendChild(script);
     });
   }
 
   async function resolveUiBasePath() {
-    // 기존 플랫폼 정적 경로 후보 탐색
     const candidates = [
-      '/modules/village_world/ui',
+      '/api/village_world/ui',
+      '/api/modules/village_world/ui',
       '/village_world/ui',
-      '/app/modules/village_world/ui'
+      '/modules/village_world/ui'
     ];
-    for (const base of candidates) {
+
+    try {
+      const specRes = await fetch('/openapi.json');
+      if (specRes.ok) {
+        const spec = await specRes.json();
+        const paths = Object.keys(spec.paths || {});
+        const uiPath = paths.find(p => p.includes('village_world') && p.includes('/ui/'));
+        if (uiPath) {
+          candidates.unshift(uiPath.replace(/\/\{filename\}$/, ''));
+        }
+      }
+    } catch (e) {}
+
+    for (const base of [...new Set(candidates)]) {
       try {
-        const res = await fetch(`${base}/world_core.js`, { method: 'HEAD' });
+        const res = await fetch(`${base}/world_core.js`, { method: 'GET' });
         if (res.ok) return base;
       } catch (e) {}
     }
-    return '/modules/village_world/ui';
+    throw new Error('UI 경로를 찾을 수 없습니다.');
   }
 
   async function bootstrapVillageWorld() {
@@ -61,7 +74,7 @@
         }
       }
     } catch (e) {
-      container.innerHTML = '<div style="padding:40px; text-align:center; color:#bf616a;">마을 모듈 파일을 불러오지 못했습니다.</div>';
+      container.innerHTML = `<div style="padding:40px; text-align:center; color:#bf616a;">마을 모듈 파일을 불러오지 못했습니다.<br><small>${e.message}</small></div>`;
     }
   }
 
