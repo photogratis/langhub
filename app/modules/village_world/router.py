@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, Response, FileResponse
 from pydantic import BaseModel
 from pathlib import Path
@@ -151,6 +151,7 @@ DEFAULT_NPCS = [
     {"id": "npc_6", "map_id": "indoor_academy", "name": "AI 선생님 은지", "role": "한국어 강사", "x": 600, "y": 400, "item_id": "item_americano", "item": "아이스 아메리카노", "price": 4, "occupied_by_user": None, "dialogues": ["공부하면서 시원한 아이스 아메리카노 한 잔 하세요!"]},
 ]
 
+# 자주 읽는 맵/사물/아이템 카탈로그 메모리 캐시 (5분 유지, 관리자 수정 시 즉시 갱신)
 WORLD_CACHE = {
     "loaded": False,
     "maps": dict(DEFAULT_MAPS),
@@ -162,9 +163,9 @@ WORLD_CACHE = {
     "last_db_sync": 0.0,
 }
 
-# 오프라인/비로그인 게스트용 메모리 지갑 및 인벤토리
-MEMORY_WALLETS: dict[str, dict] = {}
-MEMORY_INVENTORIES: dict[str, dict[str, int]] = {}
+# 유저별 지갑 & 인벤토리 고속 메모리 캐시 (DB 왕복 없이 즉시 응답용)
+# 구조: { user_key: { "wallet": {...}, "inv": { item_id: qty }, "loaded_at": float } }
+USER_STATE_CACHE: dict[str, dict] = {}
 
 ACTIVE_PLAYERS: dict[str, dict] = {}
 LAST_NPC_MOVE = 0.0
@@ -172,7 +173,7 @@ LAST_NPC_MOVE = 0.0
 
 def ensure_world_loaded(force: bool = False):
     now = time.time()
-    if not force and WORLD_CACHE["loaded"] and (now - WORLD_CACHE["last_db_sync"] < 30.0):
+    if not force and WORLD_CACHE["loaded"] and (now - WORLD_CACHE["last_db_sync"] < 300.0):
         return
     WORLD_CACHE["loaded"] = True
     WORLD_CACHE["last_db_sync"] = now
@@ -213,64 +214,9 @@ def ensure_world_loaded(force: bool = False):
         pass
 
 
-def get_or_create_wallet_and_inventory(user_key: str, display_name: str):
-    clean_key = (user_key or "guest").strip()[:80]
-    clean_name = (display_name or "모험가").strip()[:40]
-
-    if SUPABASE_CLIENT:
-        try:
-            w_res = SUPABASE_CLIENT.table("game_user_wallets").select("*").eq("user_key", clean_key).execute()
-            if w_res.data:
-                wallet = w_res.data[0]
-            else:
-                wallet = {
-                    "user_key": clean_key,
-                    "display_name": clean_name,
-                    "points": 100,
-                    "hunger": 80,
-                    "thirst": 80,
-                    "stamina": 100,
-                }
-                SUPABASE_CLIENT.table("game_user_wallets").insert(wallet).execute()
-
-            inv_res = SUPABASE_CLIENT.table("game_user_inventories").select("*").eq("user_key", clean_key).execute()
-            inv_list = []
-            for row in (inv_res.data or []):
-                if row.get("quantity", 0) <= 0:
-                    continue
-                item_meta = WORLD_CACHE["items"].get(row["item_id"], {
-                    "item_id": row["item_id"],
-                    "name": row["item_id"],
-                    "category": "trade",
-                    "description": "",
-                    "base_price": 10,
-                    "hunger_restore": 0,
-                    "thirst_restore": 0,
-                    "stamina_restore": 0,
-                })
-                inv_list.append({
-                    **item_meta,
-                    "quantity": row["quantity"],
-                })
-            return wallet, inv_list
-        except Exception:
-            pass
-
-    if clean_key not in MEMORY_WALLETS:
-        MEMORY_WALLETS[clean_key] = {
-            "user_key": clean_key,
-            "display_name": clean_name,
-            "points": 100,
-            "hunger": 80,
-            "thirst": 80,
-            "stamina": 100,
-        }
-    if clean_key not in MEMORY_INVENTORIES:
-        MEMORY_INVENTORIES[clean_key] = {}
-
-    wallet = MEMORY_WALLETS[clean_key]
-    inv_list = []
-    for item_id, qty in MEMORY_INVENTORIES[clean_key].items():
+def format_inventory_list(inv_dict: dict[str, int]) -> list[dict]:
+    result = []
+    for item_id, qty in inv_dict.items():
         if qty <= 0:
             continue
         item_meta = WORLD_CACHE["items"].get(item_id, {
@@ -283,63 +229,78 @@ def get_or_create_wallet_and_inventory(user_key: str, display_name: str):
             "thirst_restore": 0,
             "stamina_restore": 0,
         })
-        inv_list.append({**item_meta, "quantity": qty})
+        result.append({**item_meta, "quantity": qty})
+    return result
 
-    return wallet, inv_list
 
+def get_user_state_fast(user_key: str, display_name: str, force_db: bool = False) -> dict:
+    clean_key = (user_key or "guest").strip()[:80]
+    clean_name = (display_name or "모험가").strip()[:40]
+    now = time.time()
 
-def update_wallet_and_item(user_key: str, display_name: str, points_delta: int = 0,
-                           hunger_delta: int = 0, thirst_delta: int = 0, stamina_delta: int = 0,
-                           item_id: Optional[str] = None, qty_delta: int = 0):
-    wallet, _ = get_or_create_wallet_and_inventory(user_key, display_name)
-    new_points = max(0, wallet["points"] + points_delta)
-    new_hunger = max(0, min(100, wallet["hunger"] + hunger_delta))
-    new_thirst = max(0, min(100, wallet["thirst"] + thirst_delta))
-    new_stamina = max(0, min(100, wallet["stamina"] + stamina_delta))
+    cached = USER_STATE_CACHE.get(clean_key)
+    if cached and not force_db and (now - cached.get("loaded_at", 0) < 180.0):
+        cached["wallet"]["display_name"] = clean_name
+        return cached
+
+    wallet = {
+        "user_key": clean_key,
+        "display_name": clean_name,
+        "points": 100,
+        "hunger": 80,
+        "thirst": 80,
+        "stamina": 100,
+    }
+    inv_dict: dict[str, int] = {}
 
     if SUPABASE_CLIENT:
         try:
-            SUPABASE_CLIENT.table("game_user_wallets").update({
-                "display_name": display_name,
-                "points": new_points,
-                "hunger": new_hunger,
-                "thirst": new_thirst,
-                "stamina": new_stamina,
-            }).eq("user_key", wallet["user_key"]).execute()
+            w_res = SUPABASE_CLIENT.table("game_user_wallets").select("*").eq("user_key", clean_key).execute()
+            if w_res.data:
+                wallet = w_res.data[0]
+            else:
+                SUPABASE_CLIENT.table("game_user_wallets").insert(wallet).execute()
 
-            if item_id and qty_delta != 0:
-                existing = SUPABASE_CLIENT.table("game_user_inventories").select("*").eq("user_key", wallet["user_key"]).eq("item_id", item_id).execute()
-                cur_qty = existing.data[0]["quantity"] if existing.data else 0
-                next_qty = max(0, cur_qty + qty_delta)
-                if next_qty == 0 and existing.data:
-                    SUPABASE_CLIENT.table("game_user_inventories").delete().eq("id", existing.data[0]["id"]).execute()
-                elif existing.data:
-                    SUPABASE_CLIENT.table("game_user_inventories").update({"quantity": next_qty}).eq("id", existing.data[0]["id"]).execute()
-                elif next_qty > 0:
-                    SUPABASE_CLIENT.table("game_user_inventories").insert({
-                        "user_key": wallet["user_key"],
-                        "item_id": item_id,
-                        "quantity": next_qty,
-                    }).execute()
-
-            return get_or_create_wallet_and_inventory(wallet["user_key"], display_name)
+            inv_res = SUPABASE_CLIENT.table("game_user_inventories").select("item_id, quantity").eq("user_key", clean_key).execute()
+            for row in (inv_res.data or []):
+                if row.get("quantity", 0) > 0:
+                    inv_dict[row["item_id"]] = row["quantity"]
         except Exception:
             pass
 
-    wallet["points"] = new_points
-    wallet["hunger"] = new_hunger
-    wallet["thirst"] = new_thirst
-    wallet["stamina"] = new_stamina
+    state_entry = {
+        "wallet": wallet,
+        "inv": inv_dict,
+        "loaded_at": now,
+    }
+    USER_STATE_CACHE[clean_key] = state_entry
+    return state_entry
 
-    if item_id and qty_delta != 0:
-        inv = MEMORY_INVENTORIES.setdefault(wallet["user_key"], {})
-        next_qty = max(0, inv.get(item_id, 0) + qty_delta)
-        if next_qty == 0:
-            inv.pop(item_id, None)
-        else:
-            inv[item_id] = next_qty
 
-    return get_or_create_wallet_and_inventory(wallet["user_key"], display_name)
+def persist_wallet_and_item_to_db(user_key: str, wallet_snapshot: dict, item_id: Optional[str], final_qty: int):
+    """백그라운드에서 DB에 최소 쿼리만 실행하여 클라이언트 대기 시간을 0으로 만듭니다."""
+    if not SUPABASE_CLIENT:
+        return
+    try:
+        SUPABASE_CLIENT.table("game_user_wallets").upsert({
+            "user_key": user_key,
+            "display_name": wallet_snapshot["display_name"],
+            "points": wallet_snapshot["points"],
+            "hunger": wallet_snapshot["hunger"],
+            "thirst": wallet_snapshot["thirst"],
+            "stamina": wallet_snapshot["stamina"],
+        }).execute()
+
+        if item_id:
+            if final_qty <= 0:
+                SUPABASE_CLIENT.table("game_user_inventories").delete().eq("user_key", user_key).eq("item_id", item_id).execute()
+            else:
+                SUPABASE_CLIENT.table("game_user_inventories").upsert(
+                    {"user_key": user_key, "item_id": item_id, "quantity": final_qty},
+                    on_conflict="user_key,item_id"
+                ).execute()
+    except Exception:
+        pass
 
 
 class SyncRequest(BaseModel):
@@ -356,6 +317,7 @@ class SyncRequest(BaseModel):
 class InteractRequest(BaseModel):
     npc_id: str
     action: str
+    quantity: int = 1
     user_key: str = "guest"
     user_name: str = "모험가"
 
@@ -365,6 +327,7 @@ class InventoryActionRequest(BaseModel):
     user_name: str = "모험가"
     item_id: str
     action: str  # 'use' 또는 'sell'
+    quantity: int = 1
 
 
 class ItemSaveRequest(BaseModel):
@@ -471,64 +434,92 @@ async def get_map_info(map_id: str):
     }
 
 
-# 유저 지갑, 상태(배고픔/갈증/체력), 인벤토리 조회
 @router.get("/api/inventory")
 async def get_user_inventory(user_key: str, user_name: str = "모험가"):
     ensure_world_loaded()
-    wallet, inventory = get_or_create_wallet_and_inventory(user_key, user_name)
+    st = get_user_state_fast(user_key, user_name)
     return {
-        "wallet": wallet,
-        "inventory": inventory,
+        "wallet": st["wallet"],
+        "inventory": format_inventory_list(st["inv"]),
         "items_catalog": list(WORLD_CACHE["items"].values()),
     }
 
 
-# 인벤토리 아이템 사용(먹기/마시기) 또는 상점 판매
 @router.post("/api/inventory/action")
-async def handle_inventory_action(req: InventoryActionRequest):
+async def handle_inventory_action(req: InventoryActionRequest, background_tasks: BackgroundTasks):
     ensure_world_loaded()
-    wallet, inventory = get_or_create_wallet_and_inventory(req.user_key, req.user_name)
-    owned = next((it for it in inventory if it["item_id"] == req.item_id), None)
-    if not owned or owned["quantity"] <= 0:
+    st = get_user_state_fast(req.user_key, req.user_name)
+    wallet = st["wallet"]
+    inv = st["inv"]
+
+    cur_qty = inv.get(req.item_id, 0)
+    if cur_qty <= 0:
         return {"status": "error", "message": "가방에 해당 아이템이 없습니다."}
 
-    item_meta = WORLD_CACHE["items"].get(req.item_id, owned)
+    qty = max(1, min(cur_qty, int(req.quantity or 1)))
+    item_meta = WORLD_CACHE["items"].get(req.item_id, {
+        "item_id": req.item_id,
+        "name": req.item_id,
+        "base_price": 10,
+        "hunger_restore": 0,
+        "thirst_restore": 0,
+        "stamina_restore": 0,
+    })
 
     if req.action == "use":
-        h_add = item_meta.get("hunger_restore", 0)
-        t_add = item_meta.get("thirst_restore", 0)
-        s_add = item_meta.get("stamina_restore", 0)
+        h_add = item_meta.get("hunger_restore", 0) * qty
+        t_add = item_meta.get("thirst_restore", 0) * qty
+        s_add = item_meta.get("stamina_restore", 0) * qty
         if h_add == 0 and t_add == 0 and s_add == 0:
             return {"status": "error", "message": f"'{item_meta['name']}'은(는) 먹거나 사용할 수 없는 물품입니다."}
 
-        new_wallet, new_inv = update_wallet_and_item(
-            req.user_key, req.user_name,
-            hunger_delta=h_add, thirst_delta=t_add, stamina_delta=s_add,
-            item_id=req.item_id, qty_delta=-1
+        wallet["hunger"] = max(0, min(100, wallet["hunger"] + h_add))
+        wallet["thirst"] = max(0, min(100, wallet["thirst"] + t_add))
+        wallet["stamina"] = max(0, min(100, wallet["stamina"] + s_add))
+
+        next_qty = cur_qty - qty
+        if next_qty <= 0:
+            inv.pop(req.item_id, None)
+        else:
+            inv[req.item_id] = next_qty
+
+        background_tasks.add_task(
+            persist_wallet_and_item_to_db,
+            wallet["user_key"], dict(wallet), req.item_id, next_qty
         )
+
         effects = []
         if h_add: effects.append(f"포만감 +{h_add}")
         if t_add: effects.append(f"갈증해소 +{t_add}")
         if s_add: effects.append(f"체력 +{s_add}")
         return {
             "status": "ok",
-            "message": f"'{item_meta['name']}'을(를) 사용했습니다! ({', '.join(effects)})",
-            "wallet": new_wallet,
-            "inventory": new_inv,
+            "message": f"'{item_meta['name']}' {qty}개를 사용했습니다! ({', '.join(effects)})",
+            "wallet": wallet,
+            "inventory": format_inventory_list(inv),
         }
 
     if req.action == "sell":
-        sell_price = max(1, int(round(item_meta.get("base_price", 10) * 0.7)))
-        new_wallet, new_inv = update_wallet_and_item(
-            req.user_key, req.user_name,
-            points_delta=sell_price,
-            item_id=req.item_id, qty_delta=-1
+        unit_sell = max(1, int(round(item_meta.get("base_price", 10) * 0.7)))
+        total_gain = unit_sell * qty
+        wallet["points"] = max(0, wallet["points"] + total_gain)
+
+        next_qty = cur_qty - qty
+        if next_qty <= 0:
+            inv.pop(req.item_id, None)
+        else:
+            inv[req.item_id] = next_qty
+
+        background_tasks.add_task(
+            persist_wallet_and_item_to_db,
+            wallet["user_key"], dict(wallet), req.item_id, next_qty
         )
+
         return {
             "status": "ok",
-            "message": f"'{item_meta['name']}'을(를) 판매해 {sell_price} P를 받았습니다.",
-            "wallet": new_wallet,
-            "inventory": new_inv,
+            "message": f"'{item_meta['name']}' {qty}개를 판매해 {total_gain} P를 받았습니다.",
+            "wallet": wallet,
+            "inventory": format_inventory_list(inv),
         }
 
     return {"status": "error", "message": "알 수 없는 행동입니다."}
@@ -855,7 +846,7 @@ async def sync_world(req: SyncRequest):
 
 
 @router.post("/api/interact")
-async def interact_with_resident(req: InteractRequest):
+async def interact_with_resident(req: InteractRequest, background_tasks: BackgroundTasks):
     ensure_world_loaded()
     npc = WORLD_CACHE["npcs"].get(req.npc_id)
     if not npc:
@@ -867,22 +858,35 @@ async def interact_with_resident(req: InteractRequest):
         return {"status": "ok", "message": f"[{npc['name']}] {msg}"}
 
     if req.action == "buy":
-        wallet, _ = get_or_create_wallet_and_inventory(req.user_key, req.user_name)
-        price = npc.get("price", 10)
-        if wallet["points"] < price:
-            return {"status": "error", "message": f"포인트가 부족합니다! (보유: {wallet['points']} P / 필요: {price} P)"}
+        st = get_user_state_fast(req.user_key, req.user_name)
+        wallet = st["wallet"]
+        inv = st["inv"]
+
+        qty = max(1, min(999, int(req.quantity or 1)))
+        unit_price = npc.get("price", 10)
+        total_cost = unit_price * qty
+
+        if wallet["points"] < total_cost:
+            return {
+                "status": "error",
+                "message": f"포인트가 부족합니다! (보유: {wallet['points']} P / 필요: {total_cost} P)"
+            }
 
         item_id = npc.get("item_id") or "item_gukbap"
-        new_wallet, new_inv = update_wallet_and_item(
-            req.user_key, req.user_name,
-            points_delta=-price,
-            item_id=item_id, qty_delta=1
+        wallet["points"] -= total_cost
+        next_qty = inv.get(item_id, 0) + qty
+        inv[item_id] = next_qty
+
+        background_tasks.add_task(
+            persist_wallet_and_item_to_db,
+            wallet["user_key"], dict(wallet), item_id, next_qty
         )
+
         return {
             "status": "ok",
-            "message": f"[{npc['name']}] '{npc['item']}'을(를) {price} P에 구매해 가방에 넣었습니다!",
-            "wallet": new_wallet,
-            "inventory": new_inv,
+            "message": f"[{npc['name']}] '{npc['item']}' {qty}개를 {total_cost} P에 구매해 가방에 넣었습니다!",
+            "wallet": wallet,
+            "inventory": format_inventory_list(inv),
         }
 
     if req.action == "takeover":

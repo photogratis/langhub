@@ -96,6 +96,8 @@
     display: none;
     z-index: 30;
     color: #eceff4;
+    user-select: text;
+    -webkit-user-select: text;
   }
   #vw-dialog-title {
     font-weight: bold;
@@ -111,8 +113,29 @@
   }
   .vw-dialog-actions {
     display: flex;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
+    align-items: center;
+  }
+  .vw-qty-box {
+    display: inline-flex;
+    align-items: center;
+    background: #252b37;
+    border: 1px solid #4c566a;
+    border-radius: 6px;
+    padding: 2px 4px;
+    gap: 3px;
+  }
+  .vw-qty-box input {
+    width: 44px;
+    text-align: center;
+    background: #1a1d24;
+    color: #ebcb8b;
+    border: 1px solid #3b4252;
+    border-radius: 4px;
+    padding: 4px 2px;
+    font-size: 13px;
+    font-weight: bold;
   }
   .vw-btn {
     background: #4c566a;
@@ -165,7 +188,6 @@
     padding-bottom: 8px;
   }
 
-  /* 상태 게이지 바 */
   .vw-status-bars {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -193,10 +215,9 @@
   }
   .vw-bar-fill {
     height: 100%;
-    transition: width 0.25s ease;
+    transition: width 0.2s ease;
   }
 
-  /* 인벤토리 그리드 */
   .vw-inv-grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -415,7 +436,7 @@
 
   <!-- 내 가방(인벤토리) 및 상태 창 -->
   <div id="vw-bag-modal" class="vw-modal-backdrop">
-    <div class="vw-modal-panel" style="width:680px;">
+    <div class="vw-modal-panel" style="width:720px;">
       <div class="vw-modal-header">
         <div>
           <strong style="font-size:16px; color:#a3be8c;">내 가방 (인벤토리) & 컨디션</strong>
@@ -788,10 +809,16 @@
     <div id="vw-dialog-title">AI 주민</div>
     <div id="vw-dialog-text">무엇을 도와드릴까요?</div>
     <div class="vw-dialog-actions">
-      <button class="vw-btn" id="vw-btn-talk">대화하기</button>
-      <button class="vw-btn vw-btn-primary" id="vw-btn-buy">물품 구매하기</button>
-      <button class="vw-btn vw-btn-takeover" id="vw-btn-takeover">이 직업 인수하기 (AI 대체)</button>
-      <button class="vw-btn vw-btn-close" id="vw-btn-close">닫기</button>
+      <button class="vw-btn" id="vw-btn-talk" type="button">대화하기</button>
+      <div class="vw-qty-box">
+        <button class="vw-btn vw-btn-sm" id="vw-buy-qty-minus" type="button">-</button>
+        <input id="vw-buy-qty-input" type="number" min="1" max="999" value="1" />
+        <button class="vw-btn vw-btn-sm" id="vw-buy-qty-plus" type="button">+</button>
+        <button class="vw-btn vw-btn-sm" id="vw-buy-qty-max" type="button">최대</button>
+      </div>
+      <button class="vw-btn vw-btn-primary" id="vw-btn-buy" type="button">거래하기 (구매)</button>
+      <button class="vw-btn vw-btn-takeover" id="vw-btn-takeover" type="button">이 직업 인수하기</button>
+      <button class="vw-btn vw-btn-close" id="vw-btn-close" type="button">닫기</button>
     </div>
   </div>
 </div>

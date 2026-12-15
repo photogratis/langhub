@@ -38,6 +38,7 @@ window.VW_Core = (function () {
     adminAssetsCache: [],
     adminObjectsCache: [],
     adminItemsCache: [],
+    itemsCatalogMap: {},
     uploadedAssetDataUrl: '',
     portalFilter: {
       search: '',
@@ -132,6 +133,7 @@ window.VW_Core = (function () {
       if (bagCntEl) bagCntEl.innerText = totalQty;
     }
     renderBagModalContent();
+    updateBuyButtonLabel();
   }
 
   async function refreshUserInventory() {
@@ -141,6 +143,9 @@ window.VW_Core = (function () {
       const res = await fetch(url);
       if (!res.ok) return;
       const data = await res.json();
+      if (Array.isArray(data.items_catalog)) {
+        data.items_catalog.forEach(it => { state.itemsCatalogMap[it.item_id] = it; });
+      }
       applyWalletAndInventory(data.wallet, data.inventory);
     } catch (e) {}
   }
@@ -276,6 +281,27 @@ window.VW_Core = (function () {
     if (!localName) state.userStableKey = myPlayerId;
   }
 
+  function getBuyQuantity() {
+    const inp = document.getElementById('vw-buy-qty-input');
+    const val = parseInt((inp && inp.value) || '1', 10);
+    return isNaN(val) || val < 1 ? 1 : Math.min(999, val);
+  }
+
+  function setBuyQuantity(val) {
+    const inp = document.getElementById('vw-buy-qty-input');
+    const clamped = Math.max(1, Math.min(999, parseInt(val || '1', 10) || 1));
+    if (inp) inp.value = clamped;
+    updateBuyButtonLabel();
+  }
+
+  function updateBuyButtonLabel() {
+    const btnBuy = document.getElementById('vw-btn-buy');
+    if (!btnBuy || !state.selectedNpc) return;
+    const qty = getBuyQuantity();
+    const total = (state.selectedNpc.price || 10) * qty;
+    btnBuy.innerText = `거래하기 (${qty}개 · ${total} P)`;
+  }
+
   function bindDialogButtons() {
     const btnTalk = document.getElementById('vw-btn-talk');
     const btnBuy = document.getElementById('vw-btn-buy');
@@ -286,6 +312,26 @@ window.VW_Core = (function () {
     if (btnBuy) btnBuy.onclick = () => sendAction('buy');
     if (btnTakeover) btnTakeover.onclick = () => sendAction('takeover');
     if (btnClose) btnClose.onclick = closeDialog;
+
+    const qtyMinus = document.getElementById('vw-buy-qty-minus');
+    const qtyPlus = document.getElementById('vw-buy-qty-plus');
+    const qtyMax = document.getElementById('vw-buy-qty-max');
+    const qtyInput = document.getElementById('vw-buy-qty-input');
+
+    if (qtyMinus) qtyMinus.onclick = () => setBuyQuantity(getBuyQuantity() - 1);
+    if (qtyPlus) qtyPlus.onclick = () => setBuyQuantity(getBuyQuantity() + 1);
+    if (qtyMax) {
+      qtyMax.onclick = () => {
+        if (!state.selectedNpc) return;
+        const price = Math.max(1, state.selectedNpc.price || 10);
+        const maxCanBuy = Math.max(1, Math.floor(state.userPoints / price));
+        setBuyQuantity(maxCanBuy);
+      };
+    }
+    if (qtyInput) {
+      qtyInput.oninput = () => updateBuyButtonLabel();
+      qtyInput.onchange = () => setBuyQuantity(qtyInput.value);
+    }
 
     const btnBag = document.getElementById('vw-btn-bag');
     const btnBagClose = document.getElementById('vw-btn-bag-close');
@@ -461,14 +507,16 @@ window.VW_Core = (function () {
     });
   }
 
-  // --- 가방(인벤토리) 로직 ---
-  async function openBagModal() {
+  // --- 가방(인벤토리) 로직 (화면 즉시 선반영 + 일괄 판매 지원) ---
+  function openBagModal() {
     const modal = document.getElementById('vw-bag-modal');
     if (!modal) return;
     document.getElementById('vw-bag-msg').innerText = '';
     modal.style.display = 'flex';
     renderBagModalContent();
-    await refreshUserInventory();
+    if (!state.userInventory.length) {
+      refreshUserInventory();
+    }
   }
 
   function closeBagModal() {
@@ -505,7 +553,7 @@ window.VW_Core = (function () {
 
     state.userInventory.forEach(item => {
       const canUse = (item.hunger_restore || 0) > 0 || (item.thirst_restore || 0) > 0 || (item.stamina_restore || 0) > 0;
-      const sellPrice = Math.max(1, Math.round((item.base_price || 10) * 0.7));
+      const unitSell = Math.max(1, Math.round((item.base_price || 10) * 0.7));
 
       const effects = [];
       if (item.hunger_restore) effects.push(`포만감 +${item.hunger_restore}`);
@@ -521,40 +569,123 @@ window.VW_Core = (function () {
             <span class="vw-inv-badge">${catLabels[item.category] || item.category}</span>
           </div>
           <div style="font-size:11px; color:#cbd5e1; margin-top:4px;">${item.description || ''}</div>
-          ${effects.length ? `<div style="font-size:11px; color:#ebcb8b; margin-top:4px;">효과: ${effects.join(' · ')}</div>` : ''}
+          ${effects.length ? `<div style="font-size:11px; color:#ebcb8b; margin-top:4px;">1개당 효과: ${effects.join(' · ')}</div>` : ''}
         </div>
-        <div style="display:flex; gap:6px; justify-content:flex-end;">
-          ${canUse ? `<button type="button" class="vw-btn vw-btn-sm vw-btn-primary" data-use="${item.item_id}">먹기 / 사용</button>` : ''}
-          <button type="button" class="vw-btn vw-btn-sm" data-sell="${item.item_id}">판매 (+${sellPrice} P)</button>
+        <div style="display:flex; gap:5px; align-items:center; justify-content:space-between; flex-wrap:wrap; border-top:1px solid #3b4252; padding-top:7px;">
+          <div class="vw-qty-box">
+            <input type="number" class="vw-inv-qty" min="1" max="${item.quantity}" value="1" />
+            <button type="button" class="vw-btn vw-btn-sm" data-all="1">전체</button>
+          </div>
+          <div style="display:flex; gap:5px;">
+            ${canUse ? `<button type="button" class="vw-btn vw-btn-sm vw-btn-primary" data-use="${item.item_id}">먹기</button>` : ''}
+            <button type="button" class="vw-btn vw-btn-sm" data-sell="${item.item_id}">판매 (+${unitSell} P)</button>
+          </div>
         </div>
       `;
 
-      const useBtn = card.querySelector('[data-use]');
-      if (useBtn) useBtn.onclick = () => sendInventoryAction(item.item_id, 'use');
+      const qtyInput = card.querySelector('.vw-inv-qty');
       const sellBtn = card.querySelector('[data-sell]');
-      if (sellBtn) sellBtn.onclick = () => sendInventoryAction(item.item_id, 'sell');
+      const allBtn = card.querySelector('[data-all]');
+
+      const syncSellBtnText = () => {
+        const q = Math.max(1, Math.min(item.quantity, parseInt(qtyInput.value || '1', 10) || 1));
+        if (sellBtn) sellBtn.innerText = `판매 (+${unitSell * q} P)`;
+      };
+
+      qtyInput.oninput = syncSellBtnText;
+      allBtn.onclick = () => {
+        qtyInput.value = item.quantity;
+        syncSellBtnText();
+      };
+
+      const useBtn = card.querySelector('[data-use]');
+      if (useBtn) {
+        useBtn.onclick = () => {
+          const q = Math.max(1, Math.min(item.quantity, parseInt(qtyInput.value || '1', 10) || 1));
+          sendInventoryAction(item.item_id, 'use', q);
+        };
+      }
+      if (sellBtn) {
+        sellBtn.onclick = () => {
+          const q = Math.max(1, Math.min(item.quantity, parseInt(qtyInput.value || '1', 10) || 1));
+          sendInventoryAction(item.item_id, 'sell', q);
+        };
+      }
 
       grid.appendChild(card);
     });
   }
 
-  async function sendInventoryAction(itemId, action) {
+  async function sendInventoryAction(itemId, action, quantity = 1) {
     if (!state.apiBase) return;
-    const res = await fetch(`${state.apiBase}/api/inventory/action`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        user_key: state.userStableKey,
-        user_name: state.myPlayerName,
-        item_id: itemId,
-        action: action
-      })
-    });
-    const data = await res.json();
+    const targetIdx = state.userInventory.findIndex(it => it.item_id === itemId);
+    if (targetIdx === -1) return;
+
+    const item = state.userInventory[targetIdx];
+    const qty = Math.max(1, Math.min(item.quantity, quantity));
+
+    // 1) 실패 시 복구를 위한 이전 상태 스냅샷 저장
+    const prevPoints = state.userPoints;
+    const prevStats = { ...state.userStats };
+    const prevInventory = state.userInventory.map(it => ({ ...it }));
+
+    // 2) 화면부터 0.01초 만에 즉시 선반영
+    const nextInventory = prevInventory.map(it => ({ ...it }));
+    nextInventory[targetIdx].quantity -= qty;
+    if (nextInventory[targetIdx].quantity <= 0) {
+      nextInventory.splice(targetIdx, 1);
+    }
+
+    let nextPoints = prevPoints;
+    const nextStats = { ...prevStats };
+    let instantMsg = '';
+
+    if (action === 'use') {
+      const hAdd = (item.hunger_restore || 0) * qty;
+      const tAdd = (item.thirst_restore || 0) * qty;
+      const sAdd = (item.stamina_restore || 0) * qty;
+      nextStats.hunger = Math.max(0, Math.min(100, prevStats.hunger + hAdd));
+      nextStats.thirst = Math.max(0, Math.min(100, prevStats.thirst + tAdd));
+      nextStats.stamina = Math.max(0, Math.min(100, prevStats.stamina + sAdd));
+      const ef = [];
+      if (hAdd) ef.push(`포만감 +${hAdd}`);
+      if (tAdd) ef.push(`갈증 +${tAdd}`);
+      if (sAdd) ef.push(`체력 +${sAdd}`);
+      instantMsg = `'${item.name}' ${qty}개를 사용했습니다! (${ef.join(', ')})`;
+    } else if (action === 'sell') {
+      const unitSell = Math.max(1, Math.round((item.base_price || 10) * 0.7));
+      const gain = unitSell * qty;
+      nextPoints = prevPoints + gain;
+      instantMsg = `'${item.name}' ${qty}개를 판매해 +${gain} P를 받았습니다.`;
+    }
+
+    applyWalletAndInventory({ points: nextPoints, ...nextStats }, nextInventory);
     const msgEl = document.getElementById('vw-bag-msg');
-    if (msgEl) msgEl.innerText = data.message || '';
-    if (data.status === 'ok') {
-      applyWalletAndInventory(data.wallet, data.inventory);
+    if (msgEl) msgEl.innerText = instantMsg;
+
+    // 3) 뒤에서 서버와 동기화
+    try {
+      const res = await fetch(`${state.apiBase}/api/inventory/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_key: state.userStableKey,
+          user_name: state.myPlayerName,
+          item_id: itemId,
+          action: action,
+          quantity: qty
+        })
+      });
+      const data = await res.json();
+      if (data.status === 'ok') {
+        applyWalletAndInventory(data.wallet, data.inventory);
+      } else {
+        // 오류 시 원래대로 복구
+        applyWalletAndInventory({ points: prevPoints, ...prevStats }, prevInventory);
+        if (msgEl) msgEl.innerText = data.message || '처리 중 오류가 발생했습니다.';
+      }
+    } catch (e) {
+      applyWalletAndInventory({ points: prevPoints, ...prevStats }, prevInventory);
     }
   }
 
@@ -615,6 +746,7 @@ window.VW_Core = (function () {
       state.adminAssetsCache = data.assets || [];
       state.adminObjectsCache = data.objects || [];
       state.adminItemsCache = data.items || [];
+      state.adminItemsCache.forEach(it => { state.itemsCatalogMap[it.item_id] = it; });
       renderAdminMapsTable();
       renderAdminPortalsTable();
       renderAdminAssetsList();
@@ -1865,15 +1997,77 @@ window.VW_Core = (function () {
     state.selectedNpc = npc;
     document.getElementById('vw-dialog-title').innerText = `${npc.name} - [${npc.role}]`;
     document.getElementById('vw-dialog-text').innerText =
-      `판매 물품: ${npc.item} (${npc.price} P)\n원하시는 행동을 선택하세요.`;
+      `판매 물품: ${npc.item} (개당 ${npc.price} P)\n원하시는 수량을 정해 거래하세요.`;
+    setBuyQuantity(1);
     document.getElementById('vw-dialog-box').style.display = 'block';
   }
 
   async function sendAction(action) {
     if (!state.selectedNpc || !state.apiBase) return;
+    const npc = state.selectedNpc;
 
-    if (action === 'buy' && state.userPoints < state.selectedNpc.price) {
-      document.getElementById('vw-dialog-text').innerText = '포인트가 부족합니다!';
+    if (action === 'buy') {
+      const qty = getBuyQuantity();
+      const unitPrice = npc.price || 10;
+      const totalCost = unitPrice * qty;
+
+      if (state.userPoints < totalCost) {
+        document.getElementById('vw-dialog-text').innerText =
+          `포인트가 부족합니다! (보유: ${state.userPoints} P / 필요: ${totalCost} P)`;
+        return;
+      }
+
+      // 1) 실패 복구용 스냅샷
+      const prevPoints = state.userPoints;
+      const prevInventory = state.userInventory.map(it => ({ ...it }));
+
+      // 2) 화면부터 0.01초 만에 즉시 선반영
+      const nextInventory = prevInventory.map(it => ({ ...it }));
+      const targetItemId = npc.item_id || 'item_gukbap';
+      const existing = nextInventory.find(it => it.item_id === targetItemId);
+      if (existing) {
+        existing.quantity += qty;
+      } else {
+        const meta = state.itemsCatalogMap[targetItemId] || {
+          item_id: targetItemId,
+          name: npc.item,
+          category: 'trade',
+          description: '',
+          base_price: unitPrice,
+          hunger_restore: 0,
+          thirst_restore: 0,
+          stamina_restore: 0
+        };
+        nextInventory.push({ ...meta, quantity: qty });
+      }
+
+      applyWalletAndInventory({ points: prevPoints - totalCost, ...state.userStats }, nextInventory);
+      document.getElementById('vw-dialog-text').innerText =
+        `[${npc.name}] '${npc.item}' ${qty}개를 ${totalCost} P에 구매해 가방에 넣었습니다!`;
+
+      // 3) 뒤에서 서버 저장
+      try {
+        const res = await fetch(`${state.apiBase}/api/interact`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            npc_id: npc.id,
+            action: 'buy',
+            quantity: qty,
+            user_key: state.userStableKey,
+            user_name: state.myPlayerName
+          })
+        });
+        const result = await res.json();
+        if (result.status === 'ok' && result.wallet) {
+          applyWalletAndInventory(result.wallet, result.inventory);
+        } else {
+          applyWalletAndInventory({ points: prevPoints, ...state.userStats }, prevInventory);
+          document.getElementById('vw-dialog-text').innerText = result.message || '구매에 실패했습니다.';
+        }
+      } catch (e) {
+        applyWalletAndInventory({ points: prevPoints, ...state.userStats }, prevInventory);
+      }
       return;
     }
 
@@ -1881,18 +2075,14 @@ window.VW_Core = (function () {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        npc_id: state.selectedNpc.id,
+        npc_id: npc.id,
         action: action,
+        quantity: 1,
         user_key: state.userStableKey,
         user_name: state.myPlayerName
       })
     });
     const result = await res.json();
-
-    if (result.status === 'ok' && result.wallet) {
-      applyWalletAndInventory(result.wallet, result.inventory);
-    }
-
     document.getElementById('vw-dialog-text').innerText = result.message;
   }
 
