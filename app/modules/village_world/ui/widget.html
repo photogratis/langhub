@@ -1,0 +1,95 @@
+<style>
+  #vw-wrapper {
+    position: relative;
+    width: 960px;
+    max-width: 100%;
+    margin: 0 auto;
+    border: 2px solid #3b4252;
+    border-radius: 10px;
+    overflow: hidden;
+    background-color: #1a1d24;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+  #vw-hud-top {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: rgba(20, 24, 33, 0.88);
+    color: #eceff4;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    z-index: 10;
+    pointer-events: none;
+  }
+  #vw-dialog-box {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 92%;
+    background: rgba(18, 22, 30, 0.95);
+    border: 2px solid #88c0d0;
+    border-radius: 10px;
+    padding: 16px 20px;
+    display: none;
+    z-index: 20;
+    color: #eceff4;
+  }
+  #vw-dialog-title {
+    font-weight: bold;
+    color: #88c0d0;
+    margin-bottom: 6px;
+    font-size: 16px;
+  }
+  #vw-dialog-text {
+    font-size: 15px;
+    line-height: 1.5;
+    margin-bottom: 12px;
+    white-space: pre-line;
+  }
+  .vw-dialog-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .vw-btn {
+    background: #4c566a;
+    color: #ffffff;
+    border: none;
+    padding: 8px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: bold;
+  }
+  .vw-btn:hover { background: #5e81ac; }
+  .vw-btn-primary { background: #a3be8c; color: #1a1d24; }
+  .vw-btn-primary:hover { background: #b5d19c; }
+  .vw-btn-takeover { background: #d08770; color: #1a1d24; }
+  .vw-btn-close { background: #bf616a; margin-left: auto; }
+</style>
+
+<div id="vw-wrapper">
+  <div id="vw-hud-top">
+    <div><strong>작은 마을 광장</strong> | 이동: 방향키 / WASD | 대화: 근처에서 스페이스바</div>
+    <div>보유 포인트: <span id="vw-user-points" style="color:#ebcb8b; font-weight:bold;">100</span> P</div>
+  </div>
+
+  <div id="vw-phaser-container"></div>
+
+  <div id="vw-dialog-box">
+    <div id="vw-dialog-title">AI 주민</div>
+    <div id="vw-dialog-text">무엇을 도와드릴까요?</div>
+    <div class="vw-dialog-actions">
+      <button class="vw-btn" id="vw-btn-talk">대화하기</button>
+      <button class="vw-btn vw-btn-primary" id="vw-btn-buy">물품 구매하기</button>
+      <button class="vw-btn vw-btn-takeover" id="vw-btn-takeover">이 직업 인수하기 (AI 대체)</button>
+      <button class="vw-btn vw-btn-close" id="vw-btn-close">닫기 (ESC)</button>
+    </div>
+  </div>
+</div>
