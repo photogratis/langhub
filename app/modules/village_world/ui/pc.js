@@ -10,6 +10,19 @@ window.VW_PC = (function () {
   let spaceKey = null;
   let escKey = null;
 
+  function isTypingInForm() {
+    const active = document.activeElement;
+    if (!active) return false;
+    const tag = active.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable;
+  }
+
+  function syncKeyboardCaptureState(scene) {
+    if (!scene || !scene.input || !scene.input.keyboard) return;
+    const typing = isTypingInForm() || core.isDialogOpen();
+    scene.input.keyboard.enabled = !typing;
+  }
+
   function togglePcFullscreen() {
     const wrapper = document.getElementById('vw-wrapper');
     const btn = document.getElementById('vw-btn-fullscreen');
@@ -115,13 +128,21 @@ window.VW_PC = (function () {
 
     setupSceneOverlays(this);
 
+    // 입력 칸(input/select/textarea)에 포커스가 있을 때 Phaser가 W, A, S, D, Space 키를 가로채지 않도록 설정
+    this.input.keyboard.disableGlobalCapture();
+
     cursors = this.input.keyboard.createCursorKeys();
-    wasd = this.input.keyboard.addKeys('W,A,S,D');
-    spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
-    escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+    wasd = {
+      W: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W, false),
+      A: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A, false),
+      S: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S, false),
+      D: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D, false)
+    };
+    spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE, false);
+    escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC, false);
 
     this.input.on('pointerdown', (pointer) => {
-      if (core.isDialogOpen()) return;
+      if (core.isDialogOpen() || isTypingInForm()) return;
 
       const worldX = pointer.worldX;
       const worldY = pointer.worldY;
@@ -155,8 +176,10 @@ window.VW_PC = (function () {
     const speed = 240;
     state.player.setVelocity(0);
 
-    if (core.isDialogOpen()) {
-      if (Phaser.Input.Keyboard.JustDown(escKey)) {
+    syncKeyboardCaptureState(this);
+
+    if (core.isDialogOpen() || isTypingInForm()) {
+      if (!isTypingInForm() && Phaser.Input.Keyboard.JustDown(escKey)) {
         core.closeDialog();
       }
       core.updatePlayerDepthAndHud(time, false);
