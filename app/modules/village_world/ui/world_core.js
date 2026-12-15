@@ -40,6 +40,7 @@ window.VW_Core = (function () {
     adminItemsCache: [],
     itemsCatalogMap: {},
     uploadedAssetDataUrl: '',
+    uploadedItemDataUrl: '',
     portalFilter: {
       search: '',
       fromMap: '',
@@ -57,12 +58,20 @@ window.VW_Core = (function () {
     PASS_THROUGH_ZONES: [],
     AVATAR_PRESETS,
     userPoints: 100,
-    userStats: { hunger: 80, thirst: 80, stamina: 100 },
+    userStats: {
+      hunger: 80,
+      thirst: 80,
+      stamina: 100,
+      current_weight: 0,
+      base_max_weight: 100,
+      bonus_max_weight: 0,
+      max_weight: 100
+    },
     userInventory: [],
     bagSellDraft: {},
     tradeMode: 'buy', // 'buy' 또는 'sell'
     buyCart: {},      // { item_id: qty }
-    sellCart: {},     // { item_id: qty }
+    sellCart: {},     // { slot_key: qty }
     userStableKey: myPlayerId,
     apiBase: null,
     myPlayerId,
@@ -85,6 +94,28 @@ window.VW_Core = (function () {
     minimapCam: null,
     ignoreLabelsCallback: null
   };
+
+  function getSlotKey(itemId, enchantLevel = 0) {
+    return `${itemId}:${Number(enchantLevel || 0)}`;
+  }
+
+  function recalculateLocalWeightStats(inventoryList, baseMax = 100) {
+    let curW = 0;
+    let bonusW = 0;
+    (inventoryList || []).forEach(it => {
+      const q = Number(it.quantity || 0);
+      if (q <= 0) return;
+      const meta = state.itemsCatalogMap[it.item_id] || it;
+      curW += Number(meta.weight ?? 1.0) * q;
+      bonusW += Number(meta.max_weight_bonus ?? 0.0) * q;
+    });
+    return {
+      current_weight: Math.round(curW * 100) / 100,
+      base_max_weight: Math.round(baseMax * 100) / 100,
+      bonus_max_weight: Math.round(bonusW * 100) / 100,
+      max_weight: Math.round((baseMax + bonusW) * 100) / 100
+    };
+  }
 
   function getPortalUniqueKey(portal, index) {
     return portal.id !== undefined && portal.id !== null
@@ -120,34 +151,57 @@ window.VW_Core = (function () {
   }
 
   function applyWalletAndInventory(wallet, inventory) {
+    const invList = Array.isArray(inventory) ? inventory : state.userInventory;
+    const baseMax = Number(wallet?.base_max_weight ?? state.userStats.base_max_weight ?? 100);
+    const localW = recalculateLocalWeightStats(invList, baseMax);
+
     if (wallet) {
       state.userPoints = wallet.points ?? state.userPoints;
       state.userStats = {
-        hunger: wallet.hunger ?? 80,
-        thirst: wallet.thirst ?? 80,
-        stamina: wallet.stamina ?? 100
+        hunger: wallet.hunger ?? state.userStats.hunger ?? 80,
+        thirst: wallet.thirst ?? state.userStats.thirst ?? 80,
+        stamina: wallet.stamina ?? state.userStats.stamina ?? 100,
+        current_weight: wallet.current_weight ?? localW.current_weight,
+        base_max_weight: baseMax,
+        bonus_max_weight: wallet.bonus_max_weight ?? localW.bonus_max_weight,
+        max_weight: wallet.max_weight ?? localW.max_weight
       };
-      const ptsEl = document.getElementById('vw-user-points');
-      if (ptsEl) ptsEl.innerText = state.userPoints;
-      const dlgPtsEl = document.getElementById('vw-dialog-points');
-      if (dlgPtsEl) dlgPtsEl.innerText = state.userPoints;
+    } else {
+      state.userStats = { ...state.userStats, ...localW };
     }
+
+    const ptsEl = document.getElementById('vw-user-points');
+    if (ptsEl) ptsEl.innerText = state.userPoints;
+    const dlgPtsEl = document.getElementById('vw-dialog-points');
+    if (dlgPtsEl) dlgPtsEl.innerText = state.userPoints;
+
+    const wStr = `${state.userStats.current_weight} / ${state.userStats.max_weight}`;
+    const hudWEl = document.getElementById('vw-hud-weight');
+    if (hudWEl) {
+      hudWEl.innerText = wStr;
+      hudWEl.style.color = state.userStats.current_weight > state.userStats.max_weight ? '#bf616a' : '#88c0d0';
+    }
+    const dlgWEl = document.getElementById('vw-dialog-weight');
+    if (dlgWEl) dlgWEl.innerText = wStr;
+
     if (Array.isArray(inventory)) {
       state.userInventory = inventory;
       const totalQty = inventory.reduce((acc, it) => acc + (it.quantity || 0), 0);
       const bagCntEl = document.getElementById('vw-bag-count');
       if (bagCntEl) bagCntEl.innerText = totalQty;
 
-      // 보유 수량 초과한 판매 장바구니 수량 보정
       const ownedMap = {};
-      inventory.forEach(it => { ownedMap[it.item_id] = it.quantity; });
-      Object.keys(state.sellCart).forEach(id => {
-        if (!ownedMap[id]) delete state.sellCart[id];
-        else if (state.sellCart[id] > ownedMap[id]) state.sellCart[id] = ownedMap[id];
+      inventory.forEach(it => {
+        const skey = it.slot_key || getSlotKey(it.item_id, it.enchant_level);
+        ownedMap[skey] = it.quantity;
       });
-      Object.keys(state.bagSellDraft).forEach(id => {
-        if (!ownedMap[id]) delete state.bagSellDraft[id];
-        else if (state.bagSellDraft[id] > ownedMap[id]) state.bagSellDraft[id] = ownedMap[id];
+      Object.keys(state.sellCart).forEach(skey => {
+        if (!ownedMap[skey]) delete state.sellCart[skey];
+        else if (state.sellCart[skey] > ownedMap[skey]) state.sellCart[skey] = ownedMap[skey];
+      });
+      Object.keys(state.bagSellDraft).forEach(skey => {
+        if (!ownedMap[skey]) delete state.bagSellDraft[skey];
+        else if (state.bagSellDraft[skey] > ownedMap[skey]) state.bagSellDraft[skey] = ownedMap[skey];
       });
     }
     renderBagModalContent();
@@ -333,6 +387,14 @@ window.VW_Core = (function () {
     if (btnBagClose) btnBagClose.onclick = closeBagModal;
     if (btnBagBatchSell) btnBagBatchSell.onclick = sendBatchBagSell;
 
+    // 인챈트 셀렉트박스 변경 및 실행 이벤트
+    ['vw-enc-target', 'vw-enc-scroll', 'vw-enc-protect', 'vw-enc-luck'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.onchange = updateEnchantRatePreview;
+    });
+    const btnEnchantExec = document.getElementById('vw-btn-enchant-exec');
+    if (btnEnchantExec) btnEnchantExec.onclick = executeEnchant;
+
     const btnAvatar = document.getElementById('vw-btn-avatar');
     const btnAvatarClose = document.getElementById('vw-btn-avatar-close');
     if (btnAvatar) btnAvatar.onclick = openAvatarModal;
@@ -357,17 +419,38 @@ window.VW_Core = (function () {
     const btnResetPortal = document.getElementById('vw-btn-reset-portal');
     const btnUseMyPos = document.getElementById('vw-btn-use-my-pos');
     const btnSaveItem = document.getElementById('vw-btn-save-item');
+    const btnResetItem = document.getElementById('vw-btn-reset-item');
 
     if (btnSaveMap) btnSaveMap.onclick = saveAdminMap;
     if (btnSavePortal) btnSavePortal.onclick = saveAdminPortal;
     if (btnResetPortal) btnResetPortal.onclick = resetPortalForm;
     if (btnSaveItem) btnSaveItem.onclick = saveAdminItem;
+    if (btnResetItem) btnResetItem.onclick = resetAdminItemForm;
     if (btnUseMyPos) {
       btnUseMyPos.onclick = () => {
         if (!state.player) return;
         document.getElementById('vw-portal-in-from').value = state.currentMapId;
         document.getElementById('vw-portal-in-x').value = Math.round(state.player.x);
         document.getElementById('vw-portal-in-y').value = Math.round(state.player.y);
+      };
+    }
+
+    // 아이템 이미지 파일 업로드 미리보기
+    const itemFileInput = document.getElementById('vw-item-in-file');
+    if (itemFileInput) {
+      itemFileInput.onchange = (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          state.uploadedItemDataUrl = ev.target.result;
+          const prevImg = document.getElementById('vw-item-img-preview');
+          if (prevImg) {
+            prevImg.src = state.uploadedItemDataUrl;
+            prevImg.style.display = 'block';
+          }
+        };
+        reader.readAsDataURL(file);
       };
     }
 
@@ -502,7 +585,7 @@ window.VW_Core = (function () {
     });
   }
 
-  // --- 가방(인벤토리) 로직 (다중 일괄 판매 & 화면 선반영) ---
+  // --- 가방(인벤토리) & 무게 & 인챈트 작업대 로직 ---
   function openBagModal() {
     const modal = document.getElementById('vw-bag-modal');
     if (!modal) return;
@@ -519,6 +602,145 @@ window.VW_Core = (function () {
     if (modal) modal.style.display = 'none';
   }
 
+  function renderEnchantWorkbenchOptions() {
+    const targetSel = document.getElementById('vw-enc-target');
+    const scrollSel = document.getElementById('vw-enc-scroll');
+    const protectSel = document.getElementById('vw-enc-protect');
+    const luckSel = document.getElementById('vw-enc-luck');
+    if (!targetSel || !scrollSel || !protectSel || !luckSel) return;
+
+    const prevTarget = targetSel.value;
+    const prevScroll = scrollSel.value;
+    const prevProtect = protectSel.value;
+    const prevLuck = luckSel.value;
+
+    targetSel.innerHTML = '';
+    scrollSel.innerHTML = '';
+    protectSel.innerHTML = '<option value="">사용 안 함 (실패 시 증발)</option>';
+    luckSel.innerHTML = '<option value="">사용 안 함</option>';
+
+    const equipSlots = state.userInventory.filter(it => it.enchantable && it.quantity > 0);
+    const scrollSlots = state.userInventory.filter(it => it.category === 'enchant_scroll' && it.quantity > 0);
+    const protectSlots = state.userInventory.filter(it => it.category === 'enchant_protect' && it.quantity > 0);
+    const luckSlots = state.userInventory.filter(it => it.category === 'enchant_luck' && it.quantity > 0);
+
+    if (!equipSlots.length) {
+      targetSel.appendChild(new Option('강화 가능한 장비 없음', ''));
+    } else {
+      equipSlots.forEach(it => {
+        const skey = it.slot_key || getSlotKey(it.item_id, it.enchant_level);
+        const label = `${it.display_name || it.name} (보유 ${it.quantity}개 · 안전 +${it.safe_enchant || 0})`;
+        targetSel.appendChild(new Option(label, skey, false, skey === prevTarget));
+      });
+    }
+
+    if (!scrollSlots.length) {
+      scrollSel.appendChild(new Option('강화 주문서 없음', ''));
+    } else {
+      scrollSlots.forEach(it => {
+        scrollSel.appendChild(new Option(`${it.name} (${it.quantity}장)`, it.item_id, false, it.item_id === prevScroll));
+      });
+    }
+
+    protectSlots.forEach(it => {
+      protectSel.appendChild(new Option(`${it.name} (${it.quantity}개)`, it.item_id, false, it.item_id === prevProtect));
+    });
+
+    luckSlots.forEach(it => {
+      luckSel.appendChild(new Option(`${it.name} (+${it.luck_bonus_rate || 0}% · ${it.quantity}개)`, it.item_id, false, it.item_id === prevLuck));
+    });
+
+    updateEnchantRatePreview();
+  }
+
+  function updateEnchantRatePreview() {
+    const targetSel = document.getElementById('vw-enc-target');
+    const scrollSel = document.getElementById('vw-enc-scroll');
+    const protectSel = document.getElementById('vw-enc-protect');
+    const luckSel = document.getElementById('vw-enc-luck');
+    const previewEl = document.getElementById('vw-enchant-rate-preview');
+    const execBtn = document.getElementById('vw-btn-enchant-exec');
+    if (!targetSel || !previewEl || !execBtn) return;
+
+    const skey = targetSel.value;
+    const hasScroll = Boolean(scrollSel && scrollSel.value);
+    if (!skey) {
+      previewEl.innerText = '강화할 장비를 먼저 구비하세요';
+      previewEl.style.color = '#94a3b8';
+      execBtn.disabled = true;
+      return;
+    }
+
+    const slot = state.userInventory.find(it => (it.slot_key || getSlotKey(it.item_id, it.enchant_level)) === skey);
+    if (!slot) {
+      execBtn.disabled = true;
+      return;
+    }
+
+    const curElv = Number(slot.enchant_level || 0);
+    const safeElv = Number(slot.safe_enchant || 0);
+    const rates = slot.enchant_rates || {};
+    const luckMeta = luckSel && luckSel.value ? state.itemsCatalogMap[luckSel.value] : null;
+    const luckBonus = luckMeta ? Number(luckMeta.luck_bonus_rate || 0) : 0;
+    const hasProtect = Boolean(protectSel && protectSel.value);
+
+    if (curElv < safeElv) {
+      previewEl.innerText = `안전 인챈트 구간 (+${curElv} → +${curElv + 1}) : 100% 성공!`;
+      previewEl.style.color = '#a3be8c';
+    } else {
+      const rawBase = rates[String(curElv)] ?? rates.default ?? 10;
+      const finalRate = Math.min(95, Math.max(1, Number(rawBase) + luckBonus));
+      const protTag = hasProtect ? '🛡️ 파괴방지 적용됨' : '⚠️ 실패 시 장비 증발';
+      previewEl.innerText = `예상 성공률: ${finalRate.toFixed(1)}% (최대 95% 상한) | ${protTag}`;
+      previewEl.style.color = hasProtect ? '#88c0d0' : '#f59e0b';
+    }
+
+    execBtn.disabled = !hasScroll;
+  }
+
+  async function executeEnchant() {
+    if (!state.apiBase) return;
+    const targetVal = document.getElementById('vw-enc-target')?.value || '';
+    const scrollId = document.getElementById('vw-enc-scroll')?.value || '';
+    const protectId = document.getElementById('vw-enc-protect')?.value || null;
+    const luckId = document.getElementById('vw-enc-luck')?.value || null;
+
+    if (!targetVal || !scrollId) return;
+    const [targetItemId, elvStr] = targetVal.split(':');
+    const targetEnchantLevel = parseInt(elvStr || '0', 10);
+
+    const execBtn = document.getElementById('vw-btn-enchant-exec');
+    if (execBtn) execBtn.disabled = true;
+
+    try {
+      const res = await fetch(`${state.apiBase}/api/inventory/enchant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_key: state.userStableKey,
+          user_name: state.myPlayerName,
+          target_item_id: targetItemId,
+          target_enchant_level: targetEnchantLevel,
+          scroll_item_id: scrollId,
+          protect_item_id: protectId || null,
+          luck_item_id: luckId || null
+        })
+      });
+      const data = await res.json();
+      const msgEl = document.getElementById('vw-bag-msg');
+      if (msgEl) {
+        msgEl.innerText = data.message || '';
+        msgEl.style.color = data.enchant_result === 'destroyed' ? '#bf616a' : (data.enchant_result === 'protected' ? '#88c0d0' : '#a3be8c');
+      }
+      if (data.status === 'ok') {
+        applyWalletAndInventory(data.wallet, data.inventory);
+      }
+    } catch (e) {
+    } finally {
+      updateEnchantRatePreview();
+    }
+  }
+
   function updateBagBatchSellButton() {
     const btn = document.getElementById('vw-btn-bag-batch-sell');
     if (!btn) return;
@@ -526,20 +748,23 @@ window.VW_Core = (function () {
     let totalGain = 0;
 
     state.userInventory.forEach(item => {
-      const q = Math.max(0, Math.min(item.quantity, state.bagSellDraft[item.item_id] || 0));
+      const skey = item.slot_key || getSlotKey(item.item_id, item.enchant_level);
+      const q = Math.max(0, Math.min(item.quantity, state.bagSellDraft[skey] || 0));
       if (q > 0) {
-        const unitSell = Math.max(1, Math.round((item.base_price || 10) * 0.7));
+        const unitSell = 3 + Number(item.enchant_level || 0) * 5;
         totalQty += q;
         totalGain += unitSell * q;
       }
     });
 
-    btn.innerText = `선택 품목 일괄 판매 (${totalQty}개 · +${totalGain} P)`;
+    btn.innerText = `선택 품목 일괄 처분 (${totalQty}개 · +${totalGain} P)`;
     btn.disabled = totalQty === 0;
   }
 
   function renderBagModalContent() {
-    const { hunger, thirst, stamina } = state.userStats;
+    const { hunger, thirst, stamina, current_weight, max_weight, bonus_max_weight } = state.userStats;
+    const wVal = document.getElementById('vw-stat-weight-val');
+    const wBar = document.getElementById('vw-stat-weight-bar');
     const hVal = document.getElementById('vw-stat-hunger-val');
     const hBar = document.getElementById('vw-stat-hunger-bar');
     const tVal = document.getElementById('vw-stat-thirst-val');
@@ -547,6 +772,15 @@ window.VW_Core = (function () {
     const sVal = document.getElementById('vw-stat-stamina-val');
     const sBar = document.getElementById('vw-stat-stamina-bar');
 
+    if (wVal) {
+      const bonusTag = bonus_max_weight > 0 ? ` (+${bonus_max_weight})` : '';
+      wVal.innerText = `${current_weight} / ${max_weight}${bonusTag}`;
+    }
+    if (wBar) {
+      const pct = max_weight > 0 ? Math.min(100, Math.round((current_weight / max_weight) * 100)) : 0;
+      wBar.style.width = `${pct}%`;
+      wBar.style.background = pct >= 90 ? '#bf616a' : '#f59e0b';
+    }
     if (hVal) hVal.innerText = `${hunger} / 100`;
     if (hBar) hBar.style.width = `${hunger}%`;
     if (tVal) tVal.innerText = `${thirst} / 100`;
@@ -554,41 +788,66 @@ window.VW_Core = (function () {
     if (sVal) sVal.innerText = `${stamina} / 100`;
     if (sBar) sBar.style.width = `${stamina}%`;
 
+    renderEnchantWorkbenchOptions();
+
     const grid = document.getElementById('vw-inv-grid');
     if (!grid) return;
     grid.innerHTML = '';
 
     if (!state.userInventory.length) {
-      grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; color:#94a3b8; padding:24px; background:#252b37; border-radius:8px;">가방이 비어 있습니다. 마을 상인이나 카페에서 물품을 구매해 보세요!</div>`;
+      grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; color:#94a3b8; padding:24px; background:#252b37; border-radius:8px;">가방이 비어 있습니다. 마을 상인에게서 물품을 구매해 보세요!</div>`;
       updateBagBatchSellButton();
       return;
     }
 
-    const catLabels = { food: '음식', drink: '음료', trade: '무역/특산물', material: '재료' };
+    const catLabels = {
+      food: '음식',
+      drink: '음료',
+      equip: '장비',
+      enchant_scroll: '강화주문서',
+      enchant_protect: '파괴방지',
+      enchant_luck: '확률보조',
+      weight_bag: '무게확장',
+      trade: '특산물',
+      material: '재료'
+    };
 
     state.userInventory.forEach(item => {
+      const skey = item.slot_key || getSlotKey(item.item_id, item.enchant_level);
       const canUse = (item.hunger_restore || 0) > 0 || (item.thirst_restore || 0) > 0 || (item.stamina_restore || 0) > 0;
-      const unitSell = Math.max(1, Math.round((item.base_price || 10) * 0.7));
-      if (state.bagSellDraft[item.item_id] === undefined) {
-        state.bagSellDraft[item.item_id] = 0;
+      const itemWeight = Number(item.weight ?? 1.0);
+      const totalItemWeight = Math.round(itemWeight * item.quantity * 100) / 100;
+
+      if (state.bagSellDraft[skey] === undefined) {
+        state.bagSellDraft[skey] = 0;
       }
-      const curDraft = Math.max(0, Math.min(item.quantity, state.bagSellDraft[item.item_id]));
+      const curDraft = Math.max(0, Math.min(item.quantity, state.bagSellDraft[skey]));
 
       const effects = [];
-      if (item.hunger_restore) effects.push(`포만감 +${item.hunger_restore}`);
+      if (item.max_weight_bonus > 0) effects.push(`최대무게 +${item.max_weight_bonus}/개`);
+      if (item.enchantable) effects.push(`안전강화 +${item.safe_enchant || 0}`);
+      if (item.luck_bonus_rate > 0) effects.push(`강화확률 +${item.luck_bonus_rate}%`);
+      if (item.hunger_restore) effects.push(`포만 +${item.hunger_restore}`);
       if (item.thirst_restore) effects.push(`갈증 +${item.thirst_restore}`);
       if (item.stamina_restore) effects.push(`체력 +${item.stamina_restore}`);
+
+      const imgHtml = item.image_data
+        ? `<img src="${item.image_data}" class="vw-item-thumb" alt="">`
+        : '';
 
       const card = document.createElement('div');
       card.className = 'vw-inv-card';
       card.innerHTML = `
         <div>
           <div class="vw-inv-top">
-            <strong style="font-size:14px; color:#eceff4;">${item.name} <span style="color:#a3be8c;">×${item.quantity}</span></strong>
-            <span class="vw-inv-badge">${catLabels[item.category] || item.category} · 개당 ${unitSell} P</span>
+            <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+              ${imgHtml}
+              <strong style="font-size:13px; color:#eceff4; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${item.display_name || item.name} <span style="color:#a3be8c;">×${item.quantity}</span></strong>
+            </div>
+            <span class="vw-inv-badge">${catLabels[item.category] || item.category} · 무게 ${totalItemWeight}</span>
           </div>
           <div style="font-size:11px; color:#cbd5e1; margin-top:4px;">${item.description || ''}</div>
-          ${effects.length ? `<div style="font-size:11px; color:#ebcb8b; margin-top:4px;">1개당 효과: ${effects.join(' · ')}</div>` : ''}
+          ${effects.length ? `<div style="font-size:11px; color:#ebcb8b; margin-top:4px;">효과: ${effects.join(' · ')}</div>` : ''}
         </div>
         <div style="display:flex; gap:5px; align-items:center; justify-content:space-between; flex-wrap:wrap; border-top:1px solid #3b4252; padding-top:7px;">
           <div class="vw-qty-box">
@@ -598,8 +857,8 @@ window.VW_Core = (function () {
             <button type="button" class="vw-btn vw-btn-sm" data-all="1">전체</button>
           </div>
           <div style="display:flex; gap:5px;">
-            ${canUse ? `<button type="button" class="vw-btn vw-btn-sm vw-btn-primary" data-use="${item.item_id}">먹기</button>` : ''}
-            <button type="button" class="vw-btn vw-btn-sm" data-sell="${item.item_id}">판매</button>
+            ${canUse ? `<button type="button" class="vw-btn vw-btn-sm vw-btn-primary" data-use="1">먹기</button>` : ''}
+            <button type="button" class="vw-btn vw-btn-sm" data-sell="1">처분</button>
           </div>
         </div>
       `;
@@ -607,7 +866,7 @@ window.VW_Core = (function () {
       const qtyInput = card.querySelector('.vw-inv-qty');
       const setDraft = (val) => {
         const clamped = Math.max(0, Math.min(item.quantity, parseInt(val || '0', 10) || 0));
-        state.bagSellDraft[item.item_id] = clamped;
+        state.bagSellDraft[skey] = clamped;
         qtyInput.value = clamped;
         updateBagBatchSellButton();
       };
@@ -621,14 +880,14 @@ window.VW_Core = (function () {
       if (useBtn) {
         useBtn.onclick = () => {
           const q = Math.max(1, Math.min(item.quantity, parseInt(qtyInput.value || '0', 10) || 1));
-          sendInventoryAction(item.item_id, 'use', q);
+          sendInventoryAction(item.item_id, item.enchant_level || 0, 'use', q);
         };
       }
       const sellBtn = card.querySelector('[data-sell]');
       if (sellBtn) {
         sellBtn.onclick = () => {
           const q = Math.max(1, Math.min(item.quantity, parseInt(qtyInput.value || '0', 10) || 1));
-          sendInventoryAction(item.item_id, 'sell', q);
+          sendInventoryAction(item.item_id, item.enchant_level || 0, 'sell', q);
         };
       }
 
@@ -642,8 +901,15 @@ window.VW_Core = (function () {
     if (!state.apiBase) return;
     const cartLines = [];
     state.userInventory.forEach(item => {
-      const q = Math.max(0, Math.min(item.quantity, state.bagSellDraft[item.item_id] || 0));
-      if (q > 0) cartLines.push({ item_id: item.item_id, quantity: q });
+      const skey = item.slot_key || getSlotKey(item.item_id, item.enchant_level);
+      const q = Math.max(0, Math.min(item.quantity, state.bagSellDraft[skey] || 0));
+      if (q > 0) {
+        cartLines.push({
+          item_id: item.item_id,
+          enchant_level: item.enchant_level || 0,
+          quantity: q
+        });
+      }
     });
     if (!cartLines.length) return;
 
@@ -651,14 +917,14 @@ window.VW_Core = (function () {
     const prevStats = { ...state.userStats };
     const prevInventory = state.userInventory.map(it => ({ ...it }));
 
-    // 화면 즉시 선반영
     let totalGain = 0;
     let totalCount = 0;
     const nextInventory = [];
     prevInventory.forEach(it => {
-      const sellQ = Math.max(0, Math.min(it.quantity, state.bagSellDraft[it.item_id] || 0));
+      const skey = it.slot_key || getSlotKey(it.item_id, it.enchant_level);
+      const sellQ = Math.max(0, Math.min(it.quantity, state.bagSellDraft[skey] || 0));
       if (sellQ > 0) {
-        const unitSell = Math.max(1, Math.round((it.base_price || 10) * 0.7));
+        const unitSell = 3 + Number(it.enchant_level || 0) * 5;
         totalGain += unitSell * sellQ;
         totalCount += sellQ;
       }
@@ -669,7 +935,7 @@ window.VW_Core = (function () {
     state.bagSellDraft = {};
     applyWalletAndInventory({ points: prevPoints + totalGain, ...prevStats }, nextInventory);
     const msgEl = document.getElementById('vw-bag-msg');
-    if (msgEl) msgEl.innerText = `총 ${cartLines.length}종 (${totalCount}개)을 일괄 판매해 +${totalGain} P를 받았습니다!`;
+    if (msgEl) msgEl.innerText = `총 ${cartLines.length}종 (${totalCount}개)을 일괄 처분해 +${totalGain} P를 받았습니다!`;
 
     try {
       const res = await fetch(`${state.apiBase}/api/inventory/batch_sell`, {
@@ -686,16 +952,17 @@ window.VW_Core = (function () {
         applyWalletAndInventory(data.wallet, data.inventory);
       } else {
         applyWalletAndInventory({ points: prevPoints, ...prevStats }, prevInventory);
-        if (msgEl) msgEl.innerText = data.message || '판매 중 오류가 발생했습니다.';
+        if (msgEl) msgEl.innerText = data.message || '처리 중 오류가 발생했습니다.';
       }
     } catch (e) {
       applyWalletAndInventory({ points: prevPoints, ...prevStats }, prevInventory);
     }
   }
 
-  async function sendInventoryAction(itemId, action, quantity = 1) {
+  async function sendInventoryAction(itemId, enchantLevel, action, quantity = 1) {
     if (!state.apiBase) return;
-    const targetIdx = state.userInventory.findIndex(it => it.item_id === itemId);
+    const targetSkey = getSlotKey(itemId, enchantLevel);
+    const targetIdx = state.userInventory.findIndex(it => (it.slot_key || getSlotKey(it.item_id, it.enchant_level)) === targetSkey);
     if (targetIdx === -1) return;
 
     const item = state.userInventory[targetIdx];
@@ -726,12 +993,12 @@ window.VW_Core = (function () {
       if (hAdd) ef.push(`포만감 +${hAdd}`);
       if (tAdd) ef.push(`갈증 +${tAdd}`);
       if (sAdd) ef.push(`체력 +${sAdd}`);
-      instantMsg = `'${item.name}' ${qty}개를 사용했습니다! (${ef.join(', ')})`;
+      instantMsg = `'${item.display_name || item.name}' ${qty}개를 사용했습니다! (${ef.join(', ')})`;
     } else if (action === 'sell') {
-      const unitSell = Math.max(1, Math.round((item.base_price || 10) * 0.7));
+      const unitSell = 3 + Number(enchantLevel || 0) * 5;
       const gain = unitSell * qty;
       nextPoints = prevPoints + gain;
-      instantMsg = `'${item.name}' ${qty}개를 판매해 +${gain} P를 받았습니다.`;
+      instantMsg = `'${item.display_name || item.name}' ${qty}개를 처분해 +${gain} P를 받았습니다.`;
     }
 
     applyWalletAndInventory({ points: nextPoints, ...nextStats }, nextInventory);
@@ -746,6 +1013,7 @@ window.VW_Core = (function () {
           user_key: state.userStableKey,
           user_name: state.myPlayerName,
           item_id: itemId,
+          enchant_level: enchantLevel,
           action: action,
           quantity: qty
         })
@@ -828,52 +1096,134 @@ window.VW_Core = (function () {
     } catch (e) {}
   }
 
+  function resetAdminItemForm() {
+    state.uploadedItemDataUrl = '';
+    document.getElementById('vw-item-in-id').value = '';
+    document.getElementById('vw-item-in-name').value = '';
+    document.getElementById('vw-item-in-cat').value = 'equip';
+    document.getElementById('vw-item-in-weight').value = '1.0';
+    document.getElementById('vw-item-in-maxw-bonus').value = '0';
+    document.getElementById('vw-item-in-h').value = '0';
+    document.getElementById('vw-item-in-t').value = '0';
+    document.getElementById('vw-item-in-s').value = '0';
+    document.getElementById('vw-item-in-enc').checked = false;
+    document.getElementById('vw-item-in-safe').value = '6';
+    document.getElementById('vw-item-in-luck').value = '0';
+    document.getElementById('vw-item-in-rates').value = '{"6": 50, "7": 33, "8": 20, "9": 10, "default": 5}';
+    document.getElementById('vw-item-in-desc').value = '';
+    document.getElementById('vw-item-in-file').value = '';
+    const prevImg = document.getElementById('vw-item-img-preview');
+    if (prevImg) prevImg.style.display = 'none';
+  }
+
   function renderAdminItemsTable() {
     const tbody = document.getElementById('vw-admin-item-tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
 
     state.adminItemsCache.forEach(it => {
+      const imgCell = it.image_data
+        ? `<img src="${it.image_data}" style="width:32px; height:32px; object-fit:contain; background:#1a1d24; border:1px solid #4c566a; border-radius:4px;">`
+        : `<span style="color:#64748b;">-</span>`;
+
+      let specTxt = '-';
+      if (it.enchantable) {
+        specTxt = `안전 +${it.safe_enchant} / 확률 ${JSON.stringify(it.enchant_rates || {})}`;
+      } else if (it.luck_bonus_rate > 0) {
+        specTxt = `강화확률 +${it.luck_bonus_rate}%`;
+      } else if (it.hunger_restore || it.thirst_restore || it.stamina_restore) {
+        specTxt = `포만+${it.hunger_restore} 갈증+${it.thirst_restore} 체력+${it.stamina_restore}`;
+      }
+
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><strong>${it.item_id}</strong></td>
-        <td>${it.name}</td>
+        <td>${imgCell}</td>
+        <td><strong>${it.name}</strong><br><small style="color:#94a3b8;">${it.item_id}</small></td>
         <td>${it.category}</td>
-        <td>${it.base_price} P</td>
-        <td>포만 +${it.hunger_restore} / 갈증 +${it.thirst_restore} / 체력 +${it.stamina_restore}</td>
-        <td><button type="button" class="vw-btn vw-btn-sm" data-edit="${it.item_id}">수정</button></td>
+        <td>무게 ${it.weight ?? 1.0}${it.max_weight_bonus > 0 ? `<br><span style="color:#a3be8c;">한도 +${it.max_weight_bonus}</span>` : ''}</td>
+        <td style="font-size:11px;">${specTxt}</td>
+        <td style="display:flex; gap:4px;">
+          <button type="button" class="vw-btn vw-btn-sm" data-edit="${it.item_id}">수정</button>
+          <button type="button" class="vw-btn vw-btn-sm" style="background:#bf616a;" data-del="${it.item_id}">삭제</button>
+        </td>
       `;
       tr.querySelector('[data-edit]').onclick = () => {
+        state.uploadedItemDataUrl = it.image_data || '';
         document.getElementById('vw-item-in-id').value = it.item_id;
         document.getElementById('vw-item-in-name').value = it.name;
         document.getElementById('vw-item-in-cat').value = it.category;
-        document.getElementById('vw-item-in-price').value = it.base_price;
-        document.getElementById('vw-item-in-h').value = it.hunger_restore;
-        document.getElementById('vw-item-in-t').value = it.thirst_restore;
-        document.getElementById('vw-item-in-s').value = it.stamina_restore;
+        document.getElementById('vw-item-in-weight').value = it.weight ?? 1.0;
+        document.getElementById('vw-item-in-maxw-bonus').value = it.max_weight_bonus ?? 0;
+        document.getElementById('vw-item-in-h').value = it.hunger_restore || 0;
+        document.getElementById('vw-item-in-t').value = it.thirst_restore || 0;
+        document.getElementById('vw-item-in-s').value = it.stamina_restore || 0;
+        document.getElementById('vw-item-in-enc').checked = Boolean(it.enchantable);
+        document.getElementById('vw-item-in-safe').value = it.safe_enchant ?? 0;
+        document.getElementById('vw-item-in-luck').value = it.luck_bonus_rate ?? 0;
+        document.getElementById('vw-item-in-rates').value = JSON.stringify(it.enchant_rates || {});
         document.getElementById('vw-item-in-desc').value = it.description || '';
+        const prevImg = document.getElementById('vw-item-img-preview');
+        if (prevImg) {
+          if (it.image_data) {
+            prevImg.src = it.image_data;
+            prevImg.style.display = 'block';
+          } else {
+            prevImg.style.display = 'none';
+          }
+        }
       };
+      tr.querySelector('[data-del]').onclick = () => deleteAdminItem(it.item_id);
       tbody.appendChild(tr);
     });
   }
 
   async function saveAdminItem() {
     if (!state.apiBase) return;
+    let parsedRates = {};
+    const rawRates = document.getElementById('vw-item-in-rates').value.trim();
+    if (rawRates) {
+      try {
+        parsedRates = JSON.parse(rawRates);
+      } catch (e) {
+        document.getElementById('vw-admin-msg').innerText = '확률 JSON 형식이 올바르지 않습니다. 예: {"6": 50, "7": 33, "default": 5}';
+        return;
+      }
+    }
+
     const payload = {
       item_id: document.getElementById('vw-item-in-id').value.trim(),
       name: document.getElementById('vw-item-in-name').value.trim(),
       category: document.getElementById('vw-item-in-cat').value,
-      base_price: parseInt(document.getElementById('vw-item-in-price').value || '10', 10),
+      image_data: state.uploadedItemDataUrl || null,
+      weight: parseFloat(document.getElementById('vw-item-in-weight').value || '1.0'),
+      max_weight_bonus: parseFloat(document.getElementById('vw-item-in-maxw-bonus').value || '0'),
       hunger_restore: parseInt(document.getElementById('vw-item-in-h').value || '0', 10),
       thirst_restore: parseInt(document.getElementById('vw-item-in-t').value || '0', 10),
       stamina_restore: parseInt(document.getElementById('vw-item-in-s').value || '0', 10),
+      enchantable: document.getElementById('vw-item-in-enc').checked,
+      safe_enchant: parseInt(document.getElementById('vw-item-in-safe').value || '0', 10),
+      luck_bonus_rate: parseFloat(document.getElementById('vw-item-in-luck').value || '0'),
+      enchant_rates: parsedRates,
       description: document.getElementById('vw-item-in-desc').value.trim()
     };
+
     const res = await fetch(`${state.apiBase}/api/admin/items`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      resetAdminItemForm();
+      await refreshAdminWorldData();
+      await refreshUserInventory();
+    }
+  }
+
+  async function deleteAdminItem(itemId) {
+    if (!state.apiBase) return;
+    const res = await fetch(`${state.apiBase}/api/admin/items/${itemId}`, { method: 'DELETE' });
     const data = await res.json();
     document.getElementById('vw-admin-msg').innerText = data.message || '';
     if (data.status === 'ok') {
@@ -1846,15 +2196,15 @@ window.VW_Core = (function () {
     rebuildSceneForCurrentMap(1200, 850);
   }
 
-  function checkPortalsAndMapEdges() {
-    if (!state.player || state.isTransitioningMap || !state.currentPortals.length) return;
-
+  function checkPortalsAndTransitions() {
+    if (!state.player || state.isTransitioningMap || isDialogOpen()) return;
     const px = state.player.x;
     const py = state.player.y;
 
     for (let i = 0; i < state.currentPortals.length; i++) {
       const portal = state.currentPortals[i];
       const pKey = getPortalUniqueKey(portal, i);
+      const insideNow = isPlayerInsidePortal(px, py, portal, 0);
 
       if (state.lockedPortalKeys.has(pKey)) {
         if (!isPlayerInsidePortal(px, py, portal, 18)) {
@@ -1863,194 +2213,42 @@ window.VW_Core = (function () {
         continue;
       }
 
-      if (isPlayerInsidePortal(px, py, portal, 0)) {
+      if (insideNow) {
         state.isTransitioningMap = true;
-        closeDialog();
         loadMapFromServer(portal.to_map_id, portal.target_x, portal.target_y);
-        break;
+        return;
       }
     }
-  }
-
-  function tickSync(time) {
-    if (!state.apiBase || !state.player || state.isTransitioningMap) return;
-    const interval = state.isMoving ? 140 : 200;
-    if (time - state.lastSyncTime >= interval) {
-      state.lastSyncTime = time;
-      syncWithServer(false);
-    }
-  }
-
-  async function syncWithServer(force = false) {
-    if ((state.isSyncing && !force) || !state.player || !state.apiBase) return;
-    state.isSyncing = true;
-
-    try {
-      const res = await fetch(`${state.apiBase}/api/sync`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          player_id: state.myPlayerId,
-          name: state.myPlayerName,
-          avatar_id: state.myAvatarId,
-          map_id: state.currentMapId,
-          x: Math.round(state.player.x),
-          y: Math.round(state.player.y),
-          is_moving: state.isMoving,
-          view_radius: 850
-        })
-      });
-
-      if (!res.ok) return;
-      const data = await res.json();
-
-      const countEl = document.getElementById('vw-online-count');
-      if (countEl) countEl.innerText = data.total_online || 1;
-
-      syncPlayers(data.players || []);
-      syncResidents(data.residents || []);
-    } catch (e) {
-    } finally {
-      state.isSyncing = false;
-    }
-  }
-
-  function syncPlayers(players) {
-    const scene = state.activeScene;
-    if (!scene || !state.characterGroup) return;
-
-    const currentIds = new Set();
-
-    players.forEach(p => {
-      if (p.id === state.myPlayerId) return;
-      currentIds.add(p.id);
-
-      const texKey = getAvatarTextureKey(p.avatar_id);
-
-      if (!state.otherPlayers[p.id]) {
-        const sprite = state.characterGroup.create(p.x, p.y, texKey);
-        sprite.setImmovable(true);
-        sprite.body.setSize(24, 14);
-        sprite.body.setOffset(12, 30);
-        sprite.setDepth(p.y);
-
-        const label = scene.add.text(p.x, p.y + 32, p.name, {
-          fontSize: '12px',
-          color: '#ffffff',
-          backgroundColor: 'rgba(139, 92, 246, 0.85)',
-          padding: { x: 5, y: 2 }
-        }).setOrigin(0.5);
-        label.setDepth(p.y + 1);
-        if (state.ignoreLabelsCallback) state.ignoreLabelsCallback(label);
-
-        state.otherPlayers[p.id] = { sprite, label };
-      } else {
-        const target = state.otherPlayers[p.id];
-        if (target.sprite.texture.key !== texKey) target.sprite.setTexture(texKey);
-        target.label.setText(p.name);
-        target.sprite.setDepth(p.y);
-        target.label.setDepth(p.y + 1);
-
-        const inZone = isPointInPassThroughZone(p.x, p.y);
-        target.sprite.setAlpha(inZone ? 0.72 : 1.0);
-
-        if (p.is_moving || Math.abs(target.sprite.x - p.x) > 2 || Math.abs(target.sprite.y - p.y) > 2) {
-          scene.tweens.add({ targets: target.sprite, x: p.x, y: p.y, duration: 140, ease: 'Linear' });
-          scene.tweens.add({ targets: target.label, x: p.x, y: p.y + 32, duration: 140, ease: 'Linear' });
-        }
-      }
-    });
-
-    Object.keys(state.otherPlayers).forEach(id => {
-      if (!currentIds.has(id)) {
-        state.otherPlayers[id].sprite.destroy();
-        state.otherPlayers[id].label.destroy();
-        delete state.otherPlayers[id];
-      }
-    });
-  }
-
-  function syncResidents(residents) {
-    const scene = state.activeScene;
-    if (!scene || !state.characterGroup) return;
-
-    const currentNpcIds = new Set();
-
-    residents.forEach(npc => {
-      currentNpcIds.add(npc.id);
-      const tex = npc.occupied_by_user ? 'vw_user_npc_tex' : 'vw_npc_tex';
-
-      if (!state.npcSprites[npc.id]) {
-        const sprite = state.characterGroup.create(npc.x, npc.y, tex);
-        sprite.setImmovable(true);
-        sprite.body.setSize(24, 14);
-        sprite.body.setOffset(12, 30);
-        sprite.npcData = npc;
-        sprite.setDepth(npc.y);
-        state.npcSprites[npc.id] = sprite;
-
-        const label = scene.add.text(npc.x, npc.y + 32, npc.name, {
-          fontSize: '12px',
-          color: '#fde047',
-          backgroundColor: 'rgba(0,0,0,0.65)',
-          padding: { x: 5, y: 2 }
-        }).setOrigin(0.5);
-        label.setDepth(npc.y + 1);
-        if (state.ignoreLabelsCallback) state.ignoreLabelsCallback(label);
-        state.npcLabels[npc.id] = label;
-      } else {
-        const sprite = state.npcSprites[npc.id];
-        sprite.setTexture(tex);
-        sprite.npcData = npc;
-        sprite.setDepth(npc.y);
-        state.npcLabels[npc.id].setDepth(npc.y + 1);
-
-        const inZone = isPointInPassThroughZone(npc.x, npc.y);
-        sprite.setAlpha(inZone ? 0.75 : 1.0);
-
-        scene.tweens.add({ targets: sprite, x: npc.x, y: npc.y, duration: 1000, ease: 'Power1' });
-        scene.tweens.add({ targets: state.npcLabels[npc.id], x: npc.x, y: npc.y + 32, duration: 1000, ease: 'Power1' });
-        state.npcLabels[npc.id].setText(npc.name);
-      }
-    });
-
-    Object.keys(state.npcSprites).forEach(id => {
-      if (!currentNpcIds.has(id)) {
-        state.npcSprites[id].destroy();
-        state.npcLabels[id].destroy();
-        delete state.npcSprites[id];
-        delete state.npcLabels[id];
-      }
-    });
   }
 
   function updatePlayerDepthAndHud(time, isMovingNow) {
     if (!state.player) return;
-    state.isMoving = Boolean(isMovingNow);
+
+    state.isMoving = isMovingNow;
     state.player.setDepth(state.player.y);
 
-    const myInZone = isPointInPassThroughZone(state.player.x, state.player.y);
-    state.player.setAlpha(myInZone ? 0.75 : 1.0);
+    if (isMovingNow) {
+      state.player.y += Math.sin(time * 0.025) * 0.35;
+    }
 
     if (state.playerLabel) {
       state.playerLabel.setPosition(state.player.x, state.player.y + 32);
       state.playerLabel.setDepth(state.player.y + 1);
     }
+
     const coordsEl = document.getElementById('vw-coords');
     if (coordsEl) {
-      const zoneTag = myInZone ? ' [통과]' : '';
-      coordsEl.innerText = `${Math.round(state.player.x)}, ${Math.round(state.player.y)}${zoneTag}`;
+      coordsEl.innerText = `${Math.round(state.player.x)}, ${Math.round(state.player.y)}`;
     }
 
-    checkPortalsAndMapEdges();
-    if (typeof time === 'number') tickSync(time);
+    checkPortalsAndTransitions();
+    syncWithServer(false);
   }
 
   function getNearestNpc(maxDist = 110) {
     if (!state.player) return null;
     let nearest = null;
     let minDist = maxDist;
-
     Object.values(state.npcSprites).forEach(sprite => {
       const dist = Phaser.Math.Distance.Between(state.player.x, state.player.y, sprite.x, sprite.y);
       if (dist < minDist) {
@@ -2062,20 +2260,8 @@ window.VW_Core = (function () {
   }
 
   function openNearestNpcDialog() {
-    const nearest = getNearestNpc(110);
-    if (nearest) openNpcDialog(nearest);
-  }
-
-  // --- 상인 다중 품목 장바구니 UI 로직 ---
-  function getNpcShopItems(npc) {
-    if (Array.isArray(npc.shop_items) && npc.shop_items.length > 0) {
-      return npc.shop_items;
-    }
-    return [{
-      item_id: npc.item_id || 'item_gukbap',
-      name: npc.item || '상품',
-      price: npc.price || 10
-    }];
+    const npc = getNearestNpc(110);
+    if (npc) openNpcDialog(npc);
   }
 
   function switchTradeMode(mode) {
@@ -2087,32 +2273,56 @@ window.VW_Core = (function () {
     renderTradeList();
   }
 
-  function updateTradeActionButton() {
-    const btn = document.getElementById('vw-btn-trade-exec');
-    if (!btn || !state.selectedNpc) return;
+  function updateTradeExecButton() {
+    const execBtn = document.getElementById('vw-btn-trade-exec');
+    if (!execBtn || !state.selectedNpc) return;
 
     if (state.tradeMode === 'buy') {
-      const shopItems = getNpcShopItems(state.selectedNpc);
+      const shopItems = state.selectedNpc.shop_items || [
+        { item_id: state.selectedNpc.item_id || 'item_gukbap', name: state.selectedNpc.item || '상품', price: state.selectedNpc.price || 10 }
+      ];
       let totalQty = 0;
       let totalCost = 0;
-      shopItems.forEach(it => {
-        const q = Math.max(0, state.buyCart[it.item_id] || 0);
-        totalQty += q;
-        totalCost += (it.price || 10) * q;
+      let addedWeight = 0;
+      let addedMaxBonus = 0;
+
+      shopItems.forEach(s => {
+        const q = Math.max(0, state.buyCart[s.item_id] || 0);
+        if (q > 0) {
+          const meta = state.itemsCatalogMap[s.item_id] || { weight: 1.0, max_weight_bonus: 0 };
+          totalQty += q;
+          totalCost += (s.price || 10) * q;
+          addedWeight += Number(meta.weight ?? 1.0) * q;
+          addedMaxBonus += Number(meta.max_weight_bonus ?? 0) * q;
+        }
       });
-      btn.innerText = `일괄 구매하기 (${totalQty}개 · ${totalCost} P)`;
-      btn.disabled = totalQty === 0;
+
+      const projW = Math.round((state.userStats.current_weight + addedWeight) * 100) / 100;
+      const projMax = Math.round((state.userStats.max_weight + addedMaxBonus) * 100) / 100;
+      const overWeight = projW > projMax;
+
+      execBtn.innerText = overWeight
+        ? `무게 초과! (${projW} / ${projMax})`
+        : `일괄 구매하기 (${totalQty}개 · ${totalCost} P · 무게 ${projW}/${projMax})`;
+      execBtn.disabled = totalQty === 0 || state.userPoints < totalCost || overWeight;
     } else {
+      const npcShopMap = {};
+      (state.selectedNpc.shop_items || []).forEach(s => { npcShopMap[s.item_id] = s.price; });
+
       let totalQty = 0;
       let totalGain = 0;
       state.userInventory.forEach(it => {
-        const q = Math.max(0, Math.min(it.quantity, state.sellCart[it.item_id] || 0));
-        const unitSell = Math.max(1, Math.round((it.base_price || 10) * 0.7));
-        totalQty += q;
-        totalGain += unitSell * q;
+        const skey = it.slot_key || getSlotKey(it.item_id, it.enchant_level);
+        const q = Math.max(0, Math.min(it.quantity, state.sellCart[skey] || 0));
+        if (q > 0) {
+          const basePrice = npcShopMap[it.item_id] ?? 5;
+          const unitSell = Math.max(1, Math.round(basePrice * 0.7)) + Number(it.enchant_level || 0) * 5;
+          totalQty += q;
+          totalGain += unitSell * q;
+        }
       });
-      btn.innerText = `일괄 판매하기 (${totalQty}개 · +${totalGain} P)`;
-      btn.disabled = totalQty === 0;
+      execBtn.innerText = `일괄 판매하기 (${totalQty}개 · +${totalGain} P)`;
+      execBtn.disabled = totalQty === 0;
     }
   }
 
@@ -2121,314 +2331,413 @@ window.VW_Core = (function () {
     if (!listEl || !state.selectedNpc) return;
     listEl.innerHTML = '';
 
-    const dlgPtsEl = document.getElementById('vw-dialog-points');
-    if (dlgPtsEl) dlgPtsEl.innerText = state.userPoints;
-
-    const ownedLookup = {};
-    state.userInventory.forEach(it => { ownedLookup[it.item_id] = it.quantity; });
+    const dlgPts = document.getElementById('vw-dialog-points');
+    if (dlgPts) dlgPts.innerText = state.userPoints;
+    const dlgW = document.getElementById('vw-dialog-weight');
+    if (dlgW) dlgW.innerText = `${state.userStats.current_weight} / ${state.userStats.max_weight}`;
 
     if (state.tradeMode === 'buy') {
-      const shopItems = getNpcShopItems(state.selectedNpc);
-      shopItems.forEach(it => {
-        const curQty = Math.max(0, state.buyCart[it.item_id] || 0);
-        const unitPrice = it.price || 10;
-        const ownedCnt = ownedLookup[it.item_id] || 0;
-        const meta = state.itemsCatalogMap[it.item_id] || {};
+      const shopItems = state.selectedNpc.shop_items || [
+        { item_id: state.selectedNpc.item_id || 'item_gukbap', name: state.selectedNpc.item || '상품', price: state.selectedNpc.price || 10 }
+      ];
+
+      shopItems.forEach(s => {
+        const meta = state.itemsCatalogMap[s.item_id] || {};
+        const curQty = Math.max(0, state.buyCart[s.item_id] || 0);
         const effects = [];
+        effects.push(`무게 ${meta.weight ?? 1.0}`);
+        if (meta.max_weight_bonus > 0) effects.push(`최대무게 +${meta.max_weight_bonus}`);
+        if (meta.enchantable) effects.push(`안전강화 +${meta.safe_enchant || 0}`);
+        if (meta.luck_bonus_rate > 0) effects.push(`강화확률 +${meta.luck_bonus_rate}%`);
         if (meta.hunger_restore) effects.push(`포만 +${meta.hunger_restore}`);
         if (meta.thirst_restore) effects.push(`갈증 +${meta.thirst_restore}`);
         if (meta.stamina_restore) effects.push(`체력 +${meta.stamina_restore}`);
 
+        const imgHtml = meta.image_data
+          ? `<img src="${meta.image_data}" style="width:28px; height:28px; object-fit:contain; background:#14171d; border-radius:4px; flex-shrink:0;">`
+          : '';
+
         const row = document.createElement('div');
         row.className = 'vw-trade-row' + (curQty > 0 ? ' has-qty' : '');
         row.innerHTML = `
-          <div style="flex:1; min-width:170px;">
-            <div><strong style="color:#eceff4; font-size:13px;">${it.name}</strong> <span style="color:#ebcb8b; font-weight:bold; font-size:12px;">(${unitPrice} P)</span></div>
-            <div style="font-size:11px; color:#94a3b8;">가방 보유: ${ownedCnt}개${effects.length ? ` · ${effects.join(', ')}` : ''}</div>
-          </div>
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span style="font-size:12px; color:#a3be8c; min-width:56px; text-align:right; font-weight:bold;">${curQty > 0 ? `${unitPrice * curQty} P` : '-'}</span>
-            <div class="vw-qty-box">
-              <button type="button" class="vw-btn vw-btn-sm" data-minus="1">-</button>
-              <input type="number" min="0" max="999" value="${curQty}" />
-              <button type="button" class="vw-btn vw-btn-sm" data-plus="1">+</button>
-              <button type="button" class="vw-btn vw-btn-sm" data-max="1">최대</button>
+          <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:180px;">
+            ${imgHtml}
+            <div>
+              <div style="font-size:13px; font-weight:bold; color:#eceff4;">${s.name} <span style="color:#ebcb8b;">(${s.price} P)</span></div>
+              <div style="font-size:11px; color:#94a3b8;">${effects.join(' · ')}</div>
             </div>
+          </div>
+          <div class="vw-qty-box">
+            <button type="button" class="vw-btn vw-btn-sm" data-dec="1">-</button>
+            <input type="number" min="0" max="99" value="${curQty}" />
+            <button type="button" class="vw-btn vw-btn-sm" data-inc="1">+</button>
+            <button type="button" class="vw-btn vw-btn-sm" data-add5="1">+5</button>
           </div>
         `;
 
-        const inp = row.querySelector('input');
+        const input = row.querySelector('input');
         const setQty = (val) => {
-          const clamped = Math.max(0, Math.min(999, parseInt(val || '0', 10) || 0));
-          if (clamped === 0) delete state.buyCart[it.item_id];
-          else state.buyCart[it.item_id] = clamped;
-          renderTradeList();
+          const next = Math.max(0, Math.min(99, parseInt(val || '0', 10) || 0));
+          if (next === 0) delete state.buyCart[s.item_id];
+          else state.buyCart[s.item_id] = next;
+          input.value = next;
+          row.classList.toggle('has-qty', next > 0);
+          updateTradeExecButton();
         };
 
-        inp.onchange = () => setQty(inp.value);
-        row.querySelector('[data-minus]').onclick = () => setQty(curQty - 1);
-        row.querySelector('[data-plus]').onclick = () => setQty(curQty + 1);
-        row.querySelector('[data-max]').onclick = () => {
-          // 다른 품목에 이미 할당된 포인트를 제외한 잔액 한도 계산
-          let usedByOthers = 0;
-          shopItems.forEach(other => {
-            if (other.item_id !== it.item_id) {
-              usedByOthers += (other.price || 10) * (state.buyCart[other.item_id] || 0);
-            }
-          });
-          const remainPts = Math.max(0, state.userPoints - usedByOthers);
-          const maxCan = Math.floor(remainPts / Math.max(1, unitPrice));
-          setQty(maxCan);
-        };
+        input.oninput = () => setQty(input.value);
+        row.querySelector('[data-dec]').onclick = () => setQty((parseInt(input.value || '0', 10) || 0) - 1);
+        row.querySelector('[data-inc]').onclick = () => setQty((parseInt(input.value || '0', 10) || 0) + 1);
+        row.querySelector('[data-add5]').onclick = () => setQty((parseInt(input.value || '0', 10) || 0) + 5);
 
         listEl.appendChild(row);
       });
     } else {
       if (!state.userInventory.length) {
-        listEl.innerHTML = `<div style="text-align:center; color:#94a3b8; padding:18px; background:#252b37; border-radius:7px; font-size:12px;">가방에 판매할 아이템이 없습니다.</div>`;
-      } else {
-        state.userInventory.forEach(it => {
-          const curQty = Math.max(0, Math.min(it.quantity, state.sellCart[it.item_id] || 0));
-          const unitSell = Math.max(1, Math.round((it.base_price || 10) * 0.7));
-
-          const row = document.createElement('div');
-          row.className = 'vw-trade-row' + (curQty > 0 ? ' has-qty' : '');
-          row.innerHTML = `
-            <div style="flex:1; min-width:170px;">
-              <div><strong style="color:#eceff4; font-size:13px;">${it.name}</strong> <span style="color:#a3be8c; font-size:12px;">(보유 ${it.quantity}개)</span></div>
-              <div style="font-size:11px; color:#94a3b8;">매입가: 개당 +${unitSell} P</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:12px; color:#ebcb8b; min-width:60px; text-align:right; font-weight:bold;">${curQty > 0 ? `+${unitSell * curQty} P` : '-'}</span>
-              <div class="vw-qty-box">
-                <button type="button" class="vw-btn vw-btn-sm" data-minus="1">-</button>
-                <input type="number" min="0" max="${it.quantity}" value="${curQty}" />
-                <button type="button" class="vw-btn vw-btn-sm" data-plus="1">+</button>
-                <button type="button" class="vw-btn vw-btn-sm" data-all="1">전체</button>
-              </div>
-            </div>
-          `;
-
-          const inp = row.querySelector('input');
-          const setQty = (val) => {
-            const clamped = Math.max(0, Math.min(it.quantity, parseInt(val || '0', 10) || 0));
-            if (clamped === 0) delete state.sellCart[it.item_id];
-            else state.sellCart[it.item_id] = clamped;
-            renderTradeList();
-          };
-
-          inp.onchange = () => setQty(inp.value);
-          row.querySelector('[data-minus]').onclick = () => setQty(curQty - 1);
-          row.querySelector('[data-plus]').onclick = () => setQty(curQty + 1);
-          row.querySelector('[data-all]').onclick = () => setQty(it.quantity);
-
-          listEl.appendChild(row);
-        });
+        listEl.innerHTML = `<div style="text-align:center; color:#94a3b8; padding:18px;">판매할 수 있는 아이템이 가방에 없습니다.</div>`;
+        updateTradeExecButton();
+        return;
       }
+
+      const npcShopMap = {};
+      (state.selectedNpc.shop_items || []).forEach(s => { npcShopMap[s.item_id] = s.price; });
+
+      state.userInventory.forEach(it => {
+        const skey = it.slot_key || getSlotKey(it.item_id, it.enchant_level);
+        const basePrice = npcShopMap[it.item_id] ?? 5;
+        const unitSell = Math.max(1, Math.round(basePrice * 0.7)) + Number(it.enchant_level || 0) * 5;
+        const curQty = Math.max(0, Math.min(it.quantity, state.sellCart[skey] || 0));
+
+        const row = document.createElement('div');
+        row.className = 'vw-trade-row' + (curQty > 0 ? ' has-qty' : '');
+        row.innerHTML = `
+          <div style="flex:1; min-width:180px;">
+            <div style="font-size:13px; font-weight:bold; color:#eceff4;">${it.display_name || it.name} <span style="color:#a3be8c;">(보유 ${it.quantity}개)</span></div>
+            <div style="font-size:11px; color:#ebcb8b;">매입 단가: 개당 ${unitSell} P · 무게 ${it.weight ?? 1.0}</div>
+          </div>
+          <div class="vw-qty-box">
+            <button type="button" class="vw-btn vw-btn-sm" data-dec="1">-</button>
+            <input type="number" min="0" max="${it.quantity}" value="${curQty}" />
+            <button type="button" class="vw-btn vw-btn-sm" data-inc="1">+</button>
+            <button type="button" class="vw-btn vw-btn-sm" data-all="1">전체</button>
+          </div>
+        `;
+
+        const input = row.querySelector('input');
+        const setQty = (val) => {
+          const next = Math.max(0, Math.min(it.quantity, parseInt(val || '0', 10) || 0));
+          if (next === 0) delete state.sellCart[skey];
+          else state.sellCart[skey] = next;
+          input.value = next;
+          row.classList.toggle('has-qty', next > 0);
+          updateTradeExecButton();
+        };
+
+        input.oninput = () => setQty(input.value);
+        row.querySelector('[data-dec]').onclick = () => setQty((parseInt(input.value || '0', 10) || 0) - 1);
+        row.querySelector('[data-inc]').onclick = () => setQty((parseInt(input.value || '0', 10) || 0) + 1);
+        row.querySelector('[data-all]').onclick = () => setQty(it.quantity);
+
+        listEl.appendChild(row);
+      });
     }
 
-    updateTradeActionButton();
+    updateTradeExecButton();
   }
 
   function openNpcDialog(npc) {
     state.selectedNpc = npc;
     state.buyCart = {};
     state.sellCart = {};
-    state.tradeMode = 'buy';
 
-    const items = getNpcShopItems(npc);
-    const previewNames = items.map(it => `${it.name}(${it.price}P)`).join(', ');
+    const box = document.getElementById('vw-dialog-box');
+    const title = document.getElementById('vw-dialog-title');
+    const text = document.getElementById('vw-dialog-text');
+    const takeoverBtn = document.getElementById('vw-btn-takeover');
 
-    document.getElementById('vw-dialog-title').innerText = `${npc.name} - [${npc.role}]`;
-    document.getElementById('vw-dialog-text').innerText =
-      `취급 품목: ${previewNames}\n원하는 아이템들의 수량을 조절한 뒤 아래 일괄 거래 버튼을 누르세요.`;
+    if (!box || !title || !text) return;
+
+    title.innerText = `${npc.name} · ${npc.role}`;
+    text.innerText = `원하는 품목의 수량을 조절해 한 번에 구매하거나, 가방의 물건을 일괄 판매할 수 있습니다.`;
+
+    if (takeoverBtn) {
+      takeoverBtn.style.display = npc.occupied_by_user ? 'none' : 'inline-block';
+    }
 
     switchTradeMode('buy');
-    document.getElementById('vw-dialog-box').style.display = 'block';
-  }
-
-  async function sendAction(action) {
-    if (!state.selectedNpc || !state.apiBase) return;
-    const npc = state.selectedNpc;
-
-    if (action === 'buy_cart') {
-      const shopItems = getNpcShopItems(npc);
-      const cartLines = [];
-      let totalCost = 0;
-
-      shopItems.forEach(it => {
-        const q = Math.max(0, state.buyCart[it.item_id] || 0);
-        if (q > 0) {
-          cartLines.push({ item_id: it.item_id, name: it.name, price: it.price || 10, quantity: q });
-          totalCost += (it.price || 10) * q;
-        }
-      });
-
-      if (!cartLines.length) return;
-      if (state.userPoints < totalCost) {
-        document.getElementById('vw-dialog-text').innerText =
-          `포인트가 부족합니다! (보유: ${state.userPoints} P / 필요: ${totalCost} P)`;
-        return;
-      }
-
-      const prevPoints = state.userPoints;
-      const prevInventory = state.userInventory.map(it => ({ ...it }));
-      const prevCart = { ...state.buyCart };
-
-      // 1) 화면부터 0.01초 만에 즉시 선반영
-      const nextInventory = prevInventory.map(it => ({ ...it }));
-      cartLines.forEach(line => {
-        const existing = nextInventory.find(it => it.item_id === line.item_id);
-        if (existing) {
-          existing.quantity += line.quantity;
-        } else {
-          const meta = state.itemsCatalogMap[line.item_id] || {
-            item_id: line.item_id,
-            name: line.name,
-            category: 'trade',
-            description: '',
-            base_price: line.price,
-            hunger_restore: 0,
-            thirst_restore: 0,
-            stamina_restore: 0
-          };
-          nextInventory.push({ ...meta, quantity: line.quantity });
-        }
-      });
-
-      state.buyCart = {};
-      applyWalletAndInventory({ points: prevPoints - totalCost, ...state.userStats }, nextInventory);
-      const summary = cartLines.map(l => `${l.name} ${l.quantity}개`).join(', ');
-      document.getElementById('vw-dialog-text').innerText =
-        `[${npc.name}] ${summary} (총 ${totalCost} P) 일괄 구매 완료!`;
-
-      // 2) 뒤에서 서버 저장
-      try {
-        const res = await fetch(`${state.apiBase}/api/interact`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            npc_id: npc.id,
-            action: 'buy_cart',
-            cart: cartLines.map(l => ({ item_id: l.item_id, quantity: l.quantity })),
-            user_key: state.userStableKey,
-            user_name: state.myPlayerName
-          })
-        });
-        const result = await res.json();
-        if (result.status === 'ok' && result.wallet) {
-          applyWalletAndInventory(result.wallet, result.inventory);
-        } else {
-          state.buyCart = prevCart;
-          applyWalletAndInventory({ points: prevPoints, ...state.userStats }, prevInventory);
-          document.getElementById('vw-dialog-text').innerText = result.message || '구매에 실패했습니다.';
-        }
-      } catch (e) {
-        state.buyCart = prevCart;
-        applyWalletAndInventory({ points: prevPoints, ...state.userStats }, prevInventory);
-      }
-      return;
-    }
-
-    if (action === 'sell_cart') {
-      const cartLines = [];
-      let totalGain = 0;
-
-      state.userInventory.forEach(it => {
-        const q = Math.max(0, Math.min(it.quantity, state.sellCart[it.item_id] || 0));
-        if (q > 0) {
-          const unitSell = Math.max(1, Math.round((it.base_price || 10) * 0.7));
-          cartLines.push({ item_id: it.item_id, name: it.name, quantity: q, gain: unitSell * q });
-          totalGain += unitSell * q;
-        }
-      });
-
-      if (!cartLines.length) return;
-
-      const prevPoints = state.userPoints;
-      const prevInventory = state.userInventory.map(it => ({ ...it }));
-      const prevCart = { ...state.sellCart };
-
-      // 1) 화면 즉시 선반영
-      const nextInventory = [];
-      prevInventory.forEach(it => {
-        const sellQ = Math.max(0, Math.min(it.quantity, state.sellCart[it.item_id] || 0));
-        const remain = it.quantity - sellQ;
-        if (remain > 0) nextInventory.push({ ...it, quantity: remain });
-      });
-
-      state.sellCart = {};
-      applyWalletAndInventory({ points: prevPoints + totalGain, ...state.userStats }, nextInventory);
-      const summary = cartLines.map(l => `${l.name} ${l.quantity}개`).join(', ');
-      document.getElementById('vw-dialog-text').innerText =
-        `[${npc.name}] ${summary} 일괄 판매 완료! (+${totalGain} P)`;
-
-      // 2) 뒤에서 서버 저장
-      try {
-        const res = await fetch(`${state.apiBase}/api/interact`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            npc_id: npc.id,
-            action: 'sell_cart',
-            cart: cartLines.map(l => ({ item_id: l.item_id, quantity: l.quantity })),
-            user_key: state.userStableKey,
-            user_name: state.myPlayerName
-          })
-        });
-        const result = await res.json();
-        if (result.status === 'ok' && result.wallet) {
-          applyWalletAndInventory(result.wallet, result.inventory);
-        } else {
-          state.sellCart = prevCart;
-          applyWalletAndInventory({ points: prevPoints, ...state.userStats }, prevInventory);
-          document.getElementById('vw-dialog-text').innerText = result.message || '판매에 실패했습니다.';
-        }
-      } catch (e) {
-        state.sellCart = prevCart;
-        applyWalletAndInventory({ points: prevPoints, ...state.userStats }, prevInventory);
-      }
-      return;
-    }
-
-    const res = await fetch(`${state.apiBase}/api/interact`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        npc_id: npc.id,
-        action: action,
-        quantity: 1,
-        user_key: state.userStableKey,
-        user_name: state.myPlayerName
-      })
-    });
-    const result = await res.json();
-    document.getElementById('vw-dialog-text').innerText = result.message;
+    box.style.display = 'block';
   }
 
   function closeDialog() {
-    const dialogBox = document.getElementById('vw-dialog-box');
-    if (dialogBox) dialogBox.style.display = 'none';
+    const box = document.getElementById('vw-dialog-box');
+    if (box) box.style.display = 'none';
     state.selectedNpc = null;
   }
 
   function isDialogOpen() {
-    const dialogBox = document.getElementById('vw-dialog-box');
-    const bagModal = document.getElementById('vw-bag-modal');
-    const avatarModal = document.getElementById('vw-avatar-modal');
-    const adminModal = document.getElementById('vw-admin-modal');
-    return (dialogBox && dialogBox.style.display === 'block') ||
-           (bagModal && bagModal.style.display === 'flex') ||
-           (avatarModal && avatarModal.style.display === 'flex') ||
-           (adminModal && adminModal.style.display === 'flex');
+    const dlg = document.getElementById('vw-dialog-box');
+    const avt = document.getElementById('vw-avatar-modal');
+    const adm = document.getElementById('vw-admin-modal');
+    const bag = document.getElementById('vw-bag-modal');
+    return (dlg && dlg.style.display === 'block') ||
+           (avt && avt.style.display === 'flex') ||
+           (adm && adm.style.display === 'flex') ||
+           (bag && bag.style.display === 'flex');
+  }
+
+  async function sendAction(action) {
+    if (!state.selectedNpc) return;
+    if (!state.apiBase) {
+      document.getElementById('vw-dialog-text').innerText = '서버와 연결되지 않았습니다.';
+      return;
+    }
+
+    let cartPayload = [];
+    if (action === 'buy_cart') {
+      Object.entries(state.buyCart).forEach(([item_id, quantity]) => {
+        if (quantity > 0) cartPayload.push({ item_id, enchant_level: 0, quantity });
+      });
+      if (!cartPayload.length) return;
+    } else if (action === 'sell_cart') {
+      Object.entries(state.sellCart).forEach(([skey, quantity]) => {
+        if (quantity > 0) {
+          const [item_id, elvStr] = skey.split(':');
+          cartPayload.push({
+            item_id,
+            enchant_level: parseInt(elvStr || '0', 10),
+            quantity
+          });
+        }
+      });
+      if (!cartPayload.length) return;
+    }
+
+    const prevPoints = state.userPoints;
+    const prevStats = { ...state.userStats };
+    const prevInventory = state.userInventory.map(it => ({ ...it }));
+    const npcSnapshot = state.selectedNpc;
+
+    if (action === 'buy_cart') {
+      const shopItems = npcSnapshot.shop_items || [];
+      const priceLookup = {};
+      const nameLookup = {};
+      shopItems.forEach(s => {
+        priceLookup[s.item_id] = s.price || 10;
+        nameLookup[s.item_id] = s.name;
+      });
+
+      let totalCost = 0;
+      const nextInv = prevInventory.map(it => ({ ...it }));
+      const summaryParts = [];
+
+      cartPayload.forEach(line => {
+        totalCost += (priceLookup[line.item_id] || 10) * line.quantity;
+        summaryParts.push(`${nameLookup[line.item_id] || line.item_id} ${line.quantity}개`);
+        const skey = getSlotKey(line.item_id, 0);
+        const found = nextInv.find(x => (x.slot_key || getSlotKey(x.item_id, x.enchant_level)) === skey);
+        if (found) {
+          found.quantity += line.quantity;
+        } else {
+          const meta = state.itemsCatalogMap[line.item_id] || {
+            item_id: line.item_id,
+            name: nameLookup[line.item_id] || line.item_id,
+            category: 'trade',
+            weight: 1.0,
+            max_weight_bonus: 0
+          };
+          nextInv.push({ ...meta, slot_key: skey, enchant_level: 0, display_name: meta.name, quantity: line.quantity });
+        }
+      });
+
+      state.buyCart = {};
+      applyWalletAndInventory({ points: prevPoints - totalCost, ...prevStats }, nextInv);
+      document.getElementById('vw-dialog-text').innerText = `[${npcSnapshot.name}] ${summaryParts.join(', ')} (총 ${totalCost} P) 구매 완료!`;
+    } else if (action === 'sell_cart') {
+      const npcShopMap = {};
+      (npcSnapshot.shop_items || []).forEach(s => { npcShopMap[s.item_id] = s.price; });
+
+      let totalGain = 0;
+      const summaryParts = [];
+      const nextInv = [];
+      const sellMap = {};
+      cartPayload.forEach(c => { sellMap[getSlotKey(c.item_id, c.enchant_level)] = c.quantity; });
+
+      prevInventory.forEach(it => {
+        const skey = it.slot_key || getSlotKey(it.item_id, it.enchant_level);
+        const sq = sellMap[skey] || 0;
+        if (sq > 0) {
+          const basePrice = npcShopMap[it.item_id] ?? 5;
+          const unitSell = Math.max(1, Math.round(basePrice * 0.7)) + Number(it.enchant_level || 0) * 5;
+          totalGain += unitSell * sq;
+          summaryParts.push(`${it.display_name || it.name} ${sq}개`);
+        }
+        const rem = it.quantity - sq;
+        if (rem > 0) nextInv.push({ ...it, quantity: rem });
+      });
+
+      state.sellCart = {};
+      applyWalletAndInventory({ points: prevPoints + totalGain, ...prevStats }, nextInv);
+      document.getElementById('vw-dialog-text').innerText = `[${npcSnapshot.name}] ${summaryParts.join(', ')} 판매 완료! (+${totalGain} P)`;
+    }
+
+    try {
+      const res = await fetch(`${state.apiBase}/api/interact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          npc_id: npcSnapshot.id,
+          action: action,
+          cart: cartPayload,
+          user_key: state.userStableKey,
+          user_name: state.myPlayerName
+        })
+      });
+      const data = await res.json();
+      if (data.status === 'ok') {
+        if (action === 'talk' || action === 'takeover') {
+          document.getElementById('vw-dialog-text').innerText = data.message;
+        }
+        if (data.wallet || data.inventory) {
+          applyWalletAndInventory(data.wallet, data.inventory);
+        }
+        if (action === 'takeover') {
+          syncWithServer(true);
+        }
+      } else {
+        document.getElementById('vw-dialog-text').innerText = data.message || '요청을 처리할 수 없습니다.';
+        if (action === 'buy_cart' || action === 'sell_cart') {
+          applyWalletAndInventory({ points: prevPoints, ...prevStats }, prevInventory);
+        }
+      }
+    } catch (e) {
+      if (action === 'buy_cart' || action === 'sell_cart') {
+        applyWalletAndInventory({ points: prevPoints, ...prevStats }, prevInventory);
+      }
+    }
+  }
+
+  async function syncWithServer(force = false) {
+    if (!state.apiBase || !state.player || !state.activeScene || state.isTransitioningMap) return;
+    const now = Date.now();
+    if (!force && (state.isSyncing || now - state.lastSyncTime < 450)) return;
+    state.isSyncing = true;
+    state.lastSyncTime = now;
+
+    try {
+      const res = await fetch(`${state.apiBase}/api/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player_id: state.myPlayerId,
+          name: state.myPlayerName,
+          avatar_id: state.myAvatarId,
+          map_id: state.currentMapId,
+          x: state.player.x,
+          y: state.player.y,
+          is_moving: state.isMoving,
+          view_radius: 850.0
+        })
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+
+      const countEl = document.getElementById('vw-online-count');
+      if (countEl) countEl.innerText = data.total_online || 1;
+
+      const activeIds = new Set();
+      (data.players || []).forEach(p => {
+        activeIds.add(p.id);
+        const texKey = getAvatarTextureKey(p.avatar_id);
+
+        if (!state.otherPlayers[p.id]) {
+          const sprite = state.characterGroup.create(p.x, p.y, texKey);
+          sprite.body.setSize(24, 14);
+          sprite.body.setOffset(12, 30);
+          const label = state.activeScene.add.text(p.x, p.y + 32, p.name, {
+            fontSize: '12px',
+            color: '#eceff4',
+            backgroundColor: 'rgba(0,0,0,0.6)',
+            padding: { x: 5, y: 2 }
+          }).setOrigin(0.5);
+          if (state.ignoreLabelsCallback) state.ignoreLabelsCallback(label);
+          state.otherPlayers[p.id] = { sprite, label };
+        } else {
+          const obj = state.otherPlayers[p.id];
+          if (obj.sprite.texture.key !== texKey) obj.sprite.setTexture(texKey);
+          obj.sprite.x = Phaser.Math.Linear(obj.sprite.x, p.x, 0.45);
+          obj.sprite.y = Phaser.Math.Linear(obj.sprite.y, p.y, 0.45);
+          obj.sprite.setDepth(obj.sprite.y);
+          obj.label.setText(p.name);
+          obj.label.setPosition(obj.sprite.x, obj.sprite.y + 32);
+          obj.label.setDepth(obj.sprite.y + 1);
+        }
+      });
+
+      Object.keys(state.otherPlayers).forEach(pid => {
+        if (!activeIds.has(pid)) {
+          state.otherPlayers[pid].sprite.destroy();
+          state.otherPlayers[pid].label.destroy();
+          delete state.otherPlayers[pid];
+        }
+      });
+
+      const activeNpcIds = new Set();
+      (data.residents || []).forEach(npc => {
+        activeNpcIds.add(npc.id);
+        const texKey = npc.occupied_by_user ? 'vw_user_npc_tex' : 'vw_npc_tex';
+
+        if (!state.npcSprites[npc.id]) {
+          const sprite = state.characterGroup.create(npc.x, npc.y, texKey);
+          sprite.body.setSize(24, 14);
+          sprite.body.setOffset(12, 30);
+          sprite.setInteractive({ useHandCursor: true });
+          sprite.npcData = npc;
+          sprite.setDepth(npc.y);
+
+          const label = state.activeScene.add.text(npc.x, npc.y + 32, `${npc.name}\n[${npc.role}]`, {
+            fontSize: '11px',
+            color: '#fef08a',
+            backgroundColor: 'rgba(15, 23, 42, 0.75)',
+            padding: { x: 5, y: 2 },
+            align: 'center'
+          }).setOrigin(0.5);
+          label.setDepth(npc.y + 1);
+          if (state.ignoreLabelsCallback) state.ignoreLabelsCallback(label);
+
+          state.npcSprites[npc.id] = sprite;
+          state.npcLabels[npc.id] = label;
+        } else {
+          const sprite = state.npcSprites[npc.id];
+          const label = state.npcLabels[npc.id];
+          sprite.npcData = npc;
+          if (sprite.texture.key !== texKey) sprite.setTexture(texKey);
+          sprite.x = Phaser.Math.Linear(sprite.x, npc.x, 0.35);
+          sprite.y = Phaser.Math.Linear(sprite.y, npc.y, 0.35);
+          sprite.setDepth(sprite.y);
+          label.setText(`${npc.name}\n[${npc.role}]`);
+          label.setPosition(sprite.x, sprite.y + 32);
+          label.setDepth(sprite.y + 1);
+        }
+      });
+
+      Object.keys(state.npcSprites).forEach(nid => {
+        if (!activeNpcIds.has(nid)) {
+          state.npcSprites[nid].destroy();
+          state.npcLabels[nid].destroy();
+          delete state.npcSprites[nid];
+          delete state.npcLabels[nid];
+        }
+      });
+    } catch (e) {
+    } finally {
+      state.isSyncing = false;
+    }
   }
 
   return {
     state,
     cleanup,
     bindDialogButtons,
-    fetchLoggedInUserFromServer,
-    findApiBaseInBackground,
     preloadCommonTextures,
     buildWorldEnvironment,
     updatePlayerDepthAndHud,
@@ -2437,6 +2746,7 @@ window.VW_Core = (function () {
     openNpcDialog,
     closeDialog,
     isDialogOpen,
-    isPointInPassThroughZone
+    fetchLoggedInUserFromServer,
+    findApiBaseInBackground
   };
 })();

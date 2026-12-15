@@ -121,6 +121,7 @@
     background: #252b37;
     padding: 7px 10px;
     border-radius: 6px;
+    white-space: pre-line;
   }
   .vw-trade-tabs {
     display: flex;
@@ -209,6 +210,8 @@
   .vw-btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .vw-btn-primary { background: #a3be8c; color: #1a1d24; }
   .vw-btn-primary:hover { background: #b5d19c; }
+  .vw-btn-enchant { background: #b45309; color: #fef3c7; border: 1px solid #f59e0b; }
+  .vw-btn-enchant:hover { background: #d97706; }
   .vw-btn-takeover { background: #d08770; color: #1a1d24; }
   .vw-btn-close { background: #bf616a; margin-left: auto; }
   .vw-btn-sm { padding: 3px 7px; font-size: 11px; }
@@ -230,7 +233,7 @@
     border: 2px solid #88c0d0;
     border-radius: 12px;
     padding: 16px;
-    width: 820px;
+    width: 840px;
     max-width: 100%;
     max-height: 92%;
     overflow-y: auto;
@@ -248,13 +251,18 @@
 
   .vw-status-bars {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 10px;
     background: #252b37;
     padding: 10px 12px;
     border-radius: 8px;
     margin-bottom: 12px;
     border: 1px solid #3b4252;
+  }
+  @media (max-width: 680px) {
+    .vw-status-bars {
+      grid-template-columns: repeat(2, 1fr);
+    }
   }
   .vw-stat-item {
     font-size: 12px;
@@ -274,6 +282,25 @@
   .vw-bar-fill {
     height: 100%;
     transition: width 0.2s ease;
+  }
+
+  .vw-enchant-box {
+    background: linear-gradient(135deg, #272235 0%, #1e2430 100%);
+    border: 1px solid #f59e0b;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+  }
+  .vw-enchant-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-top: 8px;
+  }
+  @media (max-width: 680px) {
+    .vw-enchant-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
   }
 
   .vw-inv-grid {
@@ -300,6 +327,16 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 6px;
+  }
+  .vw-item-thumb {
+    width: 34px;
+    height: 34px;
+    object-fit: contain;
+    background: #1a1d24;
+    border: 1px solid #4c566a;
+    border-radius: 6px;
+    flex-shrink: 0;
   }
   .vw-inv-badge {
     font-size: 10px;
@@ -307,6 +344,7 @@
     border-radius: 4px;
     background: #3b4252;
     color: #88c0d0;
+    white-space: nowrap;
   }
 
   .vw-avatar-grid {
@@ -481,7 +519,8 @@
         <span id="vw-conn-status" style="color:#ebcb8b;">연결 중</span> |
         <span id="vw-coords-wrap"><span id="vw-coords" style="color:#88c0d0;">1200, 850</span> | </span>
         접속: <span id="vw-online-count" style="color:#a3be8c; font-weight:bold;">1</span>명 |
-        <span id="vw-user-points" style="color:#ebcb8b; font-weight:bold;">100</span> P
+        <span id="vw-user-points" style="color:#ebcb8b; font-weight:bold;">100</span> P |
+        무게: <span id="vw-hud-weight" style="color:#88c0d0; font-weight:bold;">0 / 100</span>
       </div>
       <button id="vw-btn-bag" class="vw-hud-btn vw-hud-btn-bag" type="button">가방 (<span id="vw-bag-count">0</span>)</button>
       <button id="vw-btn-avatar" class="vw-hud-btn" type="button">캐릭터</button>
@@ -492,12 +531,12 @@
 
   <div id="vw-phaser-container"></div>
 
-  <!-- 내 가방(인벤토리) 및 상태 창 -->
+  <!-- 내 가방(인벤토리) · 무게 · 인챈트 작업대 창 -->
   <div id="vw-bag-modal" class="vw-modal-backdrop">
-    <div class="vw-modal-panel" style="width:740px;">
+    <div class="vw-modal-panel" style="width:780px;">
       <div class="vw-modal-header">
         <div>
-          <strong style="font-size:16px; color:#a3be8c;">내 가방 (인벤토리) & 컨디션</strong>
+          <strong style="font-size:16px; color:#a3be8c;">내 가방 & 무게 · 장비 인챈트</strong>
           <span id="vw-bag-msg" style="margin-left:10px; font-size:12px; color:#ebcb8b;"></span>
         </div>
         <button id="vw-btn-bag-close" class="vw-btn vw-btn-close" type="button" style="padding:5px 10px;">닫기</button>
@@ -505,7 +544,11 @@
 
       <div class="vw-status-bars">
         <div class="vw-stat-item">
-          <div class="vw-stat-head"><span style="color:#ebcb8b;">포만감 (배고픔)</span><span id="vw-stat-hunger-val">80 / 100</span></div>
+          <div class="vw-stat-head"><span style="color:#f59e0b;">가방 무게</span><span id="vw-stat-weight-val">0 / 100</span></div>
+          <div class="vw-bar-track"><div id="vw-stat-weight-bar" class="vw-bar-fill" style="width:0%; background:#f59e0b;"></div></div>
+        </div>
+        <div class="vw-stat-item">
+          <div class="vw-stat-head"><span style="color:#ebcb8b;">포만감</span><span id="vw-stat-hunger-val">80 / 100</span></div>
           <div class="vw-bar-track"><div id="vw-stat-hunger-bar" class="vw-bar-fill" style="width:80%; background:#ebcb8b;"></div></div>
         </div>
         <div class="vw-stat-item">
@@ -518,11 +561,44 @@
         </div>
       </div>
 
+      <!-- 리니지식 장비 인챈트 작업대 -->
+      <div class="vw-enchant-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <strong style="font-size:13px; color:#fbbf24;">⚔️ 장비 인챈트 작업대 (안전 인챈트 100% / 이후 파괴 확률 · 최대 95% 상한)</strong>
+          <span id="vw-enchant-rate-preview" style="font-size:12px; color:#a3be8c; font-weight:bold;">강화할 장비를 선택하세요</span>
+        </div>
+        <div class="vw-enchant-grid">
+          <div class="vw-field">
+            <label>① 대상 장비 선택</label>
+            <select id="vw-enc-target"></select>
+          </div>
+          <div class="vw-field">
+            <label>② 강화 주문서 (필수)</label>
+            <select id="vw-enc-scroll"></select>
+          </div>
+          <div class="vw-field">
+            <label>③ 파괴 방지 아이템 (선택)</label>
+            <select id="vw-enc-protect">
+              <option value="">사용 안 함 (실패 시 증발)</option>
+            </select>
+          </div>
+          <div class="vw-field">
+            <label>④ 확률 상승 아이템 (선택)</label>
+            <select id="vw-enc-luck">
+              <option value="">사용 안 함</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+          <button id="vw-btn-enchant-exec" class="vw-btn vw-btn-enchant" type="button">인챈트 시도하기</button>
+        </div>
+      </div>
+
       <div id="vw-inv-grid" class="vw-inv-grid"></div>
 
       <div id="vw-bag-batch-bar" style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; padding-top:10px; border-top:1px solid #3b4252; gap:8px; flex-wrap:wrap;">
-        <span style="font-size:12px; color:#94a3b8;">여러 아이템의 수량을 조절한 뒤 한 번에 일괄 판매할 수 있습니다.</span>
-        <button id="vw-btn-bag-batch-sell" class="vw-btn vw-btn-primary" type="button">선택 품목 일괄 판매 (0개 · +0 P)</button>
+        <span style="font-size:12px; color:#94a3b8;">선택한 수량만큼 일괄 처분하여 무게를 줄일 수 있습니다.</span>
+        <button id="vw-btn-bag-batch-sell" class="vw-btn vw-btn-primary" type="button">선택 품목 일괄 처분 (0개 · +0 P)</button>
       </div>
     </div>
   </div>
@@ -553,7 +629,7 @@
         <button id="vw-tab-maps" class="vw-admin-tab active" type="button">1. 맵(지도) 관리</button>
         <button id="vw-tab-portals" class="vw-admin-tab" type="button">2. 건물 입구 · 맵 연결</button>
         <button id="vw-tab-objects" class="vw-admin-tab" type="button">3. 사물 배치 & 업로드</button>
-        <button id="vw-tab-items" class="vw-admin-tab" type="button">4. 아이템 · 상점 등록</button>
+        <button id="vw-tab-items" class="vw-admin-tab" type="button">4. 아이템 DB 구축 (무게/이미지/강화)</button>
       </div>
 
       <!-- 탭 1: 맵 관리 -->
@@ -810,55 +886,86 @@
         </div>
       </div>
 
-      <!-- 탭 4: 아이템 마스터 등록 -->
+      <!-- 탭 4: 아이템 DB 구축 (금액 제외, 이미지/무게/무게제한 증가/리니지 인챈트 확률 설정) -->
       <div id="vw-admin-sec-items" style="display:none;">
         <div class="vw-form-grid">
           <div class="vw-field">
             <label>아이템 ID (영문/밑줄)</label>
-            <input id="vw-item-in-id" type="text" placeholder="예: item_latte" />
+            <input id="vw-item-in-id" type="text" placeholder="예: item_silver_sword" />
           </div>
           <div class="vw-field">
             <label>아이템 이름</label>
-            <input id="vw-item-in-name" type="text" placeholder="예: 카페라떼" />
+            <input id="vw-item-in-name" type="text" placeholder="예: 은장검" />
           </div>
           <div class="vw-field">
-            <label>분류</label>
+            <label>아이템 분류</label>
             <select id="vw-item-in-cat">
+              <option value="equip">장비 (강화 대상)</option>
+              <option value="enchant_scroll">강화 주문서 (인챈트 실행)</option>
+              <option value="enchant_protect">파괴 방지 아이템 (보호)</option>
+              <option value="enchant_luck">확률 상승 아이템 (보조)</option>
+              <option value="weight_bag">무게 한도 증가 아이템 (배낭)</option>
               <option value="food">음식 (Food)</option>
               <option value="drink">음료 (Drink)</option>
-              <option value="trade">무역·특산물 (Trade)</option>
               <option value="material">재료 (Material)</option>
+              <option value="trade">무역·특산물 (Trade)</option>
             </select>
           </div>
           <div class="vw-field">
-            <label>기본 가격 (P)</label>
-            <input id="vw-item-in-price" type="number" value="5" />
+            <label>아이템 무게 (1개당)</label>
+            <input id="vw-item-in-weight" type="number" step="0.1" value="1.0" />
           </div>
           <div class="vw-field">
-            <label>포만감 / 갈증 / 체력 회복량</label>
+            <label>최대 무게 증가량 (배낭류)</label>
+            <input id="vw-item-in-maxw-bonus" type="number" step="1" value="0" placeholder="예: 50" />
+          </div>
+          <div class="vw-field">
+            <label>포만감 / 갈증 / 체력 회복</label>
             <div style="display:flex; gap:4px;">
               <input id="vw-item-in-h" type="number" value="0" title="포만감" />
-              <input id="vw-item-in-t" type="number" value="25" title="갈증해소" />
-              <input id="vw-item-in-s" type="number" value="5" title="체력" />
+              <input id="vw-item-in-t" type="number" value="0" title="갈증해소" />
+              <input id="vw-item-in-s" type="number" value="0" title="체력" />
+            </div>
+          </div>
+          <div class="vw-field" style="display:flex; align-items:center; gap:8px;">
+            <img id="vw-item-img-preview" src="" alt="" style="width:40px; height:40px; object-fit:contain; background:#1a1d24; border:1px solid #4c566a; border-radius:6px; display:none;" />
+            <div style="flex:1;">
+              <label>아이템 이미지 업로드</label>
+              <input id="vw-item-in-file" type="file" accept=".svg,.png,.webp,.jpg,.jpeg,image/*" />
             </div>
           </div>
           <div class="vw-field">
-            <label>설명</label>
-            <input id="vw-item-in-desc" type="text" placeholder="아이템 설명 입력" />
+            <label style="display:flex; align-items:center; gap:4px; cursor:pointer;">
+              <input id="vw-item-in-enc" type="checkbox" style="width:auto;" /> 강화 가능 장비 & 안전인챈트
+            </label>
+            <input id="vw-item-in-safe" type="number" min="0" value="6" placeholder="안전 인챈트 수치 (예: 6)" />
           </div>
-          <div style="grid-column: span 3; display:flex; justify-content:flex-end;">
-            <button id="vw-btn-save-item" class="vw-btn vw-btn-primary" type="button">아이템 등록·수정하기</button>
+          <div class="vw-field">
+            <label>확률 상승 보너스 % (보조템 전용)</label>
+            <input id="vw-item-in-luck" type="number" step="0.5" min="0" max="50" value="0" placeholder="예: 15" />
+          </div>
+          <div class="vw-field" style="grid-column: span 2;">
+            <label>안전인챈트 이후 단계별 성공확률 JSON (현재수치: 확률%)</label>
+            <input id="vw-item-in-rates" type="text" value='{"6": 50, "7": 33, "8": 20, "9": 10, "default": 5}' placeholder='예: {"6": 50, "7": 33, "8": 20, "default": 5}' />
+          </div>
+          <div class="vw-field">
+            <label>아이템 설명</label>
+            <input id="vw-item-in-desc" type="text" placeholder="아이템 효과 및 설명" />
+          </div>
+          <div style="grid-column: span 3; display:flex; justify-content:flex-end; gap:6px;">
+            <button id="vw-btn-reset-item" class="vw-btn" type="button">초기화</button>
+            <button id="vw-btn-save-item" class="vw-btn vw-btn-primary" type="button">아이템 DB 등록·수정</button>
           </div>
         </div>
 
         <table class="vw-admin-table">
           <thead>
             <tr>
-              <th>ID</th>
-              <th>이름</th>
+              <th>이미지</th>
+              <th>ID / 이름</th>
               <th>분류</th>
-              <th>기본가격</th>
-              <th>회복효과 (포만/갈증/체력)</th>
+              <th>무게 / 한도+</th>
+              <th>강화 / 확률 설정</th>
               <th>작업</th>
             </tr>
           </thead>
@@ -872,7 +979,9 @@
   <div id="vw-dialog-box">
     <div class="vw-dialog-header">
       <div id="vw-dialog-title">AI 주민</div>
-      <div style="font-size:12px; color:#ebcb8b; font-weight:bold;">보유 포인트: <span id="vw-dialog-points">100</span> P</div>
+      <div style="font-size:12px; color:#ebcb8b; font-weight:bold;">
+        보유: <span id="vw-dialog-points">100</span> P | 무게: <span id="vw-dialog-weight">0 / 100</span>
+      </div>
     </div>
     <div id="vw-dialog-text">무엇을 도와드릴까요?</div>
 

@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, Response, FileResponse
 from pydantic import BaseModel
 from pathlib import Path
-from typing import Optional, List
+from typing import Optional, List, Dict
 import os
 import re
 import base64
@@ -13,7 +13,9 @@ router = APIRouter(prefix="/village_world", tags=["village_world"])
 
 UI_DIR = Path(__file__).parent / "ui"
 ASSETS_OBJ_DIR = UI_DIR / "assets" / "objects"
+ASSETS_ITEM_DIR = UI_DIR / "assets" / "items"
 ASSETS_OBJ_DIR.mkdir(parents=True, exist_ok=True)
+ASSETS_ITEM_DIR.mkdir(parents=True, exist_ok=True)
 
 SUPABASE_CLIENT = None
 try:
@@ -132,27 +134,224 @@ DEFAULT_MAP_OBJECTS = [
     {"id": 10, "map_id": "east_forest", "asset_id": "pixel_tree", "label": "", "x": 680, "y": 520, "scale": 1.0},
 ]
 
+# 아이템 자체에는 금액(base_price)을 두지 않고 무게, 이미지, 무게한도 보너스, 리니지식 인챈트 설정을 가집니다.
 DEFAULT_ITEMS = {
-    "item_gukbap": {"item_id": "item_gukbap", "name": "따뜻한 국밥", "category": "food", "description": "든든하게 배를 채워주는 전통 한식입니다.", "base_price": 5, "hunger_restore": 35, "thirst_restore": 10, "stamina_restore": 10},
-    "item_kimbap": {"item_id": "item_kimbap", "name": "참치 김밥", "category": "food", "description": "간편하게 먹기 좋은 한 줄 김밥입니다.", "base_price": 3, "hunger_restore": 22, "thirst_restore": 0, "stamina_restore": 5},
-    "item_americano": {"item_id": "item_americano", "name": "아이스 아메리카노", "category": "drink", "description": "시원하게 갈증을 날려주는 카페 인기 메뉴입니다.", "base_price": 4, "hunger_restore": 0, "thirst_restore": 30, "stamina_restore": 5},
-    "item_kopi_joss": {"item_id": "item_kopi_joss", "name": "코피 조스 (Kopi Joss)", "category": "drink", "description": "족자카르타 명물 숯불 커피입니다.", "base_price": 6, "hunger_restore": 5, "thirst_restore": 35, "stamina_restore": 15},
-    "item_berry_juice": {"item_id": "item_berry_juice", "name": "산딸기 주스", "category": "drink", "description": "숲속 열매로 짠 새콤달콤한 주스입니다.", "base_price": 5, "hunger_restore": 5, "thirst_restore": 28, "stamina_restore": 10},
-    "item_herb": {"item_id": "item_herb", "name": "숲의 회복 약초", "category": "material", "description": "동쪽 평화의 숲에서 채집한 신선한 약초입니다.", "base_price": 8, "hunger_restore": 5, "thirst_restore": 5, "stamina_restore": 25},
-    "item_wooden_sword": {"item_id": "item_wooden_sword", "name": "수련용 목검", "category": "trade", "description": "대장간에서 만든 튼튼한 목검입니다.", "base_price": 10, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 0},
-    "item_wood_shield": {"item_id": "item_wood_shield", "name": "튼튼한 참나무 방패", "category": "trade", "description": "초보 모험가용 기본 방패입니다.", "base_price": 12, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 0},
-    "item_iron_ore": {"item_id": "item_iron_ore", "name": "단단한 철광석", "category": "material", "description": "대장간 화로에서 제련할 수 있는 원석입니다.", "base_price": 20, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 0},
-    "item_korean_note": {"item_id": "item_korean_note", "name": "오늘의 한국어 노트", "category": "trade", "description": "한국어 핵심 표현이 정리된 학습 노트입니다.", "base_price": 15, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 5},
-    "item_grammar_book": {"item_id": "item_grammar_book", "name": "한국어 문법 요약집", "category": "trade", "description": "자주 쓰는 연결어미와 문법을 담은 책자입니다.", "base_price": 18, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 5},
+    "item_gukbap": {
+        "item_id": "item_gukbap",
+        "name": "따뜻한 국밥",
+        "category": "food",
+        "description": "든든하게 배를 채워주는 전통 한식입니다.",
+        "image_data": None,
+        "weight": 2.5,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 35,
+        "thirst_restore": 10,
+        "stamina_restore": 10,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_kimbap": {
+        "item_id": "item_kimbap",
+        "name": "참치 김밥",
+        "category": "food",
+        "description": "간편하게 먹기 좋은 한 줄 김밥입니다.",
+        "image_data": None,
+        "weight": 1.0,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 22,
+        "thirst_restore": 0,
+        "stamina_restore": 5,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_americano": {
+        "item_id": "item_americano",
+        "name": "아이스 아메리카노",
+        "category": "drink",
+        "description": "시원하게 갈증을 날려주는 카페 인기 메뉴입니다.",
+        "image_data": None,
+        "weight": 1.2,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 0,
+        "thirst_restore": 30,
+        "stamina_restore": 5,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_kopi_joss": {
+        "item_id": "item_kopi_joss",
+        "name": "코피 조스 (Kopi Joss)",
+        "category": "drink",
+        "description": "족자카르타 명물 숯불 커피입니다.",
+        "image_data": None,
+        "weight": 1.5,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 5,
+        "thirst_restore": 35,
+        "stamina_restore": 15,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_berry_juice": {
+        "item_id": "item_berry_juice",
+        "name": "산딸기 주스",
+        "category": "drink",
+        "description": "숲속 열매로 짠 새콤달콤한 주스입니다.",
+        "image_data": None,
+        "weight": 1.0,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 5,
+        "thirst_restore": 28,
+        "stamina_restore": 10,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_herb": {
+        "item_id": "item_herb",
+        "name": "숲의 회복 약초",
+        "category": "material",
+        "description": "동쪽 평화의 숲에서 채집한 신선한 약초입니다.",
+        "image_data": None,
+        "weight": 0.5,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 5,
+        "thirst_restore": 5,
+        "stamina_restore": 25,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_wooden_sword": {
+        "item_id": "item_wooden_sword",
+        "name": "수련용 목검",
+        "category": "equip",
+        "description": "안전 +6까지 100% 강화되는 기본 수련용 검입니다. (+7부터 파괴 위험)",
+        "image_data": None,
+        "weight": 12.0,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 0,
+        "thirst_restore": 0,
+        "stamina_restore": 0,
+        "enchantable": True,
+        "safe_enchant": 6,
+        "enchant_rates": {"6": 50, "7": 33, "8": 20, "9": 10, "default": 5},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_wood_shield": {
+        "item_id": "item_wood_shield",
+        "name": "튼튼한 참나무 방패",
+        "category": "equip",
+        "description": "안전 +4까지 100% 강화되는 방패입니다. (+5부터 파괴 위험)",
+        "image_data": None,
+        "weight": 15.0,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 0,
+        "thirst_restore": 0,
+        "stamina_restore": 0,
+        "enchantable": True,
+        "safe_enchant": 4,
+        "enchant_rates": {"4": 50, "5": 33, "6": 20, "7": 10, "default": 5},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_enchant_scroll": {
+        "item_id": "item_enchant_scroll",
+        "name": "장비 강화 주문서 (데이)",
+        "category": "enchant_scroll",
+        "description": "강화 가능한 장비의 인챈트 수치를 +1 시도합니다.",
+        "image_data": None,
+        "weight": 0.2,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 0,
+        "thirst_restore": 0,
+        "stamina_restore": 0,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_protect_scroll": {
+        "item_id": "item_protect_scroll",
+        "name": "고대의 장비 보호 주문서",
+        "category": "enchant_protect",
+        "description": "강화 실패 시 장비가 증발(파괴)되지 않도록 1회 보호해 줍니다.",
+        "image_data": None,
+        "weight": 0.2,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 0,
+        "thirst_restore": 0,
+        "stamina_restore": 0,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_luck_stone": {
+        "item_id": "item_luck_stone",
+        "name": "장인의 행운 숫돌 (+15%)",
+        "category": "enchant_luck",
+        "description": "강화 시 함께 사용하면 성공 확률이 +15% 상승합니다. (최대 95% 상한)",
+        "image_data": None,
+        "weight": 0.5,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 0,
+        "thirst_restore": 0,
+        "stamina_restore": 0,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 15.0,
+    },
+    "item_weight_bag": {
+        "item_id": "item_weight_bag",
+        "name": "차원 확장 배낭 (+50kg)",
+        "category": "weight_bag",
+        "description": "가방에 소지하고 있으면 캐릭터 최대 무게 한도가 +50 증가합니다.",
+        "image_data": None,
+        "weight": 2.0,
+        "max_weight_bonus": 50.0,
+        "hunger_restore": 0,
+        "thirst_restore": 0,
+        "stamina_restore": 0,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
+    "item_iron_ore": {
+        "item_id": "item_iron_ore",
+        "name": "단단한 철광석",
+        "category": "material",
+        "description": "대장간 화로에서 제련할 수 있는 무거운 원석입니다.",
+        "image_data": None,
+        "weight": 8.0,
+        "max_weight_bonus": 0.0,
+        "hunger_restore": 0,
+        "thirst_restore": 0,
+        "stamina_restore": 0,
+        "enchantable": False,
+        "safe_enchant": 0,
+        "enchant_rates": {},
+        "luck_bonus_rate": 0.0,
+    },
 }
 
-# 상인별로 2~4가지 품목(shop_items)을 동시에 판매합니다
 DEFAULT_NPCS = [
     {
         "id": "npc_1",
         "map_id": "village_plaza",
         "name": "AI 대장장이 민수",
-        "role": "무기 · 방어구 상인",
+        "role": "무기 · 강화주문서 상인",
         "x": 1020,
         "y": 730,
         "item_id": "item_wooden_sword",
@@ -161,16 +360,18 @@ DEFAULT_NPCS = [
         "shop_items": [
             {"item_id": "item_wooden_sword", "name": "수련용 목검", "price": 10},
             {"item_id": "item_wood_shield", "name": "튼튼한 참나무 방패", "price": 12},
-            {"item_id": "item_iron_ore", "name": "단단한 철광석", "price": 20},
+            {"item_id": "item_enchant_scroll", "name": "장비 강화 주문서 (데이)", "price": 15},
+            {"item_id": "item_protect_scroll", "name": "고대의 장비 보호 주문서", "price": 30},
+            {"item_id": "item_luck_stone", "name": "장인의 행운 숫돌 (+15%)", "price": 20},
         ],
         "occupied_by_user": None,
-        "dialogues": ["무기와 방패, 철광석까지 여러 개를 한 번에 골라 담아 보세요!", "포인트가 모이면 제 자리를 인수해 직접 운영할 수도 있습니다."],
+        "dialogues": ["장비와 강화 주문서, 파괴 방지 주문서까지 준비되어 있습니다!", "안전 인챈트 구간 이후에는 보호 주문서를 꼭 챙기세요."],
     },
     {
         "id": "npc_2",
         "map_id": "village_plaza",
         "name": "AI 상인 지영",
-        "role": "식량 · 카페 상인",
+        "role": "식량 · 잡화 · 배낭 상인",
         "x": 1380,
         "y": 750,
         "item_id": "item_gukbap",
@@ -180,34 +381,33 @@ DEFAULT_NPCS = [
             {"item_id": "item_gukbap", "name": "따뜻한 국밥", "price": 5},
             {"item_id": "item_kimbap", "name": "참치 김밥", "price": 3},
             {"item_id": "item_americano", "name": "아이스 아메리카노", "price": 4},
-            {"item_id": "item_kopi_joss", "name": "코피 조스 (Kopi Joss)", "price": 6},
+            {"item_id": "item_weight_bag", "name": "차원 확장 배낭 (+50kg)", "price": 40},
         ],
         "occupied_by_user": None,
-        "dialogues": ["국밥과 김밥, 시원한 아메리카노와 코피 조스를 한 번에 담아 가세요!", "가방에 있는 물건도 한꺼번에 팔 수 있습니다."],
+        "dialogues": ["가방 무게가 꽉 찼다면 차원 확장 배낭을 하나 챙겨 보세요! 최대 무게가 50 늘어납니다."],
     },
     {
         "id": "npc_3",
         "map_id": "village_plaza",
         "name": "AI 안내원 현우",
-        "role": "학당 서점 · 튜터",
+        "role": "학당 카페 · 튜터",
         "x": 1200,
         "y": 930,
-        "item_id": "item_korean_note",
-        "item": "오늘의 한국어 노트",
-        "price": 15,
+        "item_id": "item_americano",
+        "item": "아이스 아메리카노",
+        "price": 4,
         "shop_items": [
-            {"item_id": "item_korean_note", "name": "오늘의 한국어 노트", "price": 15},
-            {"item_id": "item_grammar_book", "name": "한국어 문법 요약집", "price": 18},
             {"item_id": "item_americano", "name": "아이스 아메리카노", "price": 4},
+            {"item_id": "item_kopi_joss", "name": "코피 조스 (Kopi Joss)", "price": 6},
         ],
         "occupied_by_user": None,
-        "dialogues": ["한국어 학습 노트와 문법 요약집, 음료까지 한 번에 준비하세요!", "뒤쪽 학당 입구로 들어가면 조용한 교실이 나옵니다."],
+        "dialogues": ["무게 제한을 넘기지 않도록 가방 무게를 수시로 확인하세요!"],
     },
     {
         "id": "npc_4",
         "map_id": "east_forest",
         "name": "AI 숲지기 수진",
-        "role": "약초 · 채집 상인",
+        "role": "약초 · 광석 상인",
         "x": 950,
         "y": 760,
         "item_id": "item_herb",
@@ -219,24 +419,25 @@ DEFAULT_NPCS = [
             {"item_id": "item_iron_ore", "name": "단단한 철광석", "price": 20},
         ],
         "occupied_by_user": None,
-        "dialogues": ["숲에서 갓 딴 약초와 산딸기 주스를 여러 개 챙겨 두세요!"],
+        "dialogues": ["철광석은 개당 무게가 8이나 나가니 배낭 여유를 확인하고 구매하세요!"],
     },
     {
         "id": "npc_5",
         "map_id": "indoor_smithy",
         "name": "AI 견습생 철수",
-        "role": "화로 자재 상인",
+        "role": "화로 · 강화 보조 상인",
         "x": 600,
         "y": 420,
-        "item_id": "item_iron_ore",
-        "item": "단단한 철광석",
-        "price": 20,
+        "item_id": "item_enchant_scroll",
+        "item": "장비 강화 주문서 (데이)",
+        "price": 15,
         "shop_items": [
-            {"item_id": "item_iron_ore", "name": "단단한 철광석", "price": 20},
-            {"item_id": "item_wooden_sword", "name": "수련용 목검", "price": 10},
+            {"item_id": "item_enchant_scroll", "name": "장비 강화 주문서 (데이)", "price": 15},
+            {"item_id": "item_protect_scroll", "name": "고대의 장비 보호 주문서", "price": 30},
+            {"item_id": "item_luck_stone", "name": "장인의 행운 숫돌 (+15%)", "price": 20},
         ],
         "occupied_by_user": None,
-        "dialogues": ["대장간 작업실에 오신 것을 환영합니다! 철광석과 수련용 목검을 취급합니다."],
+        "dialogues": ["대장간 작업실에서는 내 가방 창에서 바로 장비를 인챈트할 수 있습니다!"],
     },
     {
         "id": "npc_6",
@@ -251,10 +452,9 @@ DEFAULT_NPCS = [
         "shop_items": [
             {"item_id": "item_americano", "name": "아이스 아메리카노", "price": 4},
             {"item_id": "item_kimbap", "name": "참치 김밥", "price": 3},
-            {"item_id": "item_korean_note", "name": "오늘의 한국어 노트", "price": 15},
         ],
         "occupied_by_user": None,
-        "dialogues": ["공부하면서 시원한 음료와 김밥, 학습 노트를 한꺼번에 챙겨 보세요!"],
+        "dialogues": ["시원한 음료와 김밥을 챙겨 가세요!"],
     },
 ]
 
@@ -269,9 +469,24 @@ WORLD_CACHE = {
     "last_db_sync": 0.0,
 }
 
+# inv 구조: {"item_id:enchant_level": {"item_id": str, "enchant_level": int, "quantity": int}}
 USER_STATE_CACHE: dict[str, dict] = {}
 ACTIVE_PLAYERS: dict[str, dict] = {}
 LAST_NPC_MOVE = 0.0
+
+
+def make_inv_slot_key(item_id: str, enchant_level: int = 0) -> str:
+    return f"{item_id}:{int(enchant_level)}"
+
+
+def parse_inv_slot_key(slot_key: str) -> tuple[str, int]:
+    if ":" in slot_key:
+        iid, elv = slot_key.rsplit(":", 1)
+        try:
+            return iid, int(elv)
+        except ValueError:
+            return iid, 0
+    return slot_key, 0
 
 
 def ensure_world_loaded(force: bool = False):
@@ -304,6 +519,12 @@ def ensure_world_loaded(force: bool = False):
         items_res = SUPABASE_CLIENT.table("game_items").select("*").execute()
         if items_res.data:
             for it in items_res.data:
+                it["weight"] = float(it.get("weight") or 1.0)
+                it["max_weight_bonus"] = float(it.get("max_weight_bonus") or 0.0)
+                it["enchantable"] = bool(it.get("enchantable", False))
+                it["safe_enchant"] = int(it.get("safe_enchant") or 0)
+                it["enchant_rates"] = it.get("enchant_rates") or {}
+                it["luck_bonus_rate"] = float(it.get("luck_bonus_rate") or 0.0)
                 WORLD_CACHE["items"][it["item_id"]] = it
 
         npcs_res = SUPABASE_CLIENT.table("game_npcs").select("*").execute()
@@ -324,22 +545,64 @@ def ensure_world_loaded(force: bool = False):
         pass
 
 
-def format_inventory_list(inv_dict: dict[str, int]) -> list[dict]:
-    result = []
-    for item_id, qty in inv_dict.items():
+def compute_weight_stats(wallet: dict, inv_slots: dict[str, dict]) -> dict:
+    base_max = float(wallet.get("base_max_weight") or 100.0)
+    bonus_max = 0.0
+    current_weight = 0.0
+
+    for slot in inv_slots.values():
+        qty = int(slot.get("quantity") or 0)
         if qty <= 0:
             continue
+        meta = WORLD_CACHE["items"].get(slot["item_id"], {})
+        w = float(meta.get("weight") or 1.0)
+        b = float(meta.get("max_weight_bonus") or 0.0)
+        current_weight += w * qty
+        bonus_max += b * qty
+
+    total_max = round(base_max + bonus_max, 2)
+    current_weight = round(current_weight, 2)
+    return {
+        "current_weight": current_weight,
+        "base_max_weight": round(base_max, 2),
+        "bonus_max_weight": round(bonus_max, 2),
+        "max_weight": total_max,
+    }
+
+
+def format_inventory_list(inv_slots: dict[str, dict]) -> list[dict]:
+    result = []
+    for slot_key, slot in inv_slots.items():
+        qty = int(slot.get("quantity") or 0)
+        if qty <= 0:
+            continue
+        item_id = slot["item_id"]
+        enchant_level = int(slot.get("enchant_level") or 0)
         item_meta = WORLD_CACHE["items"].get(item_id, {
             "item_id": item_id,
             "name": item_id,
             "category": "trade",
             "description": "",
-            "base_price": 10,
+            "image_data": None,
+            "weight": 1.0,
+            "max_weight_bonus": 0.0,
             "hunger_restore": 0,
             "thirst_restore": 0,
             "stamina_restore": 0,
+            "enchantable": False,
+            "safe_enchant": 0,
+            "enchant_rates": {},
+            "luck_bonus_rate": 0.0,
         })
-        result.append({**item_meta, "quantity": qty})
+        display_name = f"+{enchant_level} {item_meta['name']}" if enchant_level > 0 else item_meta["name"]
+        result.append({
+            **item_meta,
+            "slot_key": slot_key,
+            "enchant_level": enchant_level,
+            "display_name": display_name,
+            "quantity": qty,
+        })
+    result.sort(key=lambda x: (x["item_id"], x["enchant_level"]))
     return result
 
 
@@ -360,35 +623,40 @@ def get_user_state_fast(user_key: str, display_name: str, force_db: bool = False
         "hunger": 80,
         "thirst": 80,
         "stamina": 100,
+        "base_max_weight": 100.0,
     }
-    inv_dict: dict[str, int] = {}
+    inv_slots: dict[str, dict] = {}
 
     if SUPABASE_CLIENT:
         try:
             w_res = SUPABASE_CLIENT.table("game_user_wallets").select("*").eq("user_key", clean_key).execute()
             if w_res.data:
                 wallet = w_res.data[0]
+                wallet["base_max_weight"] = float(wallet.get("base_max_weight") or 100.0)
             else:
                 SUPABASE_CLIENT.table("game_user_wallets").insert(wallet).execute()
 
-            inv_res = SUPABASE_CLIENT.table("game_user_inventories").select("item_id, quantity").eq("user_key", clean_key).execute()
+            inv_res = SUPABASE_CLIENT.table("game_user_inventories").select("item_id, enchant_level, quantity").eq("user_key", clean_key).execute()
             for row in (inv_res.data or []):
-                if row.get("quantity", 0) > 0:
-                    inv_dict[row["item_id"]] = row["quantity"]
+                q = int(row.get("quantity") or 0)
+                if q > 0:
+                    elv = int(row.get("enchant_level") or 0)
+                    skey = make_inv_slot_key(row["item_id"], elv)
+                    inv_slots[skey] = {"item_id": row["item_id"], "enchant_level": elv, "quantity": q}
         except Exception:
             pass
 
     state_entry = {
         "wallet": wallet,
-        "inv": inv_dict,
+        "inv": inv_slots,
         "loaded_at": now,
     }
     USER_STATE_CACHE[clean_key] = state_entry
     return state_entry
 
 
-def persist_wallet_and_items_batch(user_key: str, wallet_snapshot: dict, changed_items: dict[str, int]):
-    """백그라운드에서 지갑과 변경된 여러 아이템 수량을 한꺼번에 DB에 반영합니다."""
+def persist_wallet_and_slots_batch(user_key: str, wallet_snapshot: dict, changed_slots: dict[str, int]):
+    """changed_slots: { "item_id:enchant_level": final_qty }"""
     if not SUPABASE_CLIENT:
         return
     try:
@@ -399,29 +667,48 @@ def persist_wallet_and_items_batch(user_key: str, wallet_snapshot: dict, changed
             "hunger": wallet_snapshot["hunger"],
             "thirst": wallet_snapshot["thirst"],
             "stamina": wallet_snapshot["stamina"],
+            "base_max_weight": float(wallet_snapshot.get("base_max_weight") or 100.0),
         }).execute()
 
         to_upsert = []
-        to_delete_ids = []
-        for item_id, final_qty in changed_items.items():
+        for skey, final_qty in changed_slots.items():
+            item_id, elv = parse_inv_slot_key(skey)
             if final_qty <= 0:
-                to_delete_ids.append(item_id)
+                SUPABASE_CLIENT.table("game_user_inventories").delete().eq("user_key", user_key).eq("item_id", item_id).eq("enchant_level", elv).execute()
             else:
-                to_upsert.append({"user_key": user_key, "item_id": item_id, "quantity": final_qty})
+                to_upsert.append({
+                    "user_key": user_key,
+                    "item_id": item_id,
+                    "enchant_level": elv,
+                    "quantity": final_qty
+                })
 
-        if to_delete_ids:
-            SUPABASE_CLIENT.table("game_user_inventories").delete().eq("user_key", user_key).in_("item_id", to_delete_ids).execute()
         if to_upsert:
             SUPABASE_CLIENT.table("game_user_inventories").upsert(
                 to_upsert,
-                on_conflict="user_key,item_id"
+                on_conflict="user_key,item_id,enchant_level"
             ).execute()
     except Exception:
         pass
 
 
+def get_npc_buyback_unit_price(npc: Optional[dict], item_id: str, enchant_level: int = 0) -> int:
+    """판매 가격은 판매자(NPC)의 취급 품목 시세를 기준으로 산정하고, 강화 수치당 보너스 반영"""
+    base_npc_price = 5
+    if npc:
+        for s in (npc.get("shop_items") or []):
+            if s.get("item_id") == item_id:
+                base_npc_price = int(s.get("price") or 5)
+                break
+    sell_unit = max(1, int(round(base_npc_price * 0.7)))
+    if enchant_level > 0:
+        sell_unit += enchant_level * 5
+    return sell_unit
+
+
 class CartItem(BaseModel):
     item_id: str
+    enchant_level: int = 0
     quantity: int
 
 
@@ -449,7 +736,8 @@ class InventoryActionRequest(BaseModel):
     user_key: str
     user_name: str = "모험가"
     item_id: str
-    action: str  # 'use' 또는 'sell'
+    enchant_level: int = 0
+    action: str  # 'use', 'sell', 'discard'
     quantity: int = 1
 
 
@@ -459,15 +747,31 @@ class InventoryBatchSellRequest(BaseModel):
     cart: List[CartItem]
 
 
+class EnchantRequest(BaseModel):
+    user_key: str
+    user_name: str = "모험가"
+    target_item_id: str
+    target_enchant_level: int = 0
+    scroll_item_id: str
+    protect_item_id: Optional[str] = None
+    luck_item_id: Optional[str] = None
+
+
 class ItemSaveRequest(BaseModel):
     item_id: str
     name: str
     category: str = "food"
     description: str = ""
-    base_price: int = 10
+    image_data: Optional[str] = None
+    weight: float = 1.0
+    max_weight_bonus: float = 0.0
     hunger_restore: int = 0
     thirst_restore: int = 0
     stamina_restore: int = 0
+    enchantable: bool = False
+    safe_enchant: int = 0
+    enchant_rates: Dict[str, float] = {}
+    luck_bonus_rate: float = 0.0
 
 
 class MapSaveRequest(BaseModel):
@@ -549,6 +853,15 @@ async def get_uploaded_object_image(filename: str):
     return FileResponse(target)
 
 
+@router.get("/assets/items/{filename}")
+async def get_uploaded_item_image(filename: str):
+    safe_name = Path(filename).name
+    target = ASSETS_ITEM_DIR / safe_name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(target)
+
+
 @router.get("/api/map/{map_id}")
 async def get_map_info(map_id: str):
     ensure_world_loaded()
@@ -567,8 +880,9 @@ async def get_map_info(map_id: str):
 async def get_user_inventory(user_key: str, user_name: str = "모험가"):
     ensure_world_loaded()
     st = get_user_state_fast(user_key, user_name)
+    w_stats = compute_weight_stats(st["wallet"], st["inv"])
     return {
-        "wallet": st["wallet"],
+        "wallet": {**st["wallet"], **w_stats},
         "inventory": format_inventory_list(st["inv"]),
         "items_catalog": list(WORLD_CACHE["items"].values()),
     }
@@ -581,15 +895,16 @@ async def handle_inventory_action(req: InventoryActionRequest, background_tasks:
     wallet = st["wallet"]
     inv = st["inv"]
 
-    cur_qty = inv.get(req.item_id, 0)
-    if cur_qty <= 0:
+    skey = make_inv_slot_key(req.item_id, req.enchant_level)
+    slot = inv.get(skey)
+    if not slot or slot.get("quantity", 0) <= 0:
         return {"status": "error", "message": "가방에 해당 아이템이 없습니다."}
 
+    cur_qty = int(slot["quantity"])
     qty = max(1, min(cur_qty, int(req.quantity or 1)))
     item_meta = WORLD_CACHE["items"].get(req.item_id, {
         "item_id": req.item_id,
         "name": req.item_id,
-        "base_price": 10,
         "hunger_restore": 0,
         "thirst_restore": 0,
         "stamina_restore": 0,
@@ -608,46 +923,54 @@ async def handle_inventory_action(req: InventoryActionRequest, background_tasks:
 
         next_qty = cur_qty - qty
         if next_qty <= 0:
-            inv.pop(req.item_id, None)
+            inv.pop(skey, None)
         else:
-            inv[req.item_id] = next_qty
+            slot["quantity"] = next_qty
 
         background_tasks.add_task(
-            persist_wallet_and_items_batch,
-            wallet["user_key"], dict(wallet), {req.item_id: next_qty}
+            persist_wallet_and_slots_batch,
+            wallet["user_key"], dict(wallet), {skey: next_qty}
         )
 
         effects = []
         if h_add: effects.append(f"포만감 +{h_add}")
         if t_add: effects.append(f"갈증해소 +{t_add}")
         if s_add: effects.append(f"체력 +{s_add}")
+        w_stats = compute_weight_stats(wallet, inv)
         return {
             "status": "ok",
             "message": f"'{item_meta['name']}' {qty}개를 사용했습니다! ({', '.join(effects)})",
-            "wallet": wallet,
+            "wallet": {**wallet, **w_stats},
             "inventory": format_inventory_list(inv),
         }
 
-    if req.action == "sell":
-        unit_sell = max(1, int(round(item_meta.get("base_price", 10) * 0.7)))
-        total_gain = unit_sell * qty
-        wallet["points"] = max(0, wallet["points"] + total_gain)
-
+    if req.action in ("sell", "discard"):
         next_qty = cur_qty - qty
         if next_qty <= 0:
-            inv.pop(req.item_id, None)
+            inv.pop(skey, None)
         else:
-            inv[req.item_id] = next_qty
+            slot["quantity"] = next_qty
+
+        gain_msg = ""
+        if req.action == "sell":
+            unit_sell = get_npc_buyback_unit_price(None, req.item_id, req.enchant_level)
+            total_gain = unit_sell * qty
+            wallet["points"] = max(0, wallet["points"] + total_gain)
+            gain_msg = f"처분해 {total_gain} P를 받았습니다."
+        else:
+            gain_msg = "가방에서 버렸습니다."
 
         background_tasks.add_task(
-            persist_wallet_and_items_batch,
-            wallet["user_key"], dict(wallet), {req.item_id: next_qty}
+            persist_wallet_and_slots_batch,
+            wallet["user_key"], dict(wallet), {skey: next_qty}
         )
 
+        w_stats = compute_weight_stats(wallet, inv)
+        disp_name = f"+{req.enchant_level} {item_meta['name']}" if req.enchant_level > 0 else item_meta["name"]
         return {
             "status": "ok",
-            "message": f"'{item_meta['name']}' {qty}개를 판매해 {total_gain} P를 받았습니다.",
-            "wallet": wallet,
+            "message": f"'{disp_name}' {qty}개를 {gain_msg}",
+            "wallet": {**wallet, **w_stats},
             "inventory": format_inventory_list(inv),
         }
 
@@ -666,42 +989,165 @@ async def handle_inventory_batch_sell(req: InventoryBatchSellRequest, background
         q = int(entry.quantity or 0)
         if q <= 0:
             continue
-        cur_qty = inv.get(entry.item_id, 0)
+        skey = make_inv_slot_key(entry.item_id, entry.enchant_level)
+        slot = inv.get(skey)
+        cur_qty = int(slot["quantity"]) if slot else 0
         if cur_qty < q:
             meta = WORLD_CACHE["items"].get(entry.item_id, {"name": entry.item_id})
             return {"status": "error", "message": f"'{meta['name']}' 보유 수량이 부족합니다. (보유: {cur_qty}개)"}
-        valid_lines.append((entry.item_id, q))
+        valid_lines.append((skey, entry.item_id, entry.enchant_level, q))
 
     if not valid_lines:
-        return {"status": "error", "message": "판매할 수량을 1개 이상 선택해 주세요."}
+        return {"status": "error", "message": "선택한 수량이 없습니다."}
 
     total_gain = 0
     total_count = 0
-    changed_items: dict[str, int] = {}
+    changed_slots: dict[str, int] = {}
 
-    for item_id, q in valid_lines:
-        meta = WORLD_CACHE["items"].get(item_id, {"base_price": 10})
-        unit_sell = max(1, int(round(meta.get("base_price", 10) * 0.7)))
+    for skey, item_id, elv, q in valid_lines:
+        unit_sell = get_npc_buyback_unit_price(None, item_id, elv)
         total_gain += unit_sell * q
         total_count += q
-        next_qty = inv.get(item_id, 0) - q
+        next_qty = inv[skey]["quantity"] - q
         if next_qty <= 0:
-            inv.pop(item_id, None)
-            changed_items[item_id] = 0
+            inv.pop(skey, None)
+            changed_slots[skey] = 0
         else:
-            inv[item_id] = next_qty
-            changed_items[item_id] = next_qty
+            inv[skey]["quantity"] = next_qty
+            changed_slots[skey] = next_qty
 
     wallet["points"] = max(0, wallet["points"] + total_gain)
     background_tasks.add_task(
-        persist_wallet_and_items_batch,
-        wallet["user_key"], dict(wallet), changed_items
+        persist_wallet_and_slots_batch,
+        wallet["user_key"], dict(wallet), changed_slots
     )
 
+    w_stats = compute_weight_stats(wallet, inv)
     return {
         "status": "ok",
-        "message": f"총 {len(valid_lines)}종 ({total_count}개)을 일괄 판매해 +{total_gain} P를 받았습니다!",
-        "wallet": wallet,
+        "message": f"총 {len(valid_lines)}종 ({total_count}개)을 일괄 처분해 +{total_gain} P를 받았습니다!",
+        "wallet": {**wallet, **w_stats},
+        "inventory": format_inventory_list(inv),
+    }
+
+
+@router.post("/api/inventory/enchant")
+async def enchant_inventory_item(req: EnchantRequest, background_tasks: BackgroundTasks):
+    """리니지식 인챈트 API: 안전인챈트 100% + 이후 구간별 확률 + 보호주문서(파괴방지) + 확률상승 아이템(최대 95% 상한)"""
+    ensure_world_loaded()
+    st = get_user_state_fast(req.user_key, req.user_name)
+    wallet = st["wallet"]
+    inv = st["inv"]
+
+    target_skey = make_inv_slot_key(req.target_item_id, req.target_enchant_level)
+    target_slot = inv.get(target_skey)
+    if not target_slot or target_slot.get("quantity", 0) <= 0:
+        return {"status": "error", "message": "강화할 대상 장비가 가방에 없습니다."}
+
+    target_meta = WORLD_CACHE["items"].get(req.target_item_id)
+    if not target_meta or not target_meta.get("enchantable"):
+        return {"status": "error", "message": "강화할 수 없는 아이템입니다."}
+
+    scroll_skey = make_inv_slot_key(req.scroll_item_id, 0)
+    scroll_slot = inv.get(scroll_skey)
+    scroll_meta = WORLD_CACHE["items"].get(req.scroll_item_id)
+    if not scroll_slot or scroll_slot.get("quantity", 0) <= 0 or not scroll_meta or scroll_meta.get("category") != "enchant_scroll":
+        return {"status": "error", "message": "장비 강화 주문서가 부족합니다."}
+
+    # 선택 보조 아이템 검증: 파괴 방지 아이템
+    protect_skey = None
+    protect_meta = None
+    if req.protect_item_id:
+        protect_skey = make_inv_slot_key(req.protect_item_id, 0)
+        p_slot = inv.get(protect_skey)
+        p_meta = WORLD_CACHE["items"].get(req.protect_item_id)
+        if not p_slot or p_slot.get("quantity", 0) <= 0 or not p_meta or p_meta.get("category") != "enchant_protect":
+            return {"status": "error", "message": "선택한 파괴 방지 아이템이 가방에 없습니다."}
+        protect_meta = p_meta
+
+    # 선택 보조 아이템 검증: 확률 상승 아이템
+    luck_skey = None
+    luck_bonus = 0.0
+    if req.luck_item_id:
+        luck_skey = make_inv_slot_key(req.luck_item_id, 0)
+        l_slot = inv.get(luck_skey)
+        l_meta = WORLD_CACHE["items"].get(req.luck_item_id)
+        if not l_slot or l_slot.get("quantity", 0) <= 0 or not l_meta or l_meta.get("category") != "enchant_luck":
+            return {"status": "error", "message": "선택한 확률 상승 아이템이 가방에 없습니다."}
+        luck_bonus = float(l_meta.get("luck_bonus_rate") or 0.0)
+
+    cur_elv = int(req.target_enchant_level)
+    safe_elv = int(target_meta.get("safe_enchant") or 0)
+    rates_map = target_meta.get("enchant_rates") or {}
+
+    if cur_elv < safe_elv:
+        final_rate = 100.0
+        is_safe = True
+    else:
+        is_safe = False
+        raw_base = rates_map.get(str(cur_elv), rates_map.get("default", 10.0))
+        base_rate = float(raw_base)
+        # 확률 상승 아이템을 사용해도 절대 100% 확정되지 않도록 최대 95% 상한 적용
+        final_rate = min(95.0, max(1.0, base_rate + luck_bonus))
+
+    changed_slots: dict[str, int] = {}
+
+    def consume_one(skey_to_use: str):
+        s = inv.get(skey_to_use)
+        if not s:
+            return
+        nq = s["quantity"] - 1
+        if nq <= 0:
+            inv.pop(skey_to_use, None)
+            changed_slots[skey_to_use] = 0
+        else:
+            s["quantity"] = nq
+            changed_slots[skey_to_use] = nq
+
+    # 주문서 및 사용한 보조 아이템 소모
+    consume_one(scroll_skey)
+    if protect_skey:
+        consume_one(protect_skey)
+    if luck_skey:
+        consume_one(luck_skey)
+
+    roll = random.uniform(0.0, 100.0)
+    is_success = is_safe or (roll <= final_rate)
+
+    if is_success:
+        # 기존 강화 단계 1개 차감 후 +1 단계 슬롯에 추가
+        consume_one(target_skey)
+        next_elv = cur_elv + 1
+        next_skey = make_inv_slot_key(req.target_item_id, next_elv)
+        if next_skey in inv:
+            inv[next_skey]["quantity"] += 1
+        else:
+            inv[next_skey] = {"item_id": req.target_item_id, "enchant_level": next_elv, "quantity": 1}
+        changed_slots[next_skey] = inv[next_skey]["quantity"]
+
+        result_state = "success"
+        msg = f"✨ 강화 성공! +{cur_elv} {target_meta['name']} → +{next_elv} {target_meta['name']} (적용 확률: {final_rate:.1f}%)"
+    else:
+        if protect_meta:
+            result_state = "protected"
+            msg = f"🛡️ 강화 실패! 하지만 '{protect_meta['name']}'의 힘으로 +{cur_elv} {target_meta['name']}이(가) 파괴되지 않았습니다. (적용 확률: {final_rate:.1f}%)"
+        else:
+            consume_one(target_skey)
+            result_state = "destroyed"
+            msg = f"💥 강화 실패... +{cur_elv} {target_meta['name']}이(가) 푸른 빛을 내며 증발했습니다! (적용 확률: {final_rate:.1f}%)"
+
+    background_tasks.add_task(
+        persist_wallet_and_slots_batch,
+        wallet["user_key"], dict(wallet), changed_slots
+    )
+
+    w_stats = compute_weight_stats(wallet, inv)
+    return {
+        "status": "ok",
+        "enchant_result": result_state,
+        "applied_rate": round(final_rate, 1),
+        "message": msg,
+        "wallet": {**wallet, **w_stats},
         "inventory": format_inventory_list(inv),
     }
 
@@ -724,15 +1170,41 @@ async def save_admin_item(req: ItemSaveRequest):
     if not clean_id:
         return {"status": "error", "message": "아이템 ID를 입력해 주세요."}
 
+    stored_image_data = req.image_data
+    if stored_image_data and stored_image_data.startswith("data:image/"):
+        try:
+            header, b64_body = stored_image_data.split(",", 1)
+            ext = "svg" if "svg" in header else ("webp" if "webp" in header else "png")
+            file_path = ASSETS_ITEM_DIR / f"{clean_id}.{ext}"
+            file_path.write_bytes(base64.b64decode(b64_body))
+        except Exception:
+            pass
+
+    existing = WORLD_CACHE["items"].get(clean_id, {})
+    if not stored_image_data and existing.get("image_data"):
+        stored_image_data = existing.get("image_data")
+
+    sanitized_rates: Dict[str, float] = {}
+    for k, v in (req.enchant_rates or {}).items():
+        clean_k = str(k).strip()
+        if clean_k:
+            sanitized_rates[clean_k] = max(0.1, min(95.0, float(v)))
+
     payload = {
         "item_id": clean_id,
         "name": req.name.strip() or clean_id,
         "category": req.category,
         "description": req.description.strip(),
-        "base_price": max(1, req.base_price),
-        "hunger_restore": req.hunger_restore,
-        "thirst_restore": req.thirst_restore,
-        "stamina_restore": req.stamina_restore,
+        "image_data": stored_image_data,
+        "weight": max(0.0, round(float(req.weight), 2)),
+        "max_weight_bonus": max(0.0, round(float(req.max_weight_bonus), 2)),
+        "hunger_restore": int(req.hunger_restore),
+        "thirst_restore": int(req.thirst_restore),
+        "stamina_restore": int(req.stamina_restore),
+        "enchantable": bool(req.enchantable),
+        "safe_enchant": max(0, int(req.safe_enchant)),
+        "enchant_rates": sanitized_rates,
+        "luck_bonus_rate": max(0.0, min(50.0, float(req.luck_bonus_rate))),
     }
 
     if SUPABASE_CLIENT:
@@ -745,6 +1217,20 @@ async def save_admin_item(req: ItemSaveRequest):
 
     WORLD_CACHE["items"][clean_id] = payload
     return {"status": "ok", "message": f"아이템 '{payload['name']}' 저장 완료"}
+
+
+@router.delete("/api/admin/items/{item_id}")
+async def delete_admin_item(item_id: str):
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_items").delete().eq("item_id", item_id).execute()
+            ensure_world_loaded(force=True)
+            return {"status": "ok", "message": "아이템이 삭제되었습니다."}
+        except Exception as e:
+            return {"status": "error", "message": f"DB 삭제 오류: {str(e)}"}
+
+    WORLD_CACHE["items"].pop(item_id, None)
+    return {"status": "ok", "message": "아이템이 삭제되었습니다."}
 
 
 @router.post("/api/admin/maps")
@@ -1056,7 +1542,8 @@ async def interact_with_resident(req: InteractRequest, background_tasks: Backgro
 
         valid_lines = []
         total_cost = 0
-        total_qty = 0
+        added_weight = 0.0
+        added_max_bonus = 0.0
 
         for entry in raw_cart:
             q = int(entry.quantity or 0)
@@ -1066,8 +1553,10 @@ async def interact_with_resident(req: InteractRequest, background_tasks: Backgro
             if not shop_item:
                 return {"status": "error", "message": f"이 상인은 해당 상품({entry.item_id})을 판매하지 않습니다."}
             unit_price = int(shop_item.get("price", 10))
+            meta = WORLD_CACHE["items"].get(entry.item_id, {"weight": 1.0, "max_weight_bonus": 0.0})
             total_cost += unit_price * q
-            total_qty += q
+            added_weight += float(meta.get("weight") or 1.0) * q
+            added_max_bonus += float(meta.get("max_weight_bonus") or 0.0) * q
             valid_lines.append((entry.item_id, shop_item["name"], q))
 
         if not valid_lines:
@@ -1079,23 +1568,37 @@ async def interact_with_resident(req: InteractRequest, background_tasks: Backgro
                 "message": f"포인트가 부족합니다! (보유: {wallet['points']} P / 필요: {total_cost} P)"
             }
 
+        # 무게 한도 검사 (가방 확장 아이템 구매 시 해당 한도 증가분도 함께 반영)
+        cur_w_stats = compute_weight_stats(wallet, inv)
+        projected_weight = round(cur_w_stats["current_weight"] + added_weight, 2)
+        projected_max = round(cur_w_stats["max_weight"] + added_max_bonus, 2)
+        if projected_weight > projected_max:
+            return {
+                "status": "error",
+                "message": f"무게 한도를 초과하여 구매할 수 없습니다! (구매 후 무게: {projected_weight} / 최대 한도: {projected_max})"
+            }
+
         wallet["points"] -= total_cost
-        changed_items: dict[str, int] = {}
+        changed_slots: dict[str, int] = {}
         for item_id, _, q in valid_lines:
-            next_qty = inv.get(item_id, 0) + q
-            inv[item_id] = next_qty
-            changed_items[item_id] = next_qty
+            skey = make_inv_slot_key(item_id, 0)
+            if skey in inv:
+                inv[skey]["quantity"] += q
+            else:
+                inv[skey] = {"item_id": item_id, "enchant_level": 0, "quantity": q}
+            changed_slots[skey] = inv[skey]["quantity"]
 
         background_tasks.add_task(
-            persist_wallet_and_items_batch,
-            wallet["user_key"], dict(wallet), changed_items
+            persist_wallet_and_slots_batch,
+            wallet["user_key"], dict(wallet), changed_slots
         )
 
+        w_stats = compute_weight_stats(wallet, inv)
         summary_str = ", ".join([f"{name} {q}개" for _, name, q in valid_lines])
         return {
             "status": "ok",
             "message": f"[{npc['name']}] {summary_str} (총 {total_cost} P) 구매 완료!",
-            "wallet": wallet,
+            "wallet": {**wallet, **w_stats},
             "inventory": format_inventory_list(inv),
         }
 
@@ -1109,44 +1612,46 @@ async def interact_with_resident(req: InteractRequest, background_tasks: Backgro
             q = int(entry.quantity or 0)
             if q <= 0:
                 continue
-            cur_qty = inv.get(entry.item_id, 0)
+            skey = make_inv_slot_key(entry.item_id, entry.enchant_level)
+            slot = inv.get(skey)
+            cur_qty = int(slot["quantity"]) if slot else 0
             if cur_qty < q:
                 meta = WORLD_CACHE["items"].get(entry.item_id, {"name": entry.item_id})
                 return {"status": "error", "message": f"'{meta['name']}' 보유 수량이 부족합니다. (보유: {cur_qty}개)"}
-            valid_lines.append((entry.item_id, q))
+            valid_lines.append((skey, entry.item_id, entry.enchant_level, q))
 
         if not valid_lines:
             return {"status": "error", "message": "판매할 수량을 1개 이상 선택해 주세요."}
 
         total_gain = 0
-        total_qty = 0
-        changed_items: dict[str, int] = {}
+        changed_slots: dict[str, int] = {}
         names_summary = []
 
-        for item_id, q in valid_lines:
-            meta = WORLD_CACHE["items"].get(item_id, {"name": item_id, "base_price": 10})
-            unit_sell = max(1, int(round(meta.get("base_price", 10) * 0.7)))
+        for skey, item_id, elv, q in valid_lines:
+            meta = WORLD_CACHE["items"].get(item_id, {"name": item_id})
+            unit_sell = get_npc_buyback_unit_price(npc, item_id, elv)
             total_gain += unit_sell * q
-            total_qty += q
-            names_summary.append(f"{meta['name']} {q}개")
-            next_qty = inv.get(item_id, 0) - q
+            disp = f"+{elv} {meta['name']}" if elv > 0 else meta["name"]
+            names_summary.append(f"{disp} {q}개")
+            next_qty = inv[skey]["quantity"] - q
             if next_qty <= 0:
-                inv.pop(item_id, None)
-                changed_items[item_id] = 0
+                inv.pop(skey, None)
+                changed_slots[skey] = 0
             else:
-                inv[item_id] = next_qty
-                changed_items[item_id] = next_qty
+                inv[skey]["quantity"] = next_qty
+                changed_slots[skey] = next_qty
 
         wallet["points"] = max(0, wallet["points"] + total_gain)
         background_tasks.add_task(
-            persist_wallet_and_items_batch,
-            wallet["user_key"], dict(wallet), changed_items
+            persist_wallet_and_slots_batch,
+            wallet["user_key"], dict(wallet), changed_slots
         )
 
+        w_stats = compute_weight_stats(wallet, inv)
         return {
             "status": "ok",
             "message": f"[{npc['name']}] {', '.join(names_summary)} 판매 완료! (+{total_gain} P)",
-            "wallet": wallet,
+            "wallet": {**wallet, **w_stats},
             "inventory": format_inventory_list(inv),
         }
 
