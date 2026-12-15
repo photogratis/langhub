@@ -117,6 +117,7 @@
     font-weight: bold;
   }
   .vw-btn:hover { background: #5e81ac; }
+  .vw-btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .vw-btn-primary { background: #a3be8c; color: #1a1d24; }
   .vw-btn-primary:hover { background: #b5d19c; }
   .vw-btn-takeover { background: #d08770; color: #1a1d24; }
@@ -141,7 +142,7 @@
     border: 2px solid #88c0d0;
     border-radius: 12px;
     padding: 16px;
-    width: 740px;
+    width: 780px;
     max-width: 100%;
     max-height: 92%;
     overflow-y: auto;
@@ -254,6 +255,25 @@
     padding: 6px 8px;
     font-size: 12px;
   }
+  .vw-filter-bar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    background: #252b37;
+    padding: 8px 10px;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    border: 1px solid #3b4252;
+  }
+  .vw-filter-bar input, .vw-filter-bar select {
+    background: #1a1d24;
+    color: #eceff4;
+    border: 1px solid #4c566a;
+    border-radius: 5px;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
   .vw-admin-table {
     width: 100%;
     border-collapse: collapse;
@@ -267,6 +287,23 @@
   .vw-admin-table th {
     color: #88c0d0;
     background: #252b37;
+  }
+  .vw-admin-table th.vw-sortable {
+    cursor: pointer;
+    user-select: none;
+  }
+  .vw-admin-table th.vw-sortable:hover {
+    color: #eceff4;
+    background: #2e3440;
+  }
+  .vw-pagination {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 8px;
+    padding-top: 6px;
+    font-size: 12px;
+    color: #d8dee9;
   }
 </style>
 
@@ -427,18 +464,43 @@
           </div>
         </div>
 
+        <!-- 검색 · 필터 · 정렬 바 -->
+        <div class="vw-filter-bar">
+          <input id="vw-portal-search" type="text" placeholder="입구 이름 또는 맵 ID 검색..." style="flex:1; min-width:160px;" />
+          <select id="vw-portal-filter-map" style="min-width:130px;">
+            <option value="">전체 출발 맵</option>
+          </select>
+          <select id="vw-portal-sort-select" style="min-width:135px;">
+            <option value="id:asc">등록순 (오름차순)</option>
+            <option value="id:desc">최신순 (내림차순)</option>
+            <option value="from_map_id:asc">출발 맵 (가나다순)</option>
+            <option value="label:asc">입구 이름 (가나다순)</option>
+            <option value="to_map_id:asc">도착 맵 (가나다순)</option>
+            <option value="portal_type:asc">연결 방식순</option>
+          </select>
+        </div>
+
         <table class="vw-admin-table">
           <thead>
             <tr>
-              <th>출발 맵</th>
-              <th>방식</th>
-              <th>입구 이름 (좌표)</th>
-              <th>도착 맵 (좌표)</th>
+              <th class="vw-sortable" data-sort="from_map_id">출발 맵 ↕</th>
+              <th class="vw-sortable" data-sort="portal_type">방식 ↕</th>
+              <th class="vw-sortable" data-sort="label">입구 이름 (좌표) ↕</th>
+              <th class="vw-sortable" data-sort="to_map_id">도착 맵 (좌표) ↕</th>
               <th>작업</th>
             </tr>
           </thead>
           <tbody id="vw-admin-portal-tbody"></tbody>
         </table>
+
+        <!-- 페이지 이동 바 -->
+        <div class="vw-pagination">
+          <span id="vw-portal-page-info">총 0개 (1 / 1 페이지)</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button id="vw-portal-prev" class="vw-btn vw-btn-sm" type="button">이전</button>
+            <button id="vw-portal-next" class="vw-btn vw-btn-sm" type="button">다음</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

@@ -26,6 +26,14 @@ window.VW_Core = (function () {
     currentPortals: [],
     adminMapsCache: [],
     adminPortalsCache: [],
+    portalFilter: {
+      search: '',
+      fromMap: '',
+      sortBy: 'id',
+      sortDir: 'asc',
+      page: 1,
+      pageSize: 8
+    },
     PASS_THROUGH_ZONES: [],
     AVATAR_PRESETS,
     userPoints: 100,
@@ -237,7 +245,6 @@ window.VW_Core = (function () {
     if (btnAvatar) btnAvatar.onclick = openAvatarModal;
     if (btnAvatarClose) btnAvatarClose.onclick = closeAvatarModal;
 
-    // 관리자 버튼 및 탭 바인딩
     const btnAdmin = document.getElementById('vw-btn-admin');
     const btnAdminClose = document.getElementById('vw-btn-admin-close');
     if (btnAdmin) btnAdmin.onclick = openAdminModal;
@@ -264,6 +271,67 @@ window.VW_Core = (function () {
         document.getElementById('vw-portal-in-y').value = Math.round(state.player.y);
       };
     }
+
+    // 입구/연결 목록 검색·필터·정렬·페이지 이벤트 바인딩
+    const searchInput = document.getElementById('vw-portal-search');
+    const filterMapSel = document.getElementById('vw-portal-filter-map');
+    const sortSel = document.getElementById('vw-portal-sort-select');
+    const prevBtn = document.getElementById('vw-portal-prev');
+    const nextBtn = document.getElementById('vw-portal-next');
+
+    if (searchInput) {
+      searchInput.oninput = (e) => {
+        state.portalFilter.search = e.target.value.trim().toLowerCase();
+        state.portalFilter.page = 1;
+        renderAdminPortalsTable();
+      };
+    }
+    if (filterMapSel) {
+      filterMapSel.onchange = (e) => {
+        state.portalFilter.fromMap = e.target.value;
+        state.portalFilter.page = 1;
+        renderAdminPortalsTable();
+      };
+    }
+    if (sortSel) {
+      sortSel.onchange = (e) => {
+        const [field, dir] = e.target.value.split(':');
+        state.portalFilter.sortBy = field || 'id';
+        state.portalFilter.sortDir = dir || 'asc';
+        state.portalFilter.page = 1;
+        renderAdminPortalsTable();
+      };
+    }
+    if (prevBtn) {
+      prevBtn.onclick = () => {
+        if (state.portalFilter.page > 1) {
+          state.portalFilter.page -= 1;
+          renderAdminPortalsTable();
+        }
+      };
+    }
+    if (nextBtn) {
+      nextBtn.onclick = () => {
+        state.portalFilter.page += 1;
+        renderAdminPortalsTable();
+      };
+    }
+
+    // 테이블 헤더 클릭 정렬
+    document.querySelectorAll('#vw-admin-sec-portals th.vw-sortable').forEach(th => {
+      th.onclick = () => {
+        const field = th.getAttribute('data-sort');
+        if (!field) return;
+        if (state.portalFilter.sortBy === field) {
+          state.portalFilter.sortDir = state.portalFilter.sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          state.portalFilter.sortBy = field;
+          state.portalFilter.sortDir = 'asc';
+        }
+        state.portalFilter.page = 1;
+        renderAdminPortalsTable();
+      };
+    });
   }
 
   // --- 관리자 패널 로직 ---
@@ -283,6 +351,7 @@ window.VW_Core = (function () {
       tabPortals.classList.add('active');
       secMaps.style.display = 'none';
       secPortals.style.display = 'block';
+      renderAdminPortalsTable();
     }
   }
 
@@ -316,11 +385,17 @@ window.VW_Core = (function () {
     const tbody = document.getElementById('vw-admin-map-tbody');
     const fromSel = document.getElementById('vw-portal-in-from');
     const toSel = document.getElementById('vw-portal-in-to');
+    const filterMapSel = document.getElementById('vw-portal-filter-map');
     if (!tbody) return;
+
+    const prevFilterVal = filterMapSel ? filterMapSel.value : '';
 
     tbody.innerHTML = '';
     if (fromSel) fromSel.innerHTML = '';
     if (toSel) toSel.innerHTML = '';
+    if (filterMapSel) {
+      filterMapSel.innerHTML = '<option value="">전체 출발 맵</option>';
+    }
 
     state.adminMapsCache.forEach(m => {
       if (fromSel) {
@@ -335,6 +410,13 @@ window.VW_Core = (function () {
         opt2.value = m.map_id;
         opt2.textContent = `${m.name} (${m.map_id})`;
         toSel.appendChild(opt2);
+      }
+      if (filterMapSel) {
+        const opt3 = document.createElement('option');
+        opt3.value = m.map_id;
+        opt3.textContent = `${m.name} (${m.map_id})`;
+        if (m.map_id === prevFilterVal) opt3.selected = true;
+        filterMapSel.appendChild(opt3);
       }
 
       const tr = document.createElement('tr');
@@ -433,13 +515,73 @@ window.VW_Core = (function () {
       edge_south: '남쪽 끝 경계'
     };
 
-    state.adminPortalsCache.forEach(p => {
+    const mapNameLookup = {};
+    state.adminMapsCache.forEach(m => {
+      mapNameLookup[m.map_id] = m.name;
+    });
+
+    // 1. 검색 및 출발 맵 필터링
+    const { search, fromMap, sortBy, sortDir, pageSize } = state.portalFilter;
+    let filtered = state.adminPortalsCache.filter(p => {
+      if (fromMap && p.from_map_id !== fromMap) return false;
+      if (search) {
+        const fromName = (mapNameLookup[p.from_map_id] || '').toLowerCase();
+        const toName = (mapNameLookup[p.to_map_id] || '').toLowerCase();
+        const hay = `${p.label} ${p.from_map_id} ${fromName} ${p.to_map_id} ${toName}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    // 2. 정렬 (오름차순 / 내림차순)
+    filtered.sort((a, b) => {
+      let va = a[sortBy] ?? '';
+      let vb = b[sortBy] ?? '';
+      let cmp = 0;
+      if (typeof va === 'number' && typeof vb === 'number') {
+        cmp = va - vb;
+      } else {
+        cmp = String(va).localeCompare(String(vb), 'ko');
+      }
+      return sortDir === 'desc' ? -cmp : cmp;
+    });
+
+    // 3. 페이지 계산
+    const totalCount = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (state.portalFilter.page > totalPages) {
+      state.portalFilter.page = totalPages;
+    }
+    const currentPage = state.portalFilter.page;
+    const startIdx = (currentPage - 1) * pageSize;
+    const pageItems = filtered.slice(startIdx, startIdx + pageSize);
+
+    const pageInfoEl = document.getElementById('vw-portal-page-info');
+    if (pageInfoEl) {
+      pageInfoEl.innerText = `총 ${totalCount}개 (${currentPage} / ${totalPages} 페이지)`;
+    }
+    const prevBtn = document.getElementById('vw-portal-prev');
+    const nextBtn = document.getElementById('vw-portal-next');
+    if (prevBtn) prevBtn.disabled = currentPage <= 1;
+    if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
+
+    if (pageItems.length === 0) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td colspan="5" style="text-align:center; color:#94a3b8; padding:16px;">조건에 맞는 입구·연결 데이터가 없습니다.</td>`;
+      tbody.appendChild(tr);
+      return;
+    }
+
+    pageItems.forEach(p => {
+      const fromTitle = mapNameLookup[p.from_map_id] ? `${mapNameLookup[p.from_map_id]} (${p.from_map_id})` : p.from_map_id;
+      const toTitle = mapNameLookup[p.to_map_id] ? `${mapNameLookup[p.to_map_id]} (${p.to_map_id})` : p.to_map_id;
+
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td>${p.from_map_id}</td>
+        <td>${fromTitle}</td>
         <td>${typeNames[p.portal_type] || p.portal_type}</td>
         <td><strong>${p.label}</strong> (${p.x}, ${p.y})</td>
-        <td>${p.to_map_id} (${p.target_x}, ${p.target_y})</td>
+        <td>${toTitle} (${p.target_x}, ${p.target_y})</td>
         <td style="display:flex; gap:4px;">
           <button type="button" class="vw-btn vw-btn-sm" data-edit="${p.id}">수정</button>
           <button type="button" class="vw-btn vw-btn-sm" style="background:#bf616a;" data-del="${p.id}">삭제</button>
@@ -488,7 +630,6 @@ window.VW_Core = (function () {
     if (data.status === 'ok') {
       resetPortalForm();
       await refreshAdminWorldData();
-      // 현재 보고 있는 맵의 입구가 수정/추가되었으면 즉시 반영
       await loadMapFromServer(state.currentMapId, state.player ? state.player.x : null, state.player ? state.player.y : null);
     }
   }
