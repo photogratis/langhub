@@ -1,15 +1,19 @@
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response, FileResponse
 from pydantic import BaseModel
 from pathlib import Path
 from typing import Optional
 import os
+import re
+import base64
 import random
 import time
 
 router = APIRouter(prefix="/village_world", tags=["village_world"])
 
 UI_DIR = Path(__file__).parent / "ui"
+ASSETS_OBJ_DIR = UI_DIR / "assets" / "objects"
+ASSETS_OBJ_DIR.mkdir(parents=True, exist_ok=True)
 
 SUPABASE_CLIENT = None
 try:
@@ -73,6 +77,61 @@ DEFAULT_PORTALS = [
     {"id": 6, "from_map_id": "indoor_academy", "portal_type": "portal", "label": "광장으로 나가기", "x": 600, "y": 810, "radius": 70, "to_map_id": "village_plaza", "target_x": 1200, "target_y": 1140},
 ]
 
+DEFAULT_ASSETS = {
+    "pixel_tree": {
+        "asset_id": "pixel_tree",
+        "name": "기본 도트 나무",
+        "render_mode": "pixel",
+        "image_data": None,
+        "width": 72,
+        "height": 88,
+        "has_collision": True,
+        "col_w": 22,
+        "col_h": 16,
+        "col_offset_x": 25,
+        "col_offset_y": 62,
+    },
+    "shop_building": {
+        "asset_id": "shop_building",
+        "name": "기본 상점 건물",
+        "render_mode": "pixel",
+        "image_data": None,
+        "width": 140,
+        "height": 108,
+        "has_collision": True,
+        "col_w": 96,
+        "col_h": 36,
+        "col_offset_x": 22,
+        "col_offset_y": 54,
+    },
+    "fountain": {
+        "asset_id": "fountain",
+        "name": "광장 중앙 분수대",
+        "render_mode": "pixel",
+        "image_data": None,
+        "width": 180,
+        "height": 115,
+        "has_collision": True,
+        "col_w": 136,
+        "col_h": 48,
+        "col_offset_x": 22,
+        "col_offset_y": 42,
+    },
+}
+
+DEFAULT_MAP_OBJECTS = [
+    {"id": 1, "map_id": "village_plaza", "asset_id": "fountain", "label": "", "x": 1200, "y": 780, "scale": 1.0},
+    {"id": 2, "map_id": "village_plaza", "asset_id": "shop_building", "label": "대장간", "x": 960, "y": 650, "scale": 1.0},
+    {"id": 3, "map_id": "village_plaza", "asset_id": "shop_building", "label": "식량 거래소", "x": 1440, "y": 670, "scale": 1.0},
+    {"id": 4, "map_id": "village_plaza", "asset_id": "shop_building", "label": "한국어 학당", "x": 1200, "y": 1020, "scale": 1.0},
+    {"id": 5, "map_id": "village_plaza", "asset_id": "pixel_tree", "label": "", "x": 750, "y": 580, "scale": 1.0},
+    {"id": 6, "map_id": "village_plaza", "asset_id": "pixel_tree", "label": "", "x": 820, "y": 920, "scale": 1.0},
+    {"id": 7, "map_id": "village_plaza", "asset_id": "pixel_tree", "label": "", "x": 1580, "y": 560, "scale": 1.0},
+    {"id": 8, "map_id": "village_plaza", "asset_id": "pixel_tree", "label": "", "x": 1620, "y": 940, "scale": 1.0},
+    {"id": 9, "map_id": "east_forest", "asset_id": "pixel_tree", "label": "", "x": 420, "y": 360, "scale": 1.0},
+    {"id": 10, "map_id": "east_forest", "asset_id": "pixel_tree", "label": "", "x": 680, "y": 520, "scale": 1.0},
+]
+
 DEFAULT_NPCS = [
     {"id": "npc_1", "map_id": "village_plaza", "name": "AI 대장장이 민수", "role": "무기 제작자", "x": 1020, "y": 730, "item": "수련용 목검", "price": 10, "occupied_by_user": None, "dialogues": ["대장간 입구로 들어가면 작업실 내부도 구경할 수 있어요.", "포인트가 모이면 제 자리를 인수해 직접 운영해 보세요."]},
     {"id": "npc_2", "map_id": "village_plaza", "name": "AI 상인 지영", "role": "식량 배급관", "x": 1380, "y": 750, "item": "따뜻한 국밥", "price": 5, "occupied_by_user": None, "dialogues": ["광장 동쪽 끝으로 걸어가면 동쪽 평화의 숲으로 이어집니다!", "오늘도 좋은 하루 보내세요."]},
@@ -86,6 +145,8 @@ WORLD_CACHE = {
     "loaded": False,
     "maps": dict(DEFAULT_MAPS),
     "portals": list(DEFAULT_PORTALS),
+    "assets": dict(DEFAULT_ASSETS),
+    "map_objects": list(DEFAULT_MAP_OBJECTS),
     "npcs": {n["id"]: dict(n) for n in DEFAULT_NPCS},
     "last_db_sync": 0.0,
 }
@@ -112,6 +173,14 @@ def ensure_world_loaded(force: bool = False):
         portals_res = SUPABASE_CLIENT.table("game_portals").select("*").order("id").execute()
         if portals_res.data is not None:
             WORLD_CACHE["portals"] = portals_res.data
+
+        assets_res = SUPABASE_CLIENT.table("game_asset_types").select("*").execute()
+        if assets_res.data:
+            WORLD_CACHE["assets"] = {a["asset_id"]: a for a in assets_res.data}
+
+        objs_res = SUPABASE_CLIENT.table("game_map_objects").select("*").order("id").execute()
+        if objs_res.data is not None:
+            WORLD_CACHE["map_objects"] = objs_res.data
 
         npcs_res = SUPABASE_CLIENT.table("game_npcs").select("*").execute()
         if npcs_res.data:
@@ -166,6 +235,30 @@ class PortalSaveRequest(BaseModel):
     target_y: int
 
 
+class AssetSaveRequest(BaseModel):
+    asset_id: str
+    name: str
+    render_mode: str = "pixel"  # 'pixel', 'svg', 'image'
+    image_data: Optional[str] = None
+    width: int = 72
+    height: int = 88
+    has_collision: bool = True
+    col_w: int = 24
+    col_h: int = 16
+    col_offset_x: int = 24
+    col_offset_y: int = 62
+
+
+class MapObjectSaveRequest(BaseModel):
+    id: Optional[int] = None
+    map_id: str
+    asset_id: str
+    label: str = ""
+    x: int
+    y: int
+    scale: float = 1.0
+
+
 @router.get("/", response_class=HTMLResponse)
 async def get_village_widget():
     widget_file = UI_DIR / "widget.html"
@@ -188,28 +281,40 @@ async def get_village_ui_script(filename: str):
     )
 
 
+@router.get("/assets/objects/{filename}")
+async def get_uploaded_object_image(filename: str):
+    safe_name = Path(filename).name
+    target = ASSETS_OBJ_DIR / safe_name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(target)
+
+
 @router.get("/api/map/{map_id}")
 async def get_map_info(map_id: str):
     ensure_world_loaded()
     map_data = WORLD_CACHE["maps"].get(map_id) or WORLD_CACHE["maps"].get("village_plaza")
     portals = [p for p in WORLD_CACHE["portals"] if p["from_map_id"] == map_data["map_id"]]
+    objects = [o for o in WORLD_CACHE["map_objects"] if o["map_id"] == map_data["map_id"]]
     return {
         "map": map_data,
         "portals": portals,
+        "assets": list(WORLD_CACHE["assets"].values()),
+        "objects": objects,
     }
 
 
-# 관리자용: 전체 맵 및 포털 목록 조회
 @router.get("/api/admin/world")
 async def get_admin_world():
     ensure_world_loaded(force=True)
     return {
         "maps": list(WORLD_CACHE["maps"].values()),
         "portals": WORLD_CACHE["portals"],
+        "assets": list(WORLD_CACHE["assets"].values()),
+        "objects": WORLD_CACHE["map_objects"],
     }
 
 
-# 관리자용: 맵 추가 및 수정
 @router.post("/api/admin/maps")
 async def save_admin_map(req: MapSaveRequest):
     clean_id = req.map_id.strip()
@@ -237,7 +342,6 @@ async def save_admin_map(req: MapSaveRequest):
     return {"status": "ok", "message": f"맵 '{payload['name']}' 저장 완료", "map": payload}
 
 
-# 관리자용: 맵 삭제
 @router.delete("/api/admin/maps/{map_id}")
 async def delete_admin_map(map_id: str):
     if map_id == "village_plaza":
@@ -254,10 +358,10 @@ async def delete_admin_map(map_id: str):
         p for p in WORLD_CACHE["portals"]
         if p["from_map_id"] != map_id and p["to_map_id"] != map_id
     ]
+    WORLD_CACHE["map_objects"] = [o for o in WORLD_CACHE["map_objects"] if o["map_id"] != map_id]
     return {"status": "ok", "message": "맵이 삭제되었습니다."}
 
 
-# 관리자용: 입구/포털/경계 연결 추가 및 수정
 @router.post("/api/admin/portals")
 async def save_admin_portal(req: PortalSaveRequest):
     payload = {
@@ -283,7 +387,6 @@ async def save_admin_portal(req: PortalSaveRequest):
         except Exception as e:
             return {"status": "error", "message": f"DB 저장 오류: {str(e)}"}
 
-    # DB 미연결 로컬 메모리 모드 폴백
     if req.id:
         for idx, p in enumerate(WORLD_CACHE["portals"]):
             if p.get("id") == req.id:
@@ -296,7 +399,6 @@ async def save_admin_portal(req: PortalSaveRequest):
     return {"status": "ok", "message": "연결(입구/포털) 정보가 저장되었습니다."}
 
 
-# 관리자용: 입구/포털 삭제
 @router.delete("/api/admin/portals/{portal_id}")
 async def delete_admin_portal(portal_id: int):
     if SUPABASE_CLIENT:
@@ -309,6 +411,121 @@ async def delete_admin_portal(portal_id: int):
 
     WORLD_CACHE["portals"] = [p for p in WORLD_CACHE["portals"] if p.get("id") != portal_id]
     return {"status": "ok", "message": "연결이 삭제되었습니다."}
+
+
+# 관리자용: 사물(오브젝트) 종류 및 업로드 이미지(PNG/SVG) 저장
+@router.post("/api/admin/assets")
+async def save_admin_asset(req: AssetSaveRequest):
+    clean_id = re.sub(r"[^a-zA-Z0-9_-]", "_", req.asset_id.strip())
+    if not clean_id:
+        return {"status": "error", "message": "사물 ID를 입력해 주세요."}
+
+    stored_image_data = req.image_data
+    # data:image/... 형식의 업로드 파일은 로컬 파일로도 백업 저장하고 DB에는 그대로 보관 (Render 재배포 대비)
+    if stored_image_data and stored_image_data.startswith("data:image/"):
+        try:
+            header, b64_body = stored_image_data.split(",", 1)
+            ext = "svg" if "svg" in header else ("webp" if "webp" in header else "png")
+            file_path = ASSETS_OBJ_DIR / f"{clean_id}.{ext}"
+            file_path.write_bytes(base64.b64decode(b64_body))
+        except Exception:
+            pass
+
+    existing = WORLD_CACHE["assets"].get(clean_id, {})
+    if not stored_image_data and existing.get("image_data"):
+        stored_image_data = existing.get("image_data")
+
+    payload = {
+        "asset_id": clean_id,
+        "name": req.name.strip() or clean_id,
+        "render_mode": req.render_mode,
+        "image_data": stored_image_data,
+        "width": max(16, min(1024, req.width)),
+        "height": max(16, min(1024, req.height)),
+        "has_collision": req.has_collision,
+        "col_w": max(8, req.col_w),
+        "col_h": max(8, req.col_h),
+        "col_offset_x": max(0, req.col_offset_x),
+        "col_offset_y": max(0, req.col_offset_y),
+    }
+
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_asset_types").upsert(payload).execute()
+            ensure_world_loaded(force=True)
+            return {"status": "ok", "message": f"사물 '{payload['name']}' 저장 완료"}
+        except Exception as e:
+            return {"status": "error", "message": f"DB 저장 오류: {str(e)}"}
+
+    WORLD_CACHE["assets"][clean_id] = payload
+    return {"status": "ok", "message": f"사물 '{payload['name']}' 저장 완료"}
+
+
+@router.delete("/api/admin/assets/{asset_id}")
+async def delete_admin_asset(asset_id: str):
+    if asset_id in ("pixel_tree", "shop_building", "fountain"):
+        return {"status": "error", "message": "기본 제공 사물은 삭제할 수 없습니다."}
+
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_asset_types").delete().eq("asset_id", asset_id).execute()
+            ensure_world_loaded(force=True)
+            return {"status": "ok", "message": "사물이 삭제되었습니다."}
+        except Exception as e:
+            return {"status": "error", "message": f"DB 삭제 오류: {str(e)}"}
+
+    WORLD_CACHE["assets"].pop(asset_id, None)
+    WORLD_CACHE["map_objects"] = [o for o in WORLD_CACHE["map_objects"] if o["asset_id"] != asset_id]
+    return {"status": "ok", "message": "사물이 삭제되었습니다."}
+
+
+# 관리자용: 맵 위에 사물 배치 및 수정
+@router.post("/api/admin/objects")
+async def save_admin_object(req: MapObjectSaveRequest):
+    payload = {
+        "map_id": req.map_id,
+        "asset_id": req.asset_id,
+        "label": req.label.strip(),
+        "x": req.x,
+        "y": req.y,
+        "scale": max(0.2, min(5.0, req.scale)),
+    }
+
+    if SUPABASE_CLIENT:
+        try:
+            if req.id:
+                SUPABASE_CLIENT.table("game_map_objects").update(payload).eq("id", req.id).execute()
+            else:
+                SUPABASE_CLIENT.table("game_map_objects").insert(payload).execute()
+            ensure_world_loaded(force=True)
+            return {"status": "ok", "message": "맵 위에 사물이 배치되었습니다."}
+        except Exception as e:
+            return {"status": "error", "message": f"DB 저장 오류: {str(e)}"}
+
+    if req.id:
+        for idx, o in enumerate(WORLD_CACHE["map_objects"]):
+            if o.get("id") == req.id:
+                WORLD_CACHE["map_objects"][idx] = {"id": req.id, **payload}
+                break
+    else:
+        new_id = max([o.get("id", 0) for o in WORLD_CACHE["map_objects"]] + [0]) + 1
+        WORLD_CACHE["map_objects"].append({"id": new_id, **payload})
+
+    return {"status": "ok", "message": "맵 위에 사물이 배치되었습니다."}
+
+
+@router.delete("/api/admin/objects/{object_id}")
+async def delete_admin_object(object_id: int):
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_map_objects").delete().eq("id", object_id).execute()
+            ensure_world_loaded(force=True)
+            return {"status": "ok", "message": "배치된 사물이 제거되었습니다."}
+        except Exception as e:
+            return {"status": "error", "message": f"DB 삭제 오류: {str(e)}"}
+
+    WORLD_CACHE["map_objects"] = [o for o in WORLD_CACHE["map_objects"] if o.get("id") != object_id]
+    return {"status": "ok", "message": "배치된 사물이 제거되었습니다."}
 
 
 @router.post("/api/sync")

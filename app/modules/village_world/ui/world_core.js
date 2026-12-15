@@ -16,6 +16,12 @@ window.VW_Core = (function () {
     { id: 'scholar_f', name: '규수 아씨 (여)', desc: '댕기머리의 한국어 학도', gender: 'f', cloak: 0xf43f5e, hair: 0x1e1b4b, trim: 0xfde047, hat: 'daenggi' }
   ];
 
+  const BUILTIN_PIXEL_TEXTURES = {
+    pixel_tree: 'vw_pixel_tree',
+    shop_building: 'vw_shop_building',
+    fountain: 'vw_fountain'
+  };
+
   const state = {
     WORLD_W: 2400,
     WORLD_H: 1600,
@@ -24,14 +30,25 @@ window.VW_Core = (function () {
     currentMapId: 'village_plaza',
     currentMapData: null,
     currentPortals: [],
-    lockedPortalKeys: new Set(), // 도착 직후 한 번 밖으로 나갔다 오기 전까지 잠기는 출입구 목록
+    currentAssets: {},
+    currentMapObjects: [],
+    lockedPortalKeys: new Set(),
     adminMapsCache: [],
     adminPortalsCache: [],
+    adminAssetsCache: [],
+    adminObjectsCache: [],
+    uploadedAssetDataUrl: '',
     portalFilter: {
       search: '',
       fromMap: '',
       sortBy: 'id',
       sortDir: 'asc',
+      page: 1,
+      pageSize: 8
+    },
+    objFilter: {
+      search: '',
+      mapId: '',
       page: 1,
       pageSize: 8
     },
@@ -281,8 +298,10 @@ window.VW_Core = (function () {
 
     const tabMaps = document.getElementById('vw-tab-maps');
     const tabPortals = document.getElementById('vw-tab-portals');
+    const tabObjects = document.getElementById('vw-tab-objects');
     if (tabMaps) tabMaps.onclick = () => switchAdminTab('maps');
     if (tabPortals) tabPortals.onclick = () => switchAdminTab('portals');
+    if (tabObjects) tabObjects.onclick = () => switchAdminTab('objects');
 
     const btnSaveMap = document.getElementById('vw-btn-save-map');
     const btnSavePortal = document.getElementById('vw-btn-save-portal');
@@ -301,6 +320,81 @@ window.VW_Core = (function () {
       };
     }
 
+    // 탭 3: 사물 업로드 및 배치 이벤트 바인딩
+    const fileInput = document.getElementById('vw-asset-in-file');
+    if (fileInput) {
+      fileInput.onchange = (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const isSvg = file.name.toLowerCase().endsWith('.svg') || file.type === 'image/svg+xml';
+        if (isSvg) {
+          document.getElementById('vw-asset-in-mode').value = 'svg';
+        }
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          state.uploadedAssetDataUrl = ev.target.result;
+          const prevImg = document.getElementById('vw-asset-preview');
+          if (prevImg) {
+            prevImg.src = state.uploadedAssetDataUrl;
+            prevImg.style.display = 'block';
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+    }
+
+    const btnSaveAsset = document.getElementById('vw-btn-save-asset');
+    const btnSaveObj = document.getElementById('vw-btn-save-obj');
+    const btnResetObj = document.getElementById('vw-btn-reset-obj');
+    const btnObjMyPos = document.getElementById('vw-btn-obj-my-pos');
+
+    if (btnSaveAsset) btnSaveAsset.onclick = saveAdminAsset;
+    if (btnSaveObj) btnSaveObj.onclick = saveAdminObject;
+    if (btnResetObj) btnResetObj.onclick = resetObjectForm;
+    if (btnObjMyPos) {
+      btnObjMyPos.onclick = () => {
+        if (!state.player) return;
+        document.getElementById('vw-obj-in-map').value = state.currentMapId;
+        document.getElementById('vw-obj-in-x').value = Math.round(state.player.x);
+        document.getElementById('vw-obj-in-y').value = Math.round(state.player.y);
+      };
+    }
+
+    const objSearch = document.getElementById('vw-obj-search');
+    const objFilterMap = document.getElementById('vw-obj-filter-map');
+    const objPrev = document.getElementById('vw-obj-prev');
+    const objNext = document.getElementById('vw-obj-next');
+
+    if (objSearch) {
+      objSearch.oninput = (e) => {
+        state.objFilter.search = e.target.value.trim().toLowerCase();
+        state.objFilter.page = 1;
+        renderAdminObjectsTable();
+      };
+    }
+    if (objFilterMap) {
+      objFilterMap.onchange = (e) => {
+        state.objFilter.mapId = e.target.value;
+        state.objFilter.page = 1;
+        renderAdminObjectsTable();
+      };
+    }
+    if (objPrev) {
+      objPrev.onclick = () => {
+        if (state.objFilter.page > 1) {
+          state.objFilter.page -= 1;
+          renderAdminObjectsTable();
+        }
+      };
+    }
+    if (objNext) {
+      objNext.onclick = () => {
+        state.objFilter.page += 1;
+        renderAdminObjectsTable();
+      };
+    }
+
+    // 탭 2: 검색·필터·정렬·페이지
     const searchInput = document.getElementById('vw-portal-search');
     const filterMapSel = document.getElementById('vw-portal-filter-map');
     const sortSel = document.getElementById('vw-portal-sort-select');
@@ -365,20 +459,30 @@ window.VW_Core = (function () {
   function switchAdminTab(tab) {
     const tabMaps = document.getElementById('vw-tab-maps');
     const tabPortals = document.getElementById('vw-tab-portals');
+    const tabObjects = document.getElementById('vw-tab-objects');
     const secMaps = document.getElementById('vw-admin-sec-maps');
     const secPortals = document.getElementById('vw-admin-sec-portals');
+    const secObjects = document.getElementById('vw-admin-sec-objects');
+
+    tabMaps.classList.remove('active');
+    tabPortals.classList.remove('active');
+    tabObjects.classList.remove('active');
+    secMaps.style.display = 'none';
+    secPortals.style.display = 'none';
+    secObjects.style.display = 'none';
 
     if (tab === 'maps') {
       tabMaps.classList.add('active');
-      tabPortals.classList.remove('active');
       secMaps.style.display = 'block';
-      secPortals.style.display = 'none';
-    } else {
-      tabMaps.classList.remove('active');
+    } else if (tab === 'portals') {
       tabPortals.classList.add('active');
-      secMaps.style.display = 'none';
       secPortals.style.display = 'block';
       renderAdminPortalsTable();
+    } else {
+      tabObjects.classList.add('active');
+      secObjects.style.display = 'block';
+      renderAdminAssetsList();
+      renderAdminObjectsTable();
     }
   }
 
@@ -403,8 +507,12 @@ window.VW_Core = (function () {
       const data = await res.json();
       state.adminMapsCache = data.maps || [];
       state.adminPortalsCache = data.portals || [];
+      state.adminAssetsCache = data.assets || [];
+      state.adminObjectsCache = data.objects || [];
       renderAdminMapsTable();
       renderAdminPortalsTable();
+      renderAdminAssetsList();
+      renderAdminObjectsTable();
     } catch (e) {}
   }
 
@@ -413,37 +521,37 @@ window.VW_Core = (function () {
     const fromSel = document.getElementById('vw-portal-in-from');
     const toSel = document.getElementById('vw-portal-in-to');
     const filterMapSel = document.getElementById('vw-portal-filter-map');
+    const objMapSel = document.getElementById('vw-obj-in-map');
+    const objFilterMapSel = document.getElementById('vw-obj-filter-map');
     if (!tbody) return;
 
     const prevFilterVal = filterMapSel ? filterMapSel.value : '';
+    const prevObjFilterVal = objFilterMapSel ? objFilterMapSel.value : '';
 
     tbody.innerHTML = '';
     if (fromSel) fromSel.innerHTML = '';
     if (toSel) toSel.innerHTML = '';
-    if (filterMapSel) {
-      filterMapSel.innerHTML = '<option value="">전체 출발 맵</option>';
-    }
+    if (objMapSel) objMapSel.innerHTML = '';
+    if (filterMapSel) filterMapSel.innerHTML = '<option value="">전체 출발 맵</option>';
+    if (objFilterMapSel) objFilterMapSel.innerHTML = '<option value="">전체 맵</option>';
 
     state.adminMapsCache.forEach(m => {
+      const labelTxt = `${m.name} (${m.map_id})`;
       if (fromSel) {
-        const opt1 = document.createElement('option');
-        opt1.value = m.map_id;
-        opt1.textContent = `${m.name} (${m.map_id})`;
-        if (m.map_id === state.currentMapId) opt1.selected = true;
-        fromSel.appendChild(opt1);
+        const opt = new Option(labelTxt, m.map_id, false, m.map_id === state.currentMapId);
+        fromSel.appendChild(opt);
       }
       if (toSel) {
-        const opt2 = document.createElement('option');
-        opt2.value = m.map_id;
-        opt2.textContent = `${m.name} (${m.map_id})`;
-        toSel.appendChild(opt2);
+        toSel.appendChild(new Option(labelTxt, m.map_id));
       }
       if (filterMapSel) {
-        const opt3 = document.createElement('option');
-        opt3.value = m.map_id;
-        opt3.textContent = `${m.name} (${m.map_id})`;
-        if (m.map_id === prevFilterVal) opt3.selected = true;
-        filterMapSel.appendChild(opt3);
+        filterMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === prevFilterVal));
+      }
+      if (objMapSel) {
+        objMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === state.currentMapId));
+      }
+      if (objFilterMapSel) {
+        objFilterMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === prevObjFilterVal));
       }
 
       const tr = document.createElement('tr');
@@ -474,9 +582,7 @@ window.VW_Core = (function () {
         document.getElementById('vw-map-in-pass').checked = Boolean(m.is_pass_through_all);
       };
       const delBtn = tr.querySelector('[data-del]');
-      if (delBtn) {
-        delBtn.onclick = () => deleteAdminMap(m.map_id);
-      }
+      if (delBtn) delBtn.onclick = () => deleteAdminMap(m.map_id);
       tbody.appendChild(tr);
     });
   }
@@ -543,9 +649,7 @@ window.VW_Core = (function () {
     };
 
     const mapNameLookup = {};
-    state.adminMapsCache.forEach(m => {
-      mapNameLookup[m.map_id] = m.name;
-    });
+    state.adminMapsCache.forEach(m => { mapNameLookup[m.map_id] = m.name; });
 
     const { search, fromMap, sortBy, sortDir, pageSize } = state.portalFilter;
     let filtered = state.adminPortalsCache.filter(p => {
@@ -562,37 +666,28 @@ window.VW_Core = (function () {
     filtered.sort((a, b) => {
       let va = a[sortBy] ?? '';
       let vb = b[sortBy] ?? '';
-      let cmp = 0;
-      if (typeof va === 'number' && typeof vb === 'number') {
-        cmp = va - vb;
-      } else {
-        cmp = String(va).localeCompare(String(vb), 'ko');
-      }
+      let cmp = (typeof va === 'number' && typeof vb === 'number')
+        ? (va - vb)
+        : String(va).localeCompare(String(vb), 'ko');
       return sortDir === 'desc' ? -cmp : cmp;
     });
 
     const totalCount = filtered.length;
     const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-    if (state.portalFilter.page > totalPages) {
-      state.portalFilter.page = totalPages;
-    }
+    if (state.portalFilter.page > totalPages) state.portalFilter.page = totalPages;
     const currentPage = state.portalFilter.page;
     const startIdx = (currentPage - 1) * pageSize;
     const pageItems = filtered.slice(startIdx, startIdx + pageSize);
 
     const pageInfoEl = document.getElementById('vw-portal-page-info');
-    if (pageInfoEl) {
-      pageInfoEl.innerText = `총 ${totalCount}개 (${currentPage} / ${totalPages} 페이지)`;
-    }
+    if (pageInfoEl) pageInfoEl.innerText = `총 ${totalCount}개 (${currentPage} / ${totalPages} 페이지)`;
     const prevBtn = document.getElementById('vw-portal-prev');
     const nextBtn = document.getElementById('vw-portal-next');
     if (prevBtn) prevBtn.disabled = currentPage <= 1;
     if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
 
     if (pageItems.length === 0) {
-      const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="5" style="text-align:center; color:#94a3b8; padding:16px;">조건에 맞는 입구·연결 데이터가 없습니다.</td>`;
-      tbody.appendChild(tr);
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:16px;">조건에 맞는 입구·연결 데이터가 없습니다.</td></tr>`;
       return;
     }
 
@@ -669,16 +764,203 @@ window.VW_Core = (function () {
     }
   }
 
+  // --- 탭 3: 사물(오브젝트) 종류 & 배치 관리 ---
+  function renderAdminAssetsList() {
+    const chipBox = document.getElementById('vw-asset-chip-list');
+    const objAssetSel = document.getElementById('vw-obj-in-asset');
+    if (objAssetSel) objAssetSel.innerHTML = '';
+    if (chipBox) chipBox.innerHTML = '';
+
+    const modeBadges = { pixel: 'PIXEL', svg: 'SVG', image: 'IMG' };
+
+    state.adminAssetsCache.forEach(a => {
+      if (objAssetSel) {
+        objAssetSel.appendChild(new Option(`${a.name} [${modeBadges[a.render_mode] || a.render_mode}]`, a.asset_id));
+      }
+      if (chipBox) {
+        const chip = document.createElement('span');
+        chip.style.cssText = 'background:#2e3440; border:1px solid #4c566a; padding:3px 8px; border-radius:12px; display:inline-flex; align-items:center; gap:5px;';
+        const isBuiltin = ['pixel_tree', 'shop_building', 'fountain'].includes(a.asset_id);
+        chip.innerHTML = `
+          <span><strong>${a.name}</strong> (${modeBadges[a.render_mode] || a.render_mode})</span>
+          ${!isBuiltin ? `<button type="button" style="background:none; border:none; color:#bf616a; cursor:pointer; font-weight:bold; padding:0 2px;">×</button>` : ''}
+        `;
+        const delBtn = chip.querySelector('button');
+        if (delBtn) {
+          delBtn.onclick = () => deleteAdminAsset(a.asset_id);
+        }
+        chipBox.appendChild(chip);
+      }
+    });
+  }
+
+  async function saveAdminAsset() {
+    if (!state.apiBase) return;
+    const w = parseInt(document.getElementById('vw-asset-in-w').value || '80', 10);
+    const h = parseInt(document.getElementById('vw-asset-in-h').value || '96', 10);
+    const hasCol = document.getElementById('vw-asset-in-col').checked;
+
+    const payload = {
+      asset_id: document.getElementById('vw-asset-in-id').value.trim(),
+      name: document.getElementById('vw-asset-in-name').value.trim(),
+      render_mode: document.getElementById('vw-asset-in-mode').value,
+      image_data: state.uploadedAssetDataUrl || null,
+      width: w,
+      height: h,
+      has_collision: hasCol,
+      col_w: Math.max(16, Math.round(w * 0.45)),
+      col_h: Math.max(12, Math.round(h * 0.22)),
+      col_offset_x: Math.round(w * 0.27),
+      col_offset_y: Math.round(h * 0.72)
+    };
+
+    const res = await fetch(`${state.apiBase}/api/admin/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      state.uploadedAssetDataUrl = '';
+      document.getElementById('vw-asset-in-id').value = '';
+      document.getElementById('vw-asset-in-name').value = '';
+      document.getElementById('vw-asset-in-file').value = '';
+      const prevImg = document.getElementById('vw-asset-preview');
+      if (prevImg) prevImg.style.display = 'none';
+      await refreshAdminWorldData();
+    }
+  }
+
+  async function deleteAdminAsset(assetId) {
+    if (!state.apiBase) return;
+    const res = await fetch(`${state.apiBase}/api/admin/assets/${assetId}`, { method: 'DELETE' });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      await refreshAdminWorldData();
+      await loadMapFromServer(state.currentMapId, state.player ? state.player.x : null, state.player ? state.player.y : null);
+    }
+  }
+
+  function resetObjectForm() {
+    document.getElementById('vw-obj-in-id').value = '';
+    document.getElementById('vw-obj-in-label').value = '';
+    document.getElementById('vw-obj-in-scale').value = '1.0';
+  }
+
+  function renderAdminObjectsTable() {
+    const tbody = document.getElementById('vw-admin-obj-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    const mapNameLookup = {};
+    state.adminMapsCache.forEach(m => { mapNameLookup[m.map_id] = m.name; });
+    const assetLookup = {};
+    state.adminAssetsCache.forEach(a => { assetLookup[a.asset_id] = a; });
+
+    const { search, mapId, pageSize } = state.objFilter;
+    let filtered = state.adminObjectsCache.filter(o => {
+      if (mapId && o.map_id !== mapId) return false;
+      if (search) {
+        const aName = (assetLookup[o.asset_id]?.name || o.asset_id).toLowerCase();
+        const mName = (mapNameLookup[o.map_id] || o.map_id).toLowerCase();
+        const hay = `${aName} ${o.label || ''} ${mName}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    const totalCount = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (state.objFilter.page > totalPages) state.objFilter.page = totalPages;
+    const currentPage = state.objFilter.page;
+    const startIdx = (currentPage - 1) * pageSize;
+    const pageItems = filtered.slice(startIdx, startIdx + pageSize);
+
+    const infoEl = document.getElementById('vw-obj-page-info');
+    if (infoEl) infoEl.innerText = `총 ${totalCount}개 (${currentPage} / ${totalPages} 페이지)`;
+    document.getElementById('vw-obj-prev').disabled = currentPage <= 1;
+    document.getElementById('vw-obj-next').disabled = currentPage >= totalPages;
+
+    if (pageItems.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:14px;">배치된 사물이 없습니다.</td></tr>`;
+      return;
+    }
+
+    pageItems.forEach(o => {
+      const assetInfo = assetLookup[o.asset_id];
+      const assetTitle = assetInfo ? `${assetInfo.name} (${assetInfo.render_mode.toUpperCase()})` : o.asset_id;
+      const mapTitle = mapNameLookup[o.map_id] || o.map_id;
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${mapTitle}</td>
+        <td><strong>${assetTitle}</strong></td>
+        <td>${o.label || '-'}</td>
+        <td>(${o.x}, ${o.y}) ×${o.scale}</td>
+        <td style="display:flex; gap:4px;">
+          <button type="button" class="vw-btn vw-btn-sm" data-edit="${o.id}">수정</button>
+          <button type="button" class="vw-btn vw-btn-sm" style="background:#bf616a;" data-del="${o.id}">제거</button>
+        </td>
+      `;
+      tr.querySelector('[data-edit]').onclick = () => {
+        document.getElementById('vw-obj-in-id').value = o.id;
+        document.getElementById('vw-obj-in-map').value = o.map_id;
+        document.getElementById('vw-obj-in-asset').value = o.asset_id;
+        document.getElementById('vw-obj-in-label').value = o.label || '';
+        document.getElementById('vw-obj-in-x').value = o.x;
+        document.getElementById('vw-obj-in-y').value = o.y;
+        document.getElementById('vw-obj-in-scale').value = o.scale;
+      };
+      tr.querySelector('[data-del]').onclick = () => deleteAdminObject(o.id);
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function saveAdminObject() {
+    if (!state.apiBase) return;
+    const rawId = document.getElementById('vw-obj-in-id').value;
+    const payload = {
+      id: rawId ? parseInt(rawId, 10) : null,
+      map_id: document.getElementById('vw-obj-in-map').value,
+      asset_id: document.getElementById('vw-obj-in-asset').value,
+      label: document.getElementById('vw-obj-in-label').value.trim(),
+      x: parseInt(document.getElementById('vw-obj-in-x').value || '1200', 10),
+      y: parseInt(document.getElementById('vw-obj-in-y').value || '800', 10),
+      scale: parseFloat(document.getElementById('vw-obj-in-scale').value || '1.0')
+    };
+
+    const res = await fetch(`${state.apiBase}/api/admin/objects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      resetObjectForm();
+      await refreshAdminWorldData();
+      await loadMapFromServer(state.currentMapId, state.player ? state.player.x : null, state.player ? state.player.y : null);
+    }
+  }
+
+  async function deleteAdminObject(objectId) {
+    if (!state.apiBase) return;
+    const res = await fetch(`${state.apiBase}/api/admin/objects/${objectId}`, { method: 'DELETE' });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      await refreshAdminWorldData();
+      await loadMapFromServer(state.currentMapId, state.player ? state.player.x : null, state.player ? state.player.y : null);
+    }
+  }
+
   // --- 캐릭터 선택 로직 ---
   function selectAvatar(avatarId) {
     state.myAvatarId = avatarId;
-    try {
-      localStorage.setItem('vw_selected_avatar', avatarId);
-    } catch (e) {}
-
-    if (state.player) {
-      state.player.setTexture(getAvatarTextureKey(avatarId));
-    }
+    try { localStorage.setItem('vw_selected_avatar', avatarId); } catch (e) {}
+    if (state.player) state.player.setTexture(getAvatarTextureKey(avatarId));
     closeAvatarModal();
     syncWithServer(true);
   }
@@ -692,12 +974,10 @@ window.VW_Core = (function () {
     AVATAR_PRESETS.forEach(preset => {
       const card = document.createElement('div');
       card.className = 'vw-avatar-card' + (preset.id === state.myAvatarId ? ' selected' : '');
-
       let imgSrc = '';
       if (state.activeScene && state.activeScene.textures) {
         imgSrc = state.activeScene.textures.getBase64(getAvatarTextureKey(preset.id));
       }
-
       card.innerHTML = `
         ${imgSrc ? `<img src="${imgSrc}" alt="${preset.name}">` : ''}
         <div class="vw-avatar-name">${preset.name}</div>
@@ -706,7 +986,6 @@ window.VW_Core = (function () {
       card.onclick = () => selectAvatar(preset.id);
       grid.appendChild(card);
     });
-
     modal.style.display = 'flex';
   }
 
@@ -717,7 +996,6 @@ window.VW_Core = (function () {
 
   function generatePixelCharacterTexture(scene, key, cloakColor, hairColor, trimColor, hatType = 'none', gender = 'm') {
     const g = scene.make.graphics({ x: 0, y: 0, add: false });
-
     g.fillStyle(0x000000, 0.35);
     g.fillEllipse(24, 42, 28, 12);
 
@@ -727,9 +1005,7 @@ window.VW_Core = (function () {
 
     g.fillStyle(cloakColor, 1);
     g.fillRect(14, 21, 20, 14);
-    if (gender === 'f') {
-      g.fillRect(12, 30, 24, 6);
-    }
+    if (gender === 'f') g.fillRect(12, 30, 24, 6);
     g.fillStyle(trimColor, 1);
     g.fillRect(22, 21, 4, 14);
 
@@ -855,7 +1131,42 @@ window.VW_Core = (function () {
     g.clear();
   }
 
-  function renderMapThemeObjects(scene, mapData, portals) {
+  // 업로드된 SVG / PNG 이미지를 Phaser 텍스처로 동적 등록 (PIXEL 모드 vs SVG/IMG 모드 필터 구분)
+  function ensureDynamicAssetTextures(scene, assetsMap) {
+    return new Promise((resolve) => {
+      const pending = [];
+      Object.values(assetsMap).forEach(asset => {
+        if (BUILTIN_PIXEL_TEXTURES[asset.asset_id]) return;
+        const texKey = 'vw_dyn_' + asset.asset_id;
+        if (scene.textures.exists(texKey)) return;
+        if (!asset.image_data) return;
+
+        pending.push(new Promise((resOne) => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const tex = scene.textures.addImage(texKey, img);
+              if (tex && tex.setFilter) {
+                // PIXEL 모드는 도트가 뭉개지지 않게 NEAREST, SVG/일반 이미지는 부드럽게 LINEAR 적용
+                tex.setFilter(asset.render_mode === 'pixel' ? Phaser.Textures.FilterMode.NEAREST : Phaser.Textures.FilterMode.LINEAR);
+              }
+            } catch (e) {}
+            resOne();
+          };
+          img.onerror = () => resOne();
+          img.src = asset.image_data;
+        }));
+      });
+
+      if (pending.length === 0) {
+        resolve();
+      } else {
+        Promise.all(pending).then(() => resolve());
+      }
+    });
+  }
+
+  function renderMapThemeObjects(scene, mapData, portals, mapObjects, assetsMap) {
     const w = mapData.width;
     const h = mapData.height;
     const theme = mapData.theme;
@@ -913,6 +1224,11 @@ window.VW_Core = (function () {
         g.fillPath();
         g.strokePath();
       }
+    }
+
+    if (theme === 'plaza' && mapData.map_id === 'village_plaza') {
+      g.lineStyle(4, 0xadb5bd, 0.6);
+      g.strokeEllipse(1200, 800, 920, 520);
     }
 
     const zoneGraphics = scene.add.graphics();
@@ -987,61 +1303,62 @@ window.VW_Core = (function () {
       }
     });
 
-    if (theme === 'plaza' && mapData.map_id === 'village_plaza') {
-      g.lineStyle(4, 0xadb5bd, 0.6);
-      g.strokeEllipse(1200, 800, 920, 520);
+    // DB(game_map_objects)에서 불러온 나무, 건물, 분수대, 업로드 사물 배치
+    mapObjects.forEach(obj => {
+      const asset = assetsMap[obj.asset_id] || {
+        asset_id: obj.asset_id,
+        width: 72,
+        height: 88,
+        has_collision: true,
+        col_w: 24,
+        col_h: 16,
+        col_offset_x: 24,
+        col_offset_y: 62
+      };
 
-      const fountain = state.obstacleGroup.create(1200, 780, 'vw_fountain');
-      fountain.setDepth(fountain.y);
-      fountain.body.setSize(136, 48);
-      fountain.body.setOffset(22, 42);
+      let texKey = BUILTIN_PIXEL_TEXTURES[obj.asset_id];
+      if (!texKey) {
+        const dynKey = 'vw_dyn_' + obj.asset_id;
+        texKey = scene.textures.exists(dynKey) ? dynKey : 'vw_pixel_tree';
+      }
 
-      const shopPositions = [
-        { x: 960, y: 650, label: '대장간' },
-        { x: 1440, y: 670, label: '식량 거래소' },
-        { x: 1200, y: 1020, label: '한국어 학당' }
-      ];
+      const scale = obj.scale || 1.0;
+      let spriteObj;
 
-      shopPositions.forEach(s => {
-        const shop = state.obstacleGroup.create(s.x, s.y, 'vw_shop_building');
-        shop.setDepth(shop.y);
-        shop.body.setSize(96, 36);
-        shop.body.setOffset(22, 54);
+      if (asset.has_collision !== false) {
+        spriteObj = state.obstacleGroup.create(obj.x, obj.y, texKey);
+        if (!BUILTIN_PIXEL_TEXTURES[obj.asset_id] && asset.width && asset.height) {
+          spriteObj.setDisplaySize(asset.width * scale, asset.height * scale);
+        } else if (scale !== 1.0) {
+          spriteObj.setScale(scale);
+        }
+        spriteObj.refreshBody();
+        if (spriteObj.body) {
+          spriteObj.body.setSize((asset.col_w || 24) * scale, (asset.col_h || 16) * scale);
+          spriteObj.body.setOffset((asset.col_offset_x || 24) * scale, (asset.col_offset_y || 62) * scale);
+        }
+      } else {
+        spriteObj = scene.add.sprite(obj.x, obj.y, texKey);
+        if (!BUILTIN_PIXEL_TEXTURES[obj.asset_id] && asset.width && asset.height) {
+          spriteObj.setDisplaySize(asset.width * scale, asset.height * scale);
+        } else if (scale !== 1.0) {
+          spriteObj.setScale(scale);
+        }
+      }
 
-        const sign = scene.add.text(s.x, s.y - 54, s.label, {
+      spriteObj.setDepth(obj.y + 10);
+
+      if (obj.label) {
+        const signY = obj.y - ((asset.height || 88) * scale * 0.52);
+        const sign = scene.add.text(obj.x, signY, obj.label, {
           fontSize: '12px',
           color: '#fef08a',
           backgroundColor: 'rgba(0,0,0,0.65)',
           padding: { x: 6, y: 2 }
         }).setOrigin(0.5);
-        sign.setDepth(shop.y + 1);
-      });
-
-      const treeCoords = [
-        [750, 580], [820, 920], [1580, 560], [1620, 940],
-        [620, 760], [1780, 780], [1050, 480], [1360, 490],
-        [980, 1140], [1420, 1130], [500, 450], [1900, 460]
-      ];
-      treeCoords.forEach(([tx, ty]) => {
-        const tree = state.obstacleGroup.create(tx, ty, 'vw_pixel_tree');
-        tree.setDepth(ty + 30);
-        tree.body.setSize(22, 16);
-        tree.body.setOffset(25, 62);
-      });
-    } else if (theme === 'forest') {
-      const treeCoords = [
-        [420, 360], [680, 520], [520, 1080], [880, 420],
-        [1150, 620], [1180, 1020], [1480, 450], [1560, 1120]
-      ];
-      treeCoords.forEach(([tx, ty]) => {
-        if (tx < w - 120 && ty < h - 120) {
-          const tree = state.obstacleGroup.create(tx, ty, 'vw_pixel_tree');
-          tree.setDepth(ty + 30);
-          tree.body.setSize(22, 16);
-          tree.body.setOffset(25, 62);
-        }
-      });
-    }
+        sign.setDepth(obj.y + 11);
+      }
+    });
   }
 
   async function loadMapFromServer(mapId, spawnX, spawnY) {
@@ -1058,6 +1375,8 @@ window.VW_Core = (function () {
       is_pass_through_all: false
     };
     let portals = [];
+    let mapObjects = [];
+    const assetsMap = {};
 
     if (state.apiBase) {
       try {
@@ -1066,6 +1385,10 @@ window.VW_Core = (function () {
           const payload = await res.json();
           if (payload.map) mapData = payload.map;
           if (payload.portals) portals = payload.portals;
+          if (payload.objects) mapObjects = payload.objects;
+          if (payload.assets) {
+            payload.assets.forEach(a => { assetsMap[a.asset_id] = a; });
+          }
         }
       } catch (e) {}
     }
@@ -1073,8 +1396,12 @@ window.VW_Core = (function () {
     state.currentMapId = mapData.map_id;
     state.currentMapData = mapData;
     state.currentPortals = portals;
+    state.currentAssets = assetsMap;
+    state.currentMapObjects = mapObjects;
     state.WORLD_W = mapData.width;
     state.WORLD_H = mapData.height;
+
+    await ensureDynamicAssetTextures(state.activeScene, assetsMap);
 
     state.PASS_THROUGH_ZONES = portals
       .filter(p => p.portal_type === 'portal')
@@ -1090,8 +1417,6 @@ window.VW_Core = (function () {
     const targetX = spawnX !== null ? spawnX : mapData.spawn_x;
     const targetY = spawnY !== null ? spawnY : mapData.spawn_y;
 
-    // 도착 좌표와 겹치거나 근처(여유 반경 24px)에 있는 출입구는 '잠금 상태'로 등록해
-    // 플레이어가 밖으로 한 번 완전히 나갔다가 들어올 때까지 작동하지 않게 보호
     state.lockedPortalKeys.clear();
     portals.forEach((portal, idx) => {
       if (isPlayerInsidePortal(targetX, targetY, portal, 24)) {
@@ -1115,7 +1440,13 @@ window.VW_Core = (function () {
     state.obstacleGroup = scene.physics.add.staticGroup();
     state.characterGroup = scene.physics.add.group({ immovable: true });
 
-    renderMapThemeObjects(scene, state.currentMapData, state.currentPortals);
+    renderMapThemeObjects(
+      scene,
+      state.currentMapData,
+      state.currentPortals,
+      state.currentMapObjects,
+      state.currentAssets
+    );
 
     state.player = scene.physics.add.sprite(spawnX, spawnY, getAvatarTextureKey(state.myAvatarId));
     state.player.setCollideWorldBounds(true);
@@ -1188,10 +1519,8 @@ window.VW_Core = (function () {
       const portal = state.currentPortals[i];
       const pKey = getPortalUniqueKey(portal, i);
 
-      // 방금 도착해 잠겨 있는 출입구라면, 밖으로 충분히 벗어나기 전까지 절대 작동하지 않음
       if (state.lockedPortalKeys.has(pKey)) {
         if (!isPlayerInsidePortal(px, py, portal, 18)) {
-          // 출구 영역 바깥으로 완전히 걸어 나갔으므로 잠금 해제 (이제 다시 들어가면 이동 가능)
           state.lockedPortalKeys.delete(pKey);
         }
         continue;
@@ -1280,9 +1609,7 @@ window.VW_Core = (function () {
         state.otherPlayers[p.id] = { sprite, label };
       } else {
         const target = state.otherPlayers[p.id];
-        if (target.sprite.texture.key !== texKey) {
-          target.sprite.setTexture(texKey);
-        }
+        if (target.sprite.texture.key !== texKey) target.sprite.setTexture(texKey);
         target.label.setText(p.name);
         target.sprite.setDepth(p.y);
         target.label.setDepth(p.y + 1);
@@ -1291,20 +1618,8 @@ window.VW_Core = (function () {
         target.sprite.setAlpha(inZone ? 0.72 : 1.0);
 
         if (p.is_moving || Math.abs(target.sprite.x - p.x) > 2 || Math.abs(target.sprite.y - p.y) > 2) {
-          scene.tweens.add({
-            targets: target.sprite,
-            x: p.x,
-            y: p.y,
-            duration: 140,
-            ease: 'Linear'
-          });
-          scene.tweens.add({
-            targets: target.label,
-            x: p.x,
-            y: p.y + 32,
-            duration: 140,
-            ease: 'Linear'
-          });
+          scene.tweens.add({ targets: target.sprite, x: p.x, y: p.y, duration: 140, ease: 'Linear' });
+          scene.tweens.add({ targets: target.label, x: p.x, y: p.y + 32, duration: 140, ease: 'Linear' });
         }
       }
     });
@@ -1356,20 +1671,8 @@ window.VW_Core = (function () {
         const inZone = isPointInPassThroughZone(npc.x, npc.y);
         sprite.setAlpha(inZone ? 0.75 : 1.0);
 
-        scene.tweens.add({
-          targets: sprite,
-          x: npc.x,
-          y: npc.y,
-          duration: 1000,
-          ease: 'Power1'
-        });
-        scene.tweens.add({
-          targets: state.npcLabels[npc.id],
-          x: npc.x,
-          y: npc.y + 32,
-          duration: 1000,
-          ease: 'Power1'
-        });
+        scene.tweens.add({ targets: sprite, x: npc.x, y: npc.y, duration: 1000, ease: 'Power1' });
+        scene.tweens.add({ targets: state.npcLabels[npc.id], x: npc.x, y: npc.y + 32, duration: 1000, ease: 'Power1' });
         state.npcLabels[npc.id].setText(npc.name);
       }
     });
@@ -1425,9 +1728,7 @@ window.VW_Core = (function () {
 
   function openNearestNpcDialog() {
     const nearest = getNearestNpc(110);
-    if (nearest) {
-      openNpcDialog(nearest);
-    }
+    if (nearest) openNpcDialog(nearest);
   }
 
   function openNpcDialog(npc) {
