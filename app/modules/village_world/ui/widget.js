@@ -3,7 +3,8 @@
   let apiBase = null;
 
   const myPlayerId = 'p_' + Math.random().toString(36).substring(2, 10);
-  let myPlayerName = '모험가-' + myPlayerId.slice(2, 6);
+  const guestDefaultName = '모험가-' + myPlayerId.slice(2, 6);
+  let myPlayerName = guestDefaultName;
   let selectedNpc = null;
 
   let npcSprites = {};
@@ -12,7 +13,7 @@
 
   let player = null;
   let playerLabel = null;
-  let targetPoint = null; // 터치 이동 목적지
+  let targetPoint = null;
   let targetMarker = null;
 
   let cursors = null;
@@ -25,16 +26,104 @@
   let gameInstance = null;
   let activeScene = null;
 
-  function detectUserName() {
+  // 1단계: 브라우저 메모리·저장소·화면 상단에서 로그인 유저 닉네임 즉시 탐색
+  function detectLocalUserName() {
     try {
-      const savedUser = localStorage.getItem('user_name') || localStorage.getItem('username');
-      if (savedUser && savedUser.trim()) return savedUser.trim();
-      const headerName = document.querySelector('#user-display-name, .user-name, [data-user-name]');
-      if (headerName && headerName.textContent.trim()) {
-        return headerName.textContent.trim();
+      // 1) 전역 변수 확인 (shell.js 등에서 관리하는 사용자 객체)
+      const globalCandidates = [
+        window.currentUser,
+        window.user,
+        window.__USER__,
+        window.authUser
+      ];
+      for (const u of globalCandidates) {
+        if (u && typeof u === 'object') {
+          const name = u.nickname || u.name || u.full_name || u.display_name || u.username || (u.email ? u.email.split('@')[0] : '');
+          if (name && String(name).trim()) return String(name).trim();
+        }
+      }
+
+      // 2) localStorage / sessionStorage 확인
+      const storageKeys = ['nickname', 'user_name', 'username', 'display_name', 'user', 'currentUser', 'auth_user'];
+      for (const storage of [localStorage, sessionStorage]) {
+        for (const key of storageKeys) {
+          const raw = storage.getItem(key);
+          if (!raw) continue;
+          if (raw.startsWith('{')) {
+            try {
+              const parsed = JSON.parse(raw);
+              const name = parsed.nickname || parsed.name || parsed.full_name || parsed.display_name || parsed.username || (parsed.email ? parsed.email.split('@')[0] : '');
+              if (name && String(name).trim()) return String(name).trim();
+            } catch (e) {}
+          } else if (raw.trim() && raw !== 'null' && raw !== 'undefined') {
+            return raw.trim();
+          }
+        }
+      }
+
+      // 3) 상단 네비게이션 바에 표시된 로그인 사용자 이름 요소 확인
+      const domSelectors = [
+        '#user-nickname',
+        '#user-display-name',
+        '#header-user-name',
+        '.user-nickname',
+        '.user-name',
+        '[data-user-nickname]',
+        '[data-user-name]'
+      ];
+      for (const sel of domSelectors) {
+        const el = document.querySelector(sel);
+        if (el && el.textContent.trim()) {
+          const text = el.textContent.replace(/님$/, '').trim();
+          if (text && text !== '로그인' && text !== '게스트') {
+            return text;
+          }
+        }
       }
     } catch (e) {}
-    return myPlayerName;
+    return '';
+  }
+
+  // 2단계: 서버 인증 API에서 로그인 사용자 정보 조회 (토큰/쿠키 기반)
+  async function fetchLoggedInUserFromServer() {
+    const token =
+      localStorage.getItem('access_token') ||
+      localStorage.getItem('token') ||
+      sessionStorage.getItem('access_token') ||
+      '';
+
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const meEndpoints = ['/api/auth/me', '/api/me', '/api/users/me', '/auth/me'];
+
+    for (const url of meEndpoints) {
+      try {
+        const res = await fetch(url, { headers });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const userObj = data.user || data.data || data;
+        if (userObj && typeof userObj === 'object') {
+          const name =
+            userObj.nickname ||
+            userObj.name ||
+            userObj.full_name ||
+            userObj.display_name ||
+            userObj.username ||
+            (userObj.email ? userObj.email.split('@')[0] : '');
+          if (name && String(name).trim()) {
+            applyPlayerName(String(name).trim());
+            return;
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  function applyPlayerName(newName) {
+    if (!newName) return;
+    myPlayerName = newName;
+    if (playerLabel) {
+      playerLabel.setText(`${myPlayerName} (나)`);
+    }
   }
 
   async function findApiBaseInBackground() {
@@ -95,7 +184,8 @@
       return;
     }
 
-    myPlayerName = detectUserName();
+    const localName = detectLocalUserName();
+    myPlayerName = localName || guestDefaultName;
 
     if (!window.Phaser) {
       if (!document.getElementById('vw-phaser-cdn')) {
@@ -152,7 +242,6 @@
       width: 960,
       height: 600,
       parent: 'vw-phaser-container',
-      // PC 및 휴대폰 화면 크기에 자동 맞춤 설정
       scale: {
         mode: Phaser.Scale.FIT,
         autoCenter: Phaser.Scale.CENTER_BOTH
@@ -169,6 +258,9 @@
     };
 
     gameInstance = new Phaser.Game(config);
+
+    // 백그라운드에서 로그인 정보 및 서버 경로 동기화
+    fetchLoggedInUserFromServer();
     findApiBaseInBackground();
   }
 
@@ -251,12 +343,10 @@
     spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
 
-    // 휴대폰 터치 / 마우스 클릭 이동 지원
     this.input.on('pointerdown', (pointer) => {
       const dialogBox = document.getElementById('vw-dialog-box');
       if (dialogBox && dialogBox.style.display === 'block') return;
 
-      // 주민을 직접 터치했는지 확인
       let clickedNpc = null;
       Object.values(npcSprites).forEach(sprite => {
         const distToClick = Phaser.Math.Distance.Between(pointer.x, pointer.y, sprite.x, sprite.y);
@@ -273,7 +363,6 @@
         }
       }
 
-      // 터치한 위치로 이동 목표 설정
       targetPoint = { x: pointer.x, y: pointer.y };
       targetMarker.setPosition(pointer.x, pointer.y);
       targetMarker.setVisible(true);
@@ -341,6 +430,7 @@
         otherPlayers[p.id] = { sprite, label };
       } else {
         const target = otherPlayers[p.id];
+        target.label.setText(p.name);
         activeScene.tweens.add({
           targets: target.sprite,
           x: p.x,
@@ -439,13 +529,11 @@
       keyPressed = true;
     }
 
-    // 키보드 입력 시 터치 이동 취소
     if (keyPressed && targetPoint) {
       targetPoint = null;
       if (targetMarker) targetMarker.setVisible(false);
     }
 
-    // 터치 목적지로 이동 처리
     if (!keyPressed && targetPoint) {
       const dist = Phaser.Math.Distance.Between(player.x, player.y, targetPoint.x, targetPoint.y);
       if (dist > 6) {
