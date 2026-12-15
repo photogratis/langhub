@@ -2,7 +2,6 @@
   let userPoints = 100;
   let apiBase = null;
 
-  // 브라우저 탭(계정)마다 고유 ID 생성
   const myPlayerId = 'p_' + Math.random().toString(36).substring(2, 10);
   let myPlayerName = '모험가-' + myPlayerId.slice(2, 6);
   let selectedNpc = null;
@@ -35,8 +34,8 @@
     return myPlayerName;
   }
 
-  // 기존 플랫폼의 모든 가능한 라우터 경로 후보를 자동으로 탐색
-  async function detectApiBase() {
+  // 화면을 막지 않고 백그라운드에서 API 경로 자동 탐색
+  async function findApiBaseInBackground() {
     const candidates = [
       '/api/village_world',
       '/api/modules/village_world',
@@ -44,7 +43,6 @@
       '/modules/village_world'
     ];
 
-    // 1단계: 현재 FastAPI 서버에 등록된 경로 목록(/openapi.json)에서 직접 찾기
     try {
       const specRes = await fetch('/openapi.json');
       if (specRes.ok) {
@@ -52,13 +50,11 @@
         const paths = Object.keys(spec.paths || {});
         const syncPath = paths.find(p => p.includes('village_world') && p.endsWith('/api/sync'));
         if (syncPath) {
-          const foundBase = syncPath.replace(/\/api\/sync$/, '');
-          candidates.unshift(foundBase);
+          candidates.unshift(syncPath.replace(/\/api\/sync$/, ''));
         }
       }
     } catch (e) {}
 
-    // 2단계: 후보 경로들에 실제 요청을 보내 응답하는 경로 확정
     for (const base of [...new Set(candidates)]) {
       try {
         const res = await fetch(`${base}/api/sync`, {
@@ -73,32 +69,60 @@
         });
         if (res.ok) {
           apiBase = base;
-          console.log('[village_world] 연결된 API 경로:', apiBase);
-          return true;
+          const statusEl = document.getElementById('vw-conn-status');
+          if (statusEl) {
+            statusEl.innerText = '실시간 동기화 중';
+            statusEl.style.color = '#a3be8c';
+          }
+          return;
         }
       } catch (e) {}
     }
-    return false;
+
+    const statusEl = document.getElementById('vw-conn-status');
+    if (statusEl) {
+      statusEl.innerText = '오프라인 모드 (라우터 확인 필요)';
+      statusEl.style.color = '#bf616a';
+    }
   }
 
-  function loadPhaserAndInit() {
-    myPlayerName = detectUserName();
-    if (window.Phaser) {
-      initVillageWorld();
+  function startVillageWorld() {
+    const container = document.getElementById('vw-phaser-container');
+    if (!container) {
+      // shell.js가 HTML을 아직 붙이는 중이면 0.1초 뒤 재시도
+      setTimeout(startVillageWorld, 100);
       return;
     }
-    const script = document.createElement('script');
-    script.src = 'https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js';
-    script.onload = initVillageWorld;
-    document.head.appendChild(script);
+
+    myPlayerName = detectUserName();
+
+    if (!window.Phaser) {
+      if (!document.getElementById('vw-phaser-cdn')) {
+        const script = document.createElement('script');
+        script.id = 'vw-phaser-cdn';
+        script.src = 'https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js';
+        script.onload = createGameCanvas;
+        script.onerror = function () {
+          container.innerHTML = '<div style="padding:40px; text-align:center; color:#bf616a;">게임 엔진을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.</div>';
+        };
+        document.head.appendChild(script);
+      } else {
+        setTimeout(startVillageWorld, 150);
+      }
+      return;
+    }
+
+    createGameCanvas();
   }
 
-  async function initVillageWorld() {
+  function createGameCanvas() {
     const container = document.getElementById('vw-phaser-container');
     if (!container) return;
 
     if (gameInstance) {
-      gameInstance.destroy(true);
+      try {
+        gameInstance.destroy(true);
+      } catch (e) {}
       gameInstance = null;
     }
     if (syncTimer) {
@@ -106,24 +130,24 @@
       syncTimer = null;
     }
 
+    container.innerHTML = '';
     npcSprites = {};
     npcLabels = {};
     otherPlayers = {};
 
-    document.getElementById('vw-btn-talk').onclick = () => sendAction('talk');
-    document.getElementById('vw-btn-buy').onclick = () => sendAction('buy');
-    document.getElementById('vw-btn-takeover').onclick = () => sendAction('takeover');
-    document.getElementById('vw-btn-close').onclick = closeDialog;
+    const btnTalk = document.getElementById('vw-btn-talk');
+    const btnBuy = document.getElementById('vw-btn-buy');
+    const btnTakeover = document.getElementById('vw-btn-takeover');
+    const btnClose = document.getElementById('vw-btn-close');
 
-    const connected = await detectApiBase();
-    const statusEl = document.getElementById('vw-conn-status');
-    if (statusEl) {
-      statusEl.innerText = connected ? '실시간 동기화 중' : '경로 확인 필요 (라우터 미등록)';
-      statusEl.style.color = connected ? '#a3be8c' : '#bf616a';
-    }
+    if (btnTalk) btnTalk.onclick = () => sendAction('talk');
+    if (btnBuy) btnBuy.onclick = () => sendAction('buy');
+    if (btnTakeover) btnTakeover.onclick = () => sendAction('takeover');
+    if (btnClose) btnClose.onclick = closeDialog;
 
+    // 1단계: 네트워크 대기 없이 게임 화면 즉시 생성
     const config = {
-      type: Phaser.AUTO,
+      type: Phaser.CANVAS, // 엣지/크롬 모두에서 WebGL 충돌 없이 100% 렌더링되는 모드
       width: 960,
       height: 600,
       parent: 'vw-phaser-container',
@@ -139,6 +163,9 @@
     };
 
     gameInstance = new Phaser.Game(config);
+
+    // 2단계: 백그라운드에서 서버 연결 시작
+    findApiBaseInBackground();
   }
 
   function preload() {
@@ -216,16 +243,16 @@
     spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
 
-    if (apiBase) {
-      syncWithServer();
-      syncTimer = setInterval(() => {
-        if (!document.getElementById('vw-phaser-container')) {
-          clearInterval(syncTimer);
-          return;
-        }
+    // 주기적 서버 동기화 시작
+    syncTimer = setInterval(() => {
+      if (!document.getElementById('vw-phaser-container')) {
+        clearInterval(syncTimer);
+        return;
+      }
+      if (apiBase) {
         syncWithServer();
-      }, 150);
-    }
+      }
+    }, 150);
   }
 
   async function syncWithServer() {
@@ -247,20 +274,10 @@
       if (!res.ok) return;
       const data = await res.json();
 
-      const statusEl = document.getElementById('vw-conn-status');
-      if (statusEl) {
-        statusEl.innerText = '실시간 동기화 중';
-        statusEl.style.color = '#a3be8c';
-      }
-
       syncPlayers(data.players || []);
       syncResidents(data.residents || []);
     } catch (e) {
-      const statusEl = document.getElementById('vw-conn-status');
-      if (statusEl) {
-        statusEl.innerText = '연결 재시도 중...';
-        statusEl.style.color = '#bf616a';
-      }
+      // 일시적 통신 지연 무시
     } finally {
       isSyncing = false;
     }
@@ -276,4 +293,171 @@
 
     players.forEach(p => {
       if (p.id === myPlayerId) return;
-      current
+      currentIds.add(p.id);
+
+      if (!otherPlayers[p.id]) {
+        const sprite = activeScene.add.sprite(p.x, p.y, 'vw_other_player_tex');
+        const label = activeScene.add.text(p.x, p.y + 28, p.name, {
+          fontSize: '12px',
+          color: '#ffffff',
+          backgroundColor: 'rgba(180,142,173,0.85)',
+          padding: { x: 5, y: 2 }
+        }).setOrigin(0.5);
+
+        otherPlayers[p.id] = { sprite, label };
+      } else {
+        const target = otherPlayers[p.id];
+        activeScene.tweens.add({
+          targets: target.sprite,
+          x: p.x,
+          y: p.y,
+          duration: 140,
+          ease: 'Linear'
+        });
+        activeScene.tweens.add({
+          targets: target.label,
+          x: p.x,
+          y: p.y + 28,
+          duration: 140,
+          ease: 'Linear'
+        });
+      }
+    });
+
+    Object.keys(otherPlayers).forEach(id => {
+      if (!currentIds.has(id)) {
+        otherPlayers[id].sprite.destroy();
+        otherPlayers[id].label.destroy();
+        delete otherPlayers[id];
+      }
+    });
+  }
+
+  function syncResidents(residents) {
+    if (!activeScene) return;
+
+    residents.forEach(npc => {
+      const tex = npc.occupied_by_user ? 'vw_user_npc_tex' : 'vw_npc_tex';
+
+      if (!npcSprites[npc.id]) {
+        const sprite = activeScene.physics.add.sprite(npc.x, npc.y, tex);
+        sprite.npcData = npc;
+        npcSprites[npc.id] = sprite;
+
+        const label = activeScene.add.text(npc.x, npc.y + 28, npc.name, {
+          fontSize: '12px',
+          color: '#ebcb8b',
+          backgroundColor: 'rgba(0,0,0,0.55)',
+          padding: { x: 4, y: 2 }
+        }).setOrigin(0.5);
+        npcLabels[npc.id] = label;
+      } else {
+        const sprite = npcSprites[npc.id];
+        sprite.setTexture(tex);
+        sprite.npcData = npc;
+
+        activeScene.tweens.add({
+          targets: sprite,
+          x: npc.x,
+          y: npc.y,
+          duration: 1000,
+          ease: 'Power1'
+        });
+        activeScene.tweens.add({
+          targets: npcLabels[npc.id],
+          x: npc.x,
+          y: npc.y + 28,
+          duration: 1000,
+          ease: 'Power1'
+        });
+        npcLabels[npc.id].setText(npc.name);
+      }
+    });
+  }
+
+  function update() {
+    if (!player) return;
+    const speed = 220;
+    player.setVelocity(0);
+
+    const dialogBox = document.getElementById('vw-dialog-box');
+    if (dialogBox && dialogBox.style.display === 'block') {
+      if (Phaser.Input.Keyboard.JustDown(escKey)) {
+        closeDialog();
+      }
+      return;
+    }
+
+    if (cursors.left.isDown || wasd.A.isDown) player.setVelocityX(-speed);
+    else if (cursors.right.isDown || wasd.D.isDown) player.setVelocityX(speed);
+
+    if (cursors.up.isDown || wasd.W.isDown) player.setVelocityY(-speed);
+    else if (cursors.down.isDown || wasd.S.isDown) player.setVelocityY(speed);
+
+    if (playerLabel) {
+      playerLabel.setPosition(player.x, player.y + 28);
+    }
+
+    if (Phaser.Input.Keyboard.JustDown(spaceKey)) {
+      openNearestNpcDialog();
+    }
+  }
+
+  function openNearestNpcDialog() {
+    let nearest = null;
+    let minDist = 90;
+
+    Object.values(npcSprites).forEach(sprite => {
+      const dist = Phaser.Math.Distance.Between(player.x, player.y, sprite.x, sprite.y);
+      if (dist < minDist) {
+        minDist = dist;
+        nearest = sprite.npcData;
+      }
+    });
+
+    if (nearest) {
+      selectedNpc = nearest;
+      document.getElementById('vw-dialog-title').innerText = `${nearest.name} - [${nearest.role}]`;
+      document.getElementById('vw-dialog-text').innerText =
+        `판매 물품: ${nearest.item} (${nearest.price} P)\n원하시는 행동을 선택하세요.`;
+      document.getElementById('vw-dialog-box').style.display = 'block';
+    }
+  }
+
+  async function sendAction(action) {
+    if (!selectedNpc || !apiBase) return;
+
+    if (action === 'buy' && userPoints < selectedNpc.price) {
+      document.getElementById('vw-dialog-text').innerText = '포인트가 부족합니다!';
+      return;
+    }
+
+    const res = await fetch(`${apiBase}/api/interact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        npc_id: selectedNpc.id,
+        action: action,
+        user_name: myPlayerName
+      })
+    });
+    const result = await res.json();
+
+    if (result.status === 'ok' && action === 'buy') {
+      userPoints -= selectedNpc.price;
+      document.getElementById('vw-user-points').innerText = userPoints;
+    }
+
+    document.getElementById('vw-dialog-text').innerText = result.message;
+  }
+
+  function closeDialog() {
+    const dialogBox = document.getElementById('vw-dialog-box');
+    if (dialogBox) dialogBox.style.display = 'none';
+    selectedNpc = null;
+  }
+
+  // 즉시 실행 및 전역 초기화 함수 등록
+  window.init_village_world = startVillageWorld;
+  startVillageWorld();
+})();
