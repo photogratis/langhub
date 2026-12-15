@@ -1,16 +1,39 @@
 (function () {
   let userPoints = 100;
+  let myPlayerId = null;
+  let myPlayerName = '모험가';
   let selectedNpc = null;
+
   let npcSprites = {};
   let npcLabels = {};
+  let otherPlayers = {}; // { id: { sprite, label } }
+
   let player = null;
   let playerLabel = null;
   let cursors = null;
   let wasd = null;
   let spaceKey = null;
   let escKey = null;
-  let pollTimer = null;
+
+  let socket = null;
   let gameInstance = null;
+  let activeScene = null;
+  let lastSentX = 0;
+  let lastSentY = 0;
+  let lastSendTime = 0;
+
+  // 기존 로그인 유저 이름 가져오기 시도
+  function detectUserName() {
+    try {
+      const savedUser = localStorage.getItem('user_name') || localStorage.getItem('username');
+      if (savedUser) return savedUser;
+      const headerName = document.querySelector('#user-display-name, .user-name');
+      if (headerName && headerName.textContent.trim()) {
+        return headerName.textContent.trim();
+      }
+    } catch (e) {}
+    return '';
+  }
 
   function loadPhaserAndInit() {
     if (window.Phaser) {
@@ -27,20 +50,19 @@
     const container = document.getElementById('vw-phaser-container');
     if (!container) return;
 
-    // 기존 인스턴스가 남아있다면 정리
     if (gameInstance) {
       gameInstance.destroy(true);
       gameInstance = null;
     }
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
+    if (socket) {
+      socket.close();
+      socket = null;
     }
 
     npcSprites = {};
     npcLabels = {};
+    otherPlayers = {};
 
-    // 버튼 이벤트 연결
     document.getElementById('vw-btn-talk').onclick = () => sendAction('talk');
     document.getElementById('vw-btn-buy').onclick = () => sendAction('buy');
     document.getElementById('vw-btn-takeover').onclick = () => sendAction('takeover');
@@ -68,12 +90,20 @@
   function preload() {
     const g = this.make.graphics({ x: 0, y: 0, add: false });
 
-    // 플레이어 (파란색)
+    // 내 캐릭터 (파란색)
     g.fillStyle(0x5e81ac, 1);
     g.fillCircle(18, 18, 18);
     g.lineStyle(3, 0xffffff, 1);
     g.strokeCircle(18, 18, 17);
     g.generateTexture('vw_player_tex', 36, 36);
+    g.clear();
+
+    // 다른 접속 유저 (보라색)
+    g.fillStyle(0xb48ead, 1);
+    g.fillCircle(18, 18, 18);
+    g.lineStyle(3, 0xeceff4, 1);
+    g.strokeCircle(18, 18, 17);
+    g.generateTexture('vw_other_player_tex', 36, 36);
     g.clear();
 
     // AI 주민 (주황색)
@@ -84,7 +114,7 @@
     g.generateTexture('vw_npc_tex', 36, 36);
     g.clear();
 
-    // 유저가 인수한 자리 (초록색)
+    // 유저가 인수한 직업 자리 (초록색)
     g.fillStyle(0xa3be8c, 1);
     g.fillCircle(18, 18, 18);
     g.lineStyle(3, 0xffffff, 1);
@@ -94,6 +124,8 @@
   }
 
   function create() {
+    activeScene = this;
+
     const bg = this.add.graphics();
     bg.fillStyle(0x2e3440, 1);
     bg.fillRect(0, 0, 960, 600);
@@ -115,11 +147,11 @@
     bg.fillStyle(0x88c0d0, 0.5);
     bg.fillCircle(480, 300, 38);
 
-    // 플레이어 생성
+    // 내 플레이어 생성
     player = this.physics.add.sprite(480, 480, 'vw_player_tex');
     player.setCollideWorldBounds(true);
 
-    playerLabel = this.add.text(480, 508, '나 (플레이어)', {
+    playerLabel = this.add.text(480, 508, '나 (접속 중...)', {
       fontSize: '13px',
       color: '#88c0d0',
       fontStyle: 'bold'
@@ -130,17 +162,138 @@
     spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
 
-    fetchResidents(this);
-    pollTimer = setInterval(() => {
-      if (!document.getElementById('vw-phaser-container')) {
-        clearInterval(pollTimer);
-        return;
-      }
-      fetchResidents(this);
-    }, 3000);
+    connectWebSocket();
   }
 
-  function update() {
+  function connectWebSocket() {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const userName = encodeURIComponent(detectUserName());
+    const wsUrl = `${protocol}//${window.location.host}/village_world/ws?name=${userName}`;
+
+    socket = new WebSocket(wsUrl);
+
+    socket.onmessage = (event) => {
+      if (!document.getElementById('vw-phaser-container')) {
+        socket.close();
+        return;
+      }
+
+      const data = JSON.parse(event.data);
+
+      if (data.type === 'welcome') {
+        myPlayerId = data.player_id;
+        myPlayerName = data.name;
+        if (playerLabel) {
+          playerLabel.setText(`${myPlayerName} (나)`);
+        }
+      } else if (data.type === 'state') {
+        syncPlayers(data.players);
+        syncResidents(data.residents);
+      }
+    };
+
+    socket.onclose = () => {
+      // 화면이 아직 열려있다면 2초 후 자동 재연결
+      if (document.getElementById('vw-phaser-container')) {
+        setTimeout(connectWebSocket, 2000);
+      }
+    };
+  }
+
+  function syncPlayers(players) {
+    if (!activeScene) return;
+
+    const countEl = document.getElementById('vw-online-count');
+    if (countEl) countEl.innerText = players.length;
+
+    const currentIds = new Set();
+
+    players.forEach(p => {
+      if (p.id === myPlayerId) return;
+      currentIds.add(p.id);
+
+      if (!otherPlayers[p.id]) {
+        const sprite = activeScene.add.sprite(p.x, p.y, 'vw_other_player_tex');
+        const label = activeScene.add.text(p.x, p.y + 28, p.name, {
+          fontSize: '12px',
+          color: '#d8dee9',
+          backgroundColor: 'rgba(67,76,94,0.85)',
+          padding: { x: 5, y: 2 }
+        }).setOrigin(0.5);
+
+        otherPlayers[p.id] = { sprite, label };
+      } else {
+        const target = otherPlayers[p.id];
+        activeScene.tweens.add({
+          targets: target.sprite,
+          x: p.x,
+          y: p.y,
+          duration: 120,
+          ease: 'Linear'
+        });
+        activeScene.tweens.add({
+          targets: target.label,
+          x: p.x,
+          y: p.y + 28,
+          duration: 120,
+          ease: 'Linear'
+        });
+      }
+    });
+
+    // 퇴장한 유저 제거
+    Object.keys(otherPlayers).forEach(id => {
+      if (!currentIds.has(id)) {
+        otherPlayers[id].sprite.destroy();
+        otherPlayers[id].label.destroy();
+        delete otherPlayers[id];
+      }
+    });
+  }
+
+  function syncResidents(residents) {
+    if (!activeScene) return;
+
+    residents.forEach(npc => {
+      const tex = npc.occupied_by_user ? 'vw_user_npc_tex' : 'vw_npc_tex';
+
+      if (!npcSprites[npc.id]) {
+        const sprite = activeScene.physics.add.sprite(npc.x, npc.y, tex);
+        sprite.npcData = npc;
+        npcSprites[npc.id] = sprite;
+
+        const label = activeScene.add.text(npc.x, npc.y + 28, npc.name, {
+          fontSize: '12px',
+          color: '#ebcb8b',
+          backgroundColor: 'rgba(0,0,0,0.55)',
+          padding: { x: 4, y: 2 }
+        }).setOrigin(0.5);
+        npcLabels[npc.id] = label;
+      } else {
+        const sprite = npcSprites[npc.id];
+        sprite.setTexture(tex);
+        sprite.npcData = npc;
+
+        activeScene.tweens.add({
+          targets: sprite,
+          x: npc.x,
+          y: npc.y,
+          duration: 1000,
+          ease: 'Power1'
+        });
+        activeScene.tweens.add({
+          targets: npcLabels[npc.id],
+          x: npc.x,
+          y: npc.y + 28,
+          duration: 1000,
+          ease: 'Power1'
+        });
+        npcLabels[npc.id].setText(npc.name);
+      }
+    });
+  }
+
+  function update(time) {
     if (!player) return;
     const speed = 220;
     player.setVelocity(0);
@@ -163,55 +316,26 @@
       playerLabel.setPosition(player.x, player.y + 28);
     }
 
+    // 위치가 변했을 때 초당 약 15회 간격으로 서버에 좌표 전송
+    if (
+      socket &&
+      socket.readyState === WebSocket.OPEN &&
+      time - lastSendTime > 65 &&
+      (Math.abs(player.x - lastSentX) > 1 || Math.abs(player.y - lastSentY) > 1)
+    ) {
+      lastSentX = Math.round(player.x);
+      lastSentY = Math.round(player.y);
+      lastSendTime = time;
+
+      socket.send(JSON.stringify({
+        type: 'move',
+        x: lastSentX,
+        y: lastSentY
+      }));
+    }
+
     if (Phaser.Input.Keyboard.JustDown(spaceKey)) {
       openNearestNpcDialog();
-    }
-  }
-
-  async function fetchResidents(scene) {
-    try {
-      const res = await fetch('/village_world/api/residents');
-      const data = await res.json();
-
-      data.residents.forEach(npc => {
-        const tex = npc.occupied_by_user ? 'vw_user_npc_tex' : 'vw_npc_tex';
-
-        if (!npcSprites[npc.id]) {
-          const sprite = scene.physics.add.sprite(npc.x, npc.y, tex);
-          sprite.npcData = npc;
-          npcSprites[npc.id] = sprite;
-
-          const label = scene.add.text(npc.x, npc.y + 28, npc.name, {
-            fontSize: '12px',
-            color: '#ebcb8b',
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            padding: { x: 4, y: 2 }
-          }).setOrigin(0.5);
-          npcLabels[npc.id] = label;
-        } else {
-          const sprite = npcSprites[npc.id];
-          sprite.setTexture(tex);
-          sprite.npcData = npc;
-
-          scene.tweens.add({
-            targets: sprite,
-            x: npc.x,
-            y: npc.y,
-            duration: 1200,
-            ease: 'Power1'
-          });
-          scene.tweens.add({
-            targets: npcLabels[npc.id],
-            x: npc.x,
-            y: npc.y + 28,
-            duration: 1200,
-            ease: 'Power1'
-          });
-          npcLabels[npc.id].setText(npc.name);
-        }
-      });
-    } catch (e) {
-      console.error('주민 데이터 로드 실패:', e);
     }
   }
 
@@ -250,7 +374,7 @@
       body: JSON.stringify({
         npc_id: selectedNpc.id,
         action: action,
-        user_name: '나(유저)'
+        user_name: myPlayerName
       })
     });
     const result = await res.json();
