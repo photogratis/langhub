@@ -85,66 +85,124 @@
   }
   #vw-dialog-box {
     position: absolute;
-    bottom: 14px;
+    bottom: 12px;
     left: 50%;
     transform: translateX(-50%);
-    width: 92%;
-    background: rgba(18, 22, 30, 0.96);
+    width: 94%;
+    max-width: 780px;
+    background: rgba(18, 22, 30, 0.97);
     border: 2px solid #88c0d0;
     border-radius: 10px;
-    padding: 16px 20px;
+    padding: 14px 16px;
     display: none;
     z-index: 30;
     color: #eceff4;
     user-select: text;
     -webkit-user-select: text;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  }
+  .vw-dialog-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
   }
   #vw-dialog-title {
     font-weight: bold;
     color: #88c0d0;
-    margin-bottom: 6px;
-    font-size: 16px;
+    font-size: 15px;
   }
   #vw-dialog-text {
-    font-size: 15px;
-    line-height: 1.5;
-    margin-bottom: 12px;
-    white-space: pre-line;
+    font-size: 13px;
+    line-height: 1.45;
+    margin-bottom: 8px;
+    color: #d8dee9;
+    background: #252b37;
+    padding: 7px 10px;
+    border-radius: 6px;
+  }
+  .vw-trade-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+    align-items: center;
+  }
+  .vw-trade-tab {
+    background: #2e3440;
+    color: #d8dee9;
+    border: 1px solid #4c566a;
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+  .vw-trade-tab.active {
+    background: #88c0d0;
+    color: #1a1d24;
+    border-color: #88c0d0;
+  }
+  .vw-trade-list {
+    max-height: 185px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+    padding-right: 2px;
+  }
+  .vw-trade-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    background: #272e3b;
+    border: 1px solid #3b4252;
+    border-radius: 7px;
+    padding: 7px 10px;
+    flex-wrap: wrap;
+  }
+  .vw-trade-row.has-qty {
+    border-color: #a3be8c;
+    background: #2c3832;
   }
   .vw-dialog-actions {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
     align-items: center;
+    border-top: 1px solid #3b4252;
+    padding-top: 8px;
   }
   .vw-qty-box {
     display: inline-flex;
     align-items: center;
-    background: #252b37;
+    background: #1e2430;
     border: 1px solid #4c566a;
     border-radius: 6px;
     padding: 2px 4px;
     gap: 3px;
   }
   .vw-qty-box input {
-    width: 44px;
+    width: 40px;
     text-align: center;
-    background: #1a1d24;
+    background: #14171d;
     color: #ebcb8b;
     border: 1px solid #3b4252;
     border-radius: 4px;
-    padding: 4px 2px;
-    font-size: 13px;
+    padding: 3px 2px;
+    font-size: 12px;
     font-weight: bold;
   }
   .vw-btn {
     background: #4c566a;
     color: #ffffff;
     border: none;
-    padding: 8px 13px;
+    padding: 7px 12px;
     border-radius: 6px;
     cursor: pointer;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: bold;
   }
   .vw-btn:hover { background: #5e81ac; }
@@ -153,7 +211,7 @@
   .vw-btn-primary:hover { background: #b5d19c; }
   .vw-btn-takeover { background: #d08770; color: #1a1d24; }
   .vw-btn-close { background: #bf616a; margin-left: auto; }
-  .vw-btn-sm { padding: 4px 8px; font-size: 11px; }
+  .vw-btn-sm { padding: 3px 7px; font-size: 11px; }
 
   .vw-modal-backdrop {
     position: absolute;
@@ -436,7 +494,7 @@
 
   <!-- 내 가방(인벤토리) 및 상태 창 -->
   <div id="vw-bag-modal" class="vw-modal-backdrop">
-    <div class="vw-modal-panel" style="width:720px;">
+    <div class="vw-modal-panel" style="width:740px;">
       <div class="vw-modal-header">
         <div>
           <strong style="font-size:16px; color:#a3be8c;">내 가방 (인벤토리) & 컨디션</strong>
@@ -461,6 +519,11 @@
       </div>
 
       <div id="vw-inv-grid" class="vw-inv-grid"></div>
+
+      <div id="vw-bag-batch-bar" style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; padding-top:10px; border-top:1px solid #3b4252; gap:8px; flex-wrap:wrap;">
+        <span style="font-size:12px; color:#94a3b8;">여러 아이템의 수량을 조절한 뒤 한 번에 일괄 판매할 수 있습니다.</span>
+        <button id="vw-btn-bag-batch-sell" class="vw-btn vw-btn-primary" type="button">선택 품목 일괄 판매 (0개 · +0 P)</button>
+      </div>
     </div>
   </div>
 
@@ -805,19 +868,26 @@
     </div>
   </div>
 
+  <!-- 다중 품목 장바구니 거래 대화창 -->
   <div id="vw-dialog-box">
-    <div id="vw-dialog-title">AI 주민</div>
+    <div class="vw-dialog-header">
+      <div id="vw-dialog-title">AI 주민</div>
+      <div style="font-size:12px; color:#ebcb8b; font-weight:bold;">보유 포인트: <span id="vw-dialog-points">100</span> P</div>
+    </div>
     <div id="vw-dialog-text">무엇을 도와드릴까요?</div>
+
+    <div class="vw-trade-tabs">
+      <button id="vw-trade-tab-buy" class="vw-trade-tab active" type="button">구매하기 (상점 품목)</button>
+      <button id="vw-trade-tab-sell" class="vw-trade-tab" type="button">판매하기 (내 가방)</button>
+      <button id="vw-btn-cart-clear" class="vw-btn vw-btn-sm" type="button" style="margin-left:auto;">수량 초기화</button>
+    </div>
+
+    <div id="vw-trade-list" class="vw-trade-list"></div>
+
     <div class="vw-dialog-actions">
       <button class="vw-btn" id="vw-btn-talk" type="button">대화하기</button>
-      <div class="vw-qty-box">
-        <button class="vw-btn vw-btn-sm" id="vw-buy-qty-minus" type="button">-</button>
-        <input id="vw-buy-qty-input" type="number" min="1" max="999" value="1" />
-        <button class="vw-btn vw-btn-sm" id="vw-buy-qty-plus" type="button">+</button>
-        <button class="vw-btn vw-btn-sm" id="vw-buy-qty-max" type="button">최대</button>
-      </div>
-      <button class="vw-btn vw-btn-primary" id="vw-btn-buy" type="button">거래하기 (구매)</button>
-      <button class="vw-btn vw-btn-takeover" id="vw-btn-takeover" type="button">이 직업 인수하기</button>
+      <button class="vw-btn vw-btn-primary" id="vw-btn-trade-exec" type="button">일괄 구매하기 (0개 · 0 P)</button>
+      <button class="vw-btn vw-btn-takeover" id="vw-btn-takeover" type="button">직업 인수</button>
       <button class="vw-btn vw-btn-close" id="vw-btn-close" type="button">닫기</button>
     </div>
   </div>

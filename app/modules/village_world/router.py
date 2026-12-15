@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, Response, FileResponse
 from pydantic import BaseModel
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List
 import os
 import re
 import base64
@@ -134,24 +134,130 @@ DEFAULT_MAP_OBJECTS = [
 
 DEFAULT_ITEMS = {
     "item_gukbap": {"item_id": "item_gukbap", "name": "따뜻한 국밥", "category": "food", "description": "든든하게 배를 채워주는 전통 한식입니다.", "base_price": 5, "hunger_restore": 35, "thirst_restore": 10, "stamina_restore": 10},
+    "item_kimbap": {"item_id": "item_kimbap", "name": "참치 김밥", "category": "food", "description": "간편하게 먹기 좋은 한 줄 김밥입니다.", "base_price": 3, "hunger_restore": 22, "thirst_restore": 0, "stamina_restore": 5},
     "item_americano": {"item_id": "item_americano", "name": "아이스 아메리카노", "category": "drink", "description": "시원하게 갈증을 날려주는 카페 인기 메뉴입니다.", "base_price": 4, "hunger_restore": 0, "thirst_restore": 30, "stamina_restore": 5},
     "item_kopi_joss": {"item_id": "item_kopi_joss", "name": "코피 조스 (Kopi Joss)", "category": "drink", "description": "족자카르타 명물 숯불 커피입니다.", "base_price": 6, "hunger_restore": 5, "thirst_restore": 35, "stamina_restore": 15},
+    "item_berry_juice": {"item_id": "item_berry_juice", "name": "산딸기 주스", "category": "drink", "description": "숲속 열매로 짠 새콤달콤한 주스입니다.", "base_price": 5, "hunger_restore": 5, "thirst_restore": 28, "stamina_restore": 10},
     "item_herb": {"item_id": "item_herb", "name": "숲의 회복 약초", "category": "material", "description": "동쪽 평화의 숲에서 채집한 신선한 약초입니다.", "base_price": 8, "hunger_restore": 5, "thirst_restore": 5, "stamina_restore": 25},
     "item_wooden_sword": {"item_id": "item_wooden_sword", "name": "수련용 목검", "category": "trade", "description": "대장간에서 만든 튼튼한 목검입니다.", "base_price": 10, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 0},
+    "item_wood_shield": {"item_id": "item_wood_shield", "name": "튼튼한 참나무 방패", "category": "trade", "description": "초보 모험가용 기본 방패입니다.", "base_price": 12, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 0},
     "item_iron_ore": {"item_id": "item_iron_ore", "name": "단단한 철광석", "category": "material", "description": "대장간 화로에서 제련할 수 있는 원석입니다.", "base_price": 20, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 0},
     "item_korean_note": {"item_id": "item_korean_note", "name": "오늘의 한국어 노트", "category": "trade", "description": "한국어 핵심 표현이 정리된 학습 노트입니다.", "base_price": 15, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 5},
+    "item_grammar_book": {"item_id": "item_grammar_book", "name": "한국어 문법 요약집", "category": "trade", "description": "자주 쓰는 연결어미와 문법을 담은 책자입니다.", "base_price": 18, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 5},
 }
 
+# 상인별로 2~4가지 품목(shop_items)을 동시에 판매합니다
 DEFAULT_NPCS = [
-    {"id": "npc_1", "map_id": "village_plaza", "name": "AI 대장장이 민수", "role": "무기 제작자", "x": 1020, "y": 730, "item_id": "item_wooden_sword", "item": "수련용 목검", "price": 10, "occupied_by_user": None, "dialogues": ["대장간 입구로 들어가면 작업실 내부도 구경할 수 있어요.", "포인트가 모이면 제 자리를 인수해 직접 운영해 보세요."]},
-    {"id": "npc_2", "map_id": "village_plaza", "name": "AI 상인 지영", "role": "식량 배급관", "x": 1380, "y": 750, "item_id": "item_gukbap", "item": "따뜻한 국밥", "price": 5, "occupied_by_user": None, "dialogues": ["국밥 한 그릇 드시면 배고픔이 35만큼 찹니다!", "광장 동쪽 끝으로 걸어가면 동쪽 평화의 숲으로 이어집니다."]},
-    {"id": "npc_3", "map_id": "village_plaza", "name": "AI 안내원 현우", "role": "한국어 튜터", "x": 1200, "y": 930, "item_id": "item_korean_note", "item": "오늘의 한국어 노트", "price": 15, "occupied_by_user": None, "dialogues": ["뒤쪽 학당 입구로 들어가면 조용한 교실이 나옵니다.", "다른 유저들과 한국어로 대화해 보세요."]},
-    {"id": "npc_4", "map_id": "east_forest", "name": "AI 숲지기 수진", "role": "약초 채집가", "x": 950, "y": 760, "item_id": "item_herb", "item": "숲의 회복 약초", "price": 8, "occupied_by_user": None, "dialogues": ["여기는 마을 동쪽 끝과 연결된 평화의 숲입니다.", "약초를 먹으면 체력이 회복됩니다."]},
-    {"id": "npc_5", "map_id": "indoor_smithy", "name": "AI 견습생 철수", "role": "화로 관리자", "x": 600, "y": 420, "item_id": "item_iron_ore", "item": "단단한 철광석", "price": 20, "occupied_by_user": None, "dialogues": ["대장간 내부에 오신 것을 환영합니다! 입구 쪽 파란 원으로 가면 광장으로 나갑니다."]},
-    {"id": "npc_6", "map_id": "indoor_academy", "name": "AI 선생님 은지", "role": "한국어 강사", "x": 600, "y": 400, "item_id": "item_americano", "item": "아이스 아메리카노", "price": 4, "occupied_by_user": None, "dialogues": ["공부하면서 시원한 아이스 아메리카노 한 잔 하세요!"]},
+    {
+        "id": "npc_1",
+        "map_id": "village_plaza",
+        "name": "AI 대장장이 민수",
+        "role": "무기 · 방어구 상인",
+        "x": 1020,
+        "y": 730,
+        "item_id": "item_wooden_sword",
+        "item": "수련용 목검",
+        "price": 10,
+        "shop_items": [
+            {"item_id": "item_wooden_sword", "name": "수련용 목검", "price": 10},
+            {"item_id": "item_wood_shield", "name": "튼튼한 참나무 방패", "price": 12},
+            {"item_id": "item_iron_ore", "name": "단단한 철광석", "price": 20},
+        ],
+        "occupied_by_user": None,
+        "dialogues": ["무기와 방패, 철광석까지 여러 개를 한 번에 골라 담아 보세요!", "포인트가 모이면 제 자리를 인수해 직접 운영할 수도 있습니다."],
+    },
+    {
+        "id": "npc_2",
+        "map_id": "village_plaza",
+        "name": "AI 상인 지영",
+        "role": "식량 · 카페 상인",
+        "x": 1380,
+        "y": 750,
+        "item_id": "item_gukbap",
+        "item": "따뜻한 국밥",
+        "price": 5,
+        "shop_items": [
+            {"item_id": "item_gukbap", "name": "따뜻한 국밥", "price": 5},
+            {"item_id": "item_kimbap", "name": "참치 김밥", "price": 3},
+            {"item_id": "item_americano", "name": "아이스 아메리카노", "price": 4},
+            {"item_id": "item_kopi_joss", "name": "코피 조스 (Kopi Joss)", "price": 6},
+        ],
+        "occupied_by_user": None,
+        "dialogues": ["국밥과 김밥, 시원한 아메리카노와 코피 조스를 한 번에 담아 가세요!", "가방에 있는 물건도 한꺼번에 팔 수 있습니다."],
+    },
+    {
+        "id": "npc_3",
+        "map_id": "village_plaza",
+        "name": "AI 안내원 현우",
+        "role": "학당 서점 · 튜터",
+        "x": 1200,
+        "y": 930,
+        "item_id": "item_korean_note",
+        "item": "오늘의 한국어 노트",
+        "price": 15,
+        "shop_items": [
+            {"item_id": "item_korean_note", "name": "오늘의 한국어 노트", "price": 15},
+            {"item_id": "item_grammar_book", "name": "한국어 문법 요약집", "price": 18},
+            {"item_id": "item_americano", "name": "아이스 아메리카노", "price": 4},
+        ],
+        "occupied_by_user": None,
+        "dialogues": ["한국어 학습 노트와 문법 요약집, 음료까지 한 번에 준비하세요!", "뒤쪽 학당 입구로 들어가면 조용한 교실이 나옵니다."],
+    },
+    {
+        "id": "npc_4",
+        "map_id": "east_forest",
+        "name": "AI 숲지기 수진",
+        "role": "약초 · 채집 상인",
+        "x": 950,
+        "y": 760,
+        "item_id": "item_herb",
+        "item": "숲의 회복 약초",
+        "price": 8,
+        "shop_items": [
+            {"item_id": "item_herb", "name": "숲의 회복 약초", "price": 8},
+            {"item_id": "item_berry_juice", "name": "산딸기 주스", "price": 5},
+            {"item_id": "item_iron_ore", "name": "단단한 철광석", "price": 20},
+        ],
+        "occupied_by_user": None,
+        "dialogues": ["숲에서 갓 딴 약초와 산딸기 주스를 여러 개 챙겨 두세요!"],
+    },
+    {
+        "id": "npc_5",
+        "map_id": "indoor_smithy",
+        "name": "AI 견습생 철수",
+        "role": "화로 자재 상인",
+        "x": 600,
+        "y": 420,
+        "item_id": "item_iron_ore",
+        "item": "단단한 철광석",
+        "price": 20,
+        "shop_items": [
+            {"item_id": "item_iron_ore", "name": "단단한 철광석", "price": 20},
+            {"item_id": "item_wooden_sword", "name": "수련용 목검", "price": 10},
+        ],
+        "occupied_by_user": None,
+        "dialogues": ["대장간 작업실에 오신 것을 환영합니다! 철광석과 수련용 목검을 취급합니다."],
+    },
+    {
+        "id": "npc_6",
+        "map_id": "indoor_academy",
+        "name": "AI 선생님 은지",
+        "role": "학당 매점 · 강사",
+        "x": 600,
+        "y": 400,
+        "item_id": "item_americano",
+        "item": "아이스 아메리카노",
+        "price": 4,
+        "shop_items": [
+            {"item_id": "item_americano", "name": "아이스 아메리카노", "price": 4},
+            {"item_id": "item_kimbap", "name": "참치 김밥", "price": 3},
+            {"item_id": "item_korean_note", "name": "오늘의 한국어 노트", "price": 15},
+        ],
+        "occupied_by_user": None,
+        "dialogues": ["공부하면서 시원한 음료와 김밥, 학습 노트를 한꺼번에 챙겨 보세요!"],
+    },
 ]
 
-# 자주 읽는 맵/사물/아이템 카탈로그 메모리 캐시 (5분 유지, 관리자 수정 시 즉시 갱신)
 WORLD_CACHE = {
     "loaded": False,
     "maps": dict(DEFAULT_MAPS),
@@ -163,10 +269,7 @@ WORLD_CACHE = {
     "last_db_sync": 0.0,
 }
 
-# 유저별 지갑 & 인벤토리 고속 메모리 캐시 (DB 왕복 없이 즉시 응답용)
-# 구조: { user_key: { "wallet": {...}, "inv": { item_id: qty }, "loaded_at": float } }
 USER_STATE_CACHE: dict[str, dict] = {}
-
 ACTIVE_PLAYERS: dict[str, dict] = {}
 LAST_NPC_MOVE = 0.0
 
@@ -200,7 +303,8 @@ def ensure_world_loaded(force: bool = False):
 
         items_res = SUPABASE_CLIENT.table("game_items").select("*").execute()
         if items_res.data:
-            WORLD_CACHE["items"] = {it["item_id"]: it for it in items_res.data}
+            for it in items_res.data:
+                WORLD_CACHE["items"][it["item_id"]] = it
 
         npcs_res = SUPABASE_CLIENT.table("game_npcs").select("*").execute()
         if npcs_res.data:
@@ -209,6 +313,12 @@ def ensure_world_loaded(force: bool = False):
                     WORLD_CACHE["npcs"][n["id"]]["occupied_by_user"] = n.get("occupied_by_user")
                     WORLD_CACHE["npcs"][n["id"]]["name"] = n.get("name")
                 else:
+                    if not n.get("shop_items"):
+                        n["shop_items"] = [{
+                            "item_id": n.get("item_id") or "item_gukbap",
+                            "name": n.get("item") or "상품",
+                            "price": n.get("price") or 10
+                        }]
                     WORLD_CACHE["npcs"][n["id"]] = n
     except Exception:
         pass
@@ -277,8 +387,8 @@ def get_user_state_fast(user_key: str, display_name: str, force_db: bool = False
     return state_entry
 
 
-def persist_wallet_and_item_to_db(user_key: str, wallet_snapshot: dict, item_id: Optional[str], final_qty: int):
-    """백그라운드에서 DB에 최소 쿼리만 실행하여 클라이언트 대기 시간을 0으로 만듭니다."""
+def persist_wallet_and_items_batch(user_key: str, wallet_snapshot: dict, changed_items: dict[str, int]):
+    """백그라운드에서 지갑과 변경된 여러 아이템 수량을 한꺼번에 DB에 반영합니다."""
     if not SUPABASE_CLIENT:
         return
     try:
@@ -291,16 +401,28 @@ def persist_wallet_and_item_to_db(user_key: str, wallet_snapshot: dict, item_id:
             "stamina": wallet_snapshot["stamina"],
         }).execute()
 
-        if item_id:
+        to_upsert = []
+        to_delete_ids = []
+        for item_id, final_qty in changed_items.items():
             if final_qty <= 0:
-                SUPABASE_CLIENT.table("game_user_inventories").delete().eq("user_key", user_key).eq("item_id", item_id).execute()
+                to_delete_ids.append(item_id)
             else:
-                SUPABASE_CLIENT.table("game_user_inventories").upsert(
-                    {"user_key": user_key, "item_id": item_id, "quantity": final_qty},
-                    on_conflict="user_key,item_id"
-                ).execute()
+                to_upsert.append({"user_key": user_key, "item_id": item_id, "quantity": final_qty})
+
+        if to_delete_ids:
+            SUPABASE_CLIENT.table("game_user_inventories").delete().eq("user_key", user_key).in_("item_id", to_delete_ids).execute()
+        if to_upsert:
+            SUPABASE_CLIENT.table("game_user_inventories").upsert(
+                to_upsert,
+                on_conflict="user_key,item_id"
+            ).execute()
     except Exception:
         pass
+
+
+class CartItem(BaseModel):
+    item_id: str
+    quantity: int
 
 
 class SyncRequest(BaseModel):
@@ -316,8 +438,9 @@ class SyncRequest(BaseModel):
 
 class InteractRequest(BaseModel):
     npc_id: str
-    action: str
+    action: str  # 'talk', 'buy', 'buy_cart', 'sell_cart', 'takeover'
     quantity: int = 1
+    cart: Optional[List[CartItem]] = None
     user_key: str = "guest"
     user_name: str = "모험가"
 
@@ -328,6 +451,12 @@ class InventoryActionRequest(BaseModel):
     item_id: str
     action: str  # 'use' 또는 'sell'
     quantity: int = 1
+
+
+class InventoryBatchSellRequest(BaseModel):
+    user_key: str
+    user_name: str = "모험가"
+    cart: List[CartItem]
 
 
 class ItemSaveRequest(BaseModel):
@@ -484,8 +613,8 @@ async def handle_inventory_action(req: InventoryActionRequest, background_tasks:
             inv[req.item_id] = next_qty
 
         background_tasks.add_task(
-            persist_wallet_and_item_to_db,
-            wallet["user_key"], dict(wallet), req.item_id, next_qty
+            persist_wallet_and_items_batch,
+            wallet["user_key"], dict(wallet), {req.item_id: next_qty}
         )
 
         effects = []
@@ -511,8 +640,8 @@ async def handle_inventory_action(req: InventoryActionRequest, background_tasks:
             inv[req.item_id] = next_qty
 
         background_tasks.add_task(
-            persist_wallet_and_item_to_db,
-            wallet["user_key"], dict(wallet), req.item_id, next_qty
+            persist_wallet_and_items_batch,
+            wallet["user_key"], dict(wallet), {req.item_id: next_qty}
         )
 
         return {
@@ -523,6 +652,58 @@ async def handle_inventory_action(req: InventoryActionRequest, background_tasks:
         }
 
     return {"status": "error", "message": "알 수 없는 행동입니다."}
+
+
+@router.post("/api/inventory/batch_sell")
+async def handle_inventory_batch_sell(req: InventoryBatchSellRequest, background_tasks: BackgroundTasks):
+    ensure_world_loaded()
+    st = get_user_state_fast(req.user_key, req.user_name)
+    wallet = st["wallet"]
+    inv = st["inv"]
+
+    valid_lines = []
+    for entry in (req.cart or []):
+        q = int(entry.quantity or 0)
+        if q <= 0:
+            continue
+        cur_qty = inv.get(entry.item_id, 0)
+        if cur_qty < q:
+            meta = WORLD_CACHE["items"].get(entry.item_id, {"name": entry.item_id})
+            return {"status": "error", "message": f"'{meta['name']}' 보유 수량이 부족합니다. (보유: {cur_qty}개)"}
+        valid_lines.append((entry.item_id, q))
+
+    if not valid_lines:
+        return {"status": "error", "message": "판매할 수량을 1개 이상 선택해 주세요."}
+
+    total_gain = 0
+    total_count = 0
+    changed_items: dict[str, int] = {}
+
+    for item_id, q in valid_lines:
+        meta = WORLD_CACHE["items"].get(item_id, {"base_price": 10})
+        unit_sell = max(1, int(round(meta.get("base_price", 10) * 0.7)))
+        total_gain += unit_sell * q
+        total_count += q
+        next_qty = inv.get(item_id, 0) - q
+        if next_qty <= 0:
+            inv.pop(item_id, None)
+            changed_items[item_id] = 0
+        else:
+            inv[item_id] = next_qty
+            changed_items[item_id] = next_qty
+
+    wallet["points"] = max(0, wallet["points"] + total_gain)
+    background_tasks.add_task(
+        persist_wallet_and_items_batch,
+        wallet["user_key"], dict(wallet), changed_items
+    )
+
+    return {
+        "status": "ok",
+        "message": f"총 {len(valid_lines)}종 ({total_count}개)을 일괄 판매해 +{total_gain} P를 받았습니다!",
+        "wallet": wallet,
+        "inventory": format_inventory_list(inv),
+    }
 
 
 @router.get("/api/admin/world")
@@ -857,14 +1038,40 @@ async def interact_with_resident(req: InteractRequest, background_tasks: Backgro
         msg = random.choice(dialogues)
         return {"status": "ok", "message": f"[{npc['name']}] {msg}"}
 
-    if req.action == "buy":
+    if req.action in ("buy_cart", "buy"):
         st = get_user_state_fast(req.user_key, req.user_name)
         wallet = st["wallet"]
         inv = st["inv"]
 
-        qty = max(1, min(999, int(req.quantity or 1)))
-        unit_price = npc.get("price", 10)
-        total_cost = unit_price * qty
+        shop_catalog = {
+            s["item_id"]: s for s in (npc.get("shop_items") or [
+                {"item_id": npc.get("item_id") or "item_gukbap", "name": npc.get("item") or "상품", "price": npc.get("price", 10)}
+            ])
+        }
+
+        raw_cart = req.cart or []
+        if not raw_cart and req.action == "buy":
+            default_id = npc.get("item_id") or "item_gukbap"
+            raw_cart = [CartItem(item_id=default_id, quantity=max(1, int(req.quantity or 1)))]
+
+        valid_lines = []
+        total_cost = 0
+        total_qty = 0
+
+        for entry in raw_cart:
+            q = int(entry.quantity or 0)
+            if q <= 0:
+                continue
+            shop_item = shop_catalog.get(entry.item_id)
+            if not shop_item:
+                return {"status": "error", "message": f"이 상인은 해당 상품({entry.item_id})을 판매하지 않습니다."}
+            unit_price = int(shop_item.get("price", 10))
+            total_cost += unit_price * q
+            total_qty += q
+            valid_lines.append((entry.item_id, shop_item["name"], q))
+
+        if not valid_lines:
+            return {"status": "error", "message": "구매할 품목의 수량을 1개 이상 선택해 주세요."}
 
         if wallet["points"] < total_cost:
             return {
@@ -872,19 +1079,73 @@ async def interact_with_resident(req: InteractRequest, background_tasks: Backgro
                 "message": f"포인트가 부족합니다! (보유: {wallet['points']} P / 필요: {total_cost} P)"
             }
 
-        item_id = npc.get("item_id") or "item_gukbap"
         wallet["points"] -= total_cost
-        next_qty = inv.get(item_id, 0) + qty
-        inv[item_id] = next_qty
+        changed_items: dict[str, int] = {}
+        for item_id, _, q in valid_lines:
+            next_qty = inv.get(item_id, 0) + q
+            inv[item_id] = next_qty
+            changed_items[item_id] = next_qty
 
         background_tasks.add_task(
-            persist_wallet_and_item_to_db,
-            wallet["user_key"], dict(wallet), item_id, next_qty
+            persist_wallet_and_items_batch,
+            wallet["user_key"], dict(wallet), changed_items
+        )
+
+        summary_str = ", ".join([f"{name} {q}개" for _, name, q in valid_lines])
+        return {
+            "status": "ok",
+            "message": f"[{npc['name']}] {summary_str} (총 {total_cost} P) 구매 완료!",
+            "wallet": wallet,
+            "inventory": format_inventory_list(inv),
+        }
+
+    if req.action == "sell_cart":
+        st = get_user_state_fast(req.user_key, req.user_name)
+        wallet = st["wallet"]
+        inv = st["inv"]
+
+        valid_lines = []
+        for entry in (req.cart or []):
+            q = int(entry.quantity or 0)
+            if q <= 0:
+                continue
+            cur_qty = inv.get(entry.item_id, 0)
+            if cur_qty < q:
+                meta = WORLD_CACHE["items"].get(entry.item_id, {"name": entry.item_id})
+                return {"status": "error", "message": f"'{meta['name']}' 보유 수량이 부족합니다. (보유: {cur_qty}개)"}
+            valid_lines.append((entry.item_id, q))
+
+        if not valid_lines:
+            return {"status": "error", "message": "판매할 수량을 1개 이상 선택해 주세요."}
+
+        total_gain = 0
+        total_qty = 0
+        changed_items: dict[str, int] = {}
+        names_summary = []
+
+        for item_id, q in valid_lines:
+            meta = WORLD_CACHE["items"].get(item_id, {"name": item_id, "base_price": 10})
+            unit_sell = max(1, int(round(meta.get("base_price", 10) * 0.7)))
+            total_gain += unit_sell * q
+            total_qty += q
+            names_summary.append(f"{meta['name']} {q}개")
+            next_qty = inv.get(item_id, 0) - q
+            if next_qty <= 0:
+                inv.pop(item_id, None)
+                changed_items[item_id] = 0
+            else:
+                inv[item_id] = next_qty
+                changed_items[item_id] = next_qty
+
+        wallet["points"] = max(0, wallet["points"] + total_gain)
+        background_tasks.add_task(
+            persist_wallet_and_items_batch,
+            wallet["user_key"], dict(wallet), changed_items
         )
 
         return {
             "status": "ok",
-            "message": f"[{npc['name']}] '{npc['item']}' {qty}개를 {total_cost} P에 구매해 가방에 넣었습니다!",
+            "message": f"[{npc['name']}] {', '.join(names_summary)} 판매 완료! (+{total_gain} P)",
             "wallet": wallet,
             "inventory": format_inventory_list(inv),
         }
