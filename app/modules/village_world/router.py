@@ -2,68 +2,141 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from pathlib import Path
+import os
 import random
 import time
+import math
 
 router = APIRouter(prefix="/village_world", tags=["village_world"])
 
 UI_DIR = Path(__file__).parent / "ui"
 
-AI_RESIDENTS = [
-    {
-        "id": "npc_1",
-        "name": "AI 대장장이 민수",
-        "role": "무기 제작자 (유저 대체 가능)",
-        "x": 1020,
-        "y": 720,
-        "item": "수련용 목검",
-        "price": 10,
-        "occupied_by_user": None,
-        "dialogues": [
-            "어서 오세요! 2.5D 광장이 넓어져서 대장간을 차리기에 딱 좋습니다.",
-            "포인트가 모이면 제 자리를 인수해서 직접 무기를 만들어 파실 수 있어요."
-        ]
+# Supabase 클라이언트 초기화 (기존 환경변수 사용)
+SUPABASE_CLIENT = None
+try:
+    from supabase import create_client
+    sb_url = os.getenv("SUPABASE_URL", "")
+    sb_key = os.getenv("SUPABASE_KEY", "") or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    if sb_url and sb_key:
+        SUPABASE_CLIENT = create_client(sb_url, sb_key)
+except Exception:
+    SUPABASE_CLIENT = None
+
+# DB 미연결 시에도 100% 동작하는 기본 월드 캐시
+DEFAULT_MAPS = {
+    "village_plaza": {
+        "map_id": "village_plaza",
+        "name": "중앙 마을 광장",
+        "theme": "plaza",
+        "width": 2400,
+        "height": 1600,
+        "spawn_x": 1200,
+        "spawn_y": 850,
+        "is_pass_through_all": False,
     },
-    {
-        "id": "npc_2",
-        "name": "AI 상인 지영",
-        "role": "식량 배급관",
-        "x": 1380,
-        "y": 750,
-        "item": "따뜻한 국밥",
-        "price": 5,
-        "occupied_by_user": None,
-        "dialogues": [
-            "광장 동쪽 상점가에 오신 걸 환영합니다! 든든하게 드시고 탐험하세요.",
-            "마을에 사람이 늘어나면 거래소가 훨씬 활기차질 거예요."
-        ]
+    "east_forest": {
+        "map_id": "east_forest",
+        "name": "동쪽 평화의 숲",
+        "theme": "forest",
+        "width": 2400,
+        "height": 1600,
+        "spawn_x": 200,
+        "spawn_y": 800,
+        "is_pass_through_all": False,
     },
-    {
-        "id": "npc_3",
-        "name": "AI 안내원 현우",
-        "role": "한국어 튜터",
-        "x": 1200,
-        "y": 930,
-        "item": "오늘의 한국어 표현 노트",
-        "price": 15,
-        "occupied_by_user": None,
-        "dialogues": [
-            "중앙 분수대 남쪽 광장입니다! 다른 유저들과 한국어로 인사해 보세요.",
-            "학습 도구에서 얻은 포인트를 이곳 마을에서 사용할 수 있습니다."
-        ]
-    }
+    "indoor_smithy": {
+        "map_id": "indoor_smithy",
+        "name": "대장간 작업실",
+        "theme": "indoor_smithy",
+        "width": 1200,
+        "height": 900,
+        "spawn_x": 600,
+        "spawn_y": 740,
+        "is_pass_through_all": True,
+    },
+    "indoor_academy": {
+        "map_id": "indoor_academy",
+        "name": "한국어 학당 교실",
+        "theme": "indoor_academy",
+        "width": 1200,
+        "height": 900,
+        "spawn_x": 600,
+        "spawn_y": 740,
+        "is_pass_through_all": True,
+    },
+}
+
+DEFAULT_PORTALS = [
+    {"id": 1, "from_map_id": "village_plaza", "portal_type": "edge_east", "label": "동쪽 평화의 숲으로", "x": 2360, "y": 800, "radius": 800, "to_map_id": "east_forest", "target_x": 120, "target_y": 800},
+    {"id": 2, "from_map_id": "east_forest", "portal_type": "edge_west", "label": "중앙 마을 광장으로", "x": 40, "y": 800, "radius": 800, "to_map_id": "village_plaza", "target_x": 2280, "target_y": 800},
+    {"id": 3, "from_map_id": "village_plaza", "portal_type": "portal", "label": "대장간 입구", "x": 960, "y": 715, "radius": 65, "to_map_id": "indoor_smithy", "target_x": 600, "target_y": 720},
+    {"id": 4, "from_map_id": "indoor_smithy", "portal_type": "portal", "label": "광장으로 나가기", "x": 600, "y": 810, "radius": 70, "to_map_id": "village_plaza", "target_x": 960, "target_y": 770},
+    {"id": 5, "from_map_id": "village_plaza", "portal_type": "portal", "label": "한국어 학당 입구", "x": 1200, "y": 1085, "radius": 65, "to_map_id": "indoor_academy", "target_x": 600, "target_y": 720},
+    {"id": 6, "from_map_id": "indoor_academy", "portal_type": "portal", "label": "광장으로 나가기", "x": 600, "y": 810, "radius": 70, "to_map_id": "village_plaza", "target_x": 1200, "target_y": 1140},
 ]
+
+DEFAULT_NPCS = [
+    {"id": "npc_1", "map_id": "village_plaza", "name": "AI 대장장이 민수", "role": "무기 제작자", "x": 1020, "y": 730, "item": "수련용 목검", "price": 10, "occupied_by_user": None, "dialogues": ["대장간 입구로 들어가면 작업실 내부도 구경할 수 있어요.", "포인트가 모이면 제 자리를 인수해 직접 운영해 보세요."]},
+    {"id": "npc_2", "map_id": "village_plaza", "name": "AI 상인 지영", "role": "식량 배급관", "x": 1380, "y": 750, "item": "따뜻한 국밥", "price": 5, "occupied_by_user": None, "dialogues": ["광장 동쪽 끝으로 걸어가면 동쪽 평화의 숲으로 이어집니다!", "오늘도 좋은 하루 보내세요."]},
+    {"id": "npc_3", "map_id": "village_plaza", "name": "AI 안내원 현우", "role": "한국어 튜터", "x": 1200, "y": 930, "item": "오늘의 한국어 노트", "price": 15, "occupied_by_user": None, "dialogues": ["뒤쪽 학당 입구로 들어가면 조용한 교실이 나옵니다.", "다른 유저들과 한국어로 대화해 보세요."]},
+    {"id": "npc_4", "map_id": "east_forest", "name": "AI 숲지기 수진", "role": "약초 채집가", "x": 950, "y": 760, "item": "숲의 회복 약초", "price": 8, "occupied_by_user": None, "dialogues": ["여기는 마을 동쪽 끝과 연결된 평화의 숲입니다.", "조용히 산책하며 한국어 단어를 외우기 좋죠."]},
+    {"id": "npc_5", "map_id": "indoor_smithy", "name": "AI 견습생 철수", "role": "화로 관리자", "x": 600, "y": 420, "item": "단단한 철광석", "price": 20, "occupied_by_user": None, "dialogues": ["대장간 내부에 오신 것을 환영합니다! 입구 쪽 파란 원으로 가면 광장으로 나갑니다."]},
+    {"id": "npc_6", "map_id": "indoor_academy", "name": "AI 선생님 은지", "role": "한국어 강사", "x": 600, "y": 400, "item": "한국어 회화 비법서", "price": 25, "occupied_by_user": None, "dialogues": ["학당 교실에 오신 걸 환영해요! 자리에 앉아 함께 공부해 봅시다."]},
+]
+
+WORLD_CACHE = {
+    "loaded": False,
+    "maps": dict(DEFAULT_MAPS),
+    "portals": list(DEFAULT_PORTALS),
+    "npcs": {n["id"]: dict(n) for n in DEFAULT_NPCS},
+    "last_db_sync": 0.0,
+}
 
 ACTIVE_PLAYERS: dict[str, dict] = {}
 LAST_NPC_MOVE = 0.0
 
 
+def ensure_world_loaded():
+    now = time.time()
+    if WORLD_CACHE["loaded"] and (now - WORLD_CACHE["last_db_sync"] < 30.0):
+        return
+    WORLD_CACHE["loaded"] = True
+    WORLD_CACHE["last_db_sync"] = now
+
+    if not SUPABASE_CLIENT:
+        return
+
+    try:
+        maps_res = SUPABASE_CLIENT.table("game_maps").select("*").execute()
+        if maps_res.data:
+            WORLD_CACHE["maps"] = {m["map_id"]: m for m in maps_res.data}
+
+        portals_res = SUPABASE_CLIENT.table("game_portals").select("*").execute()
+        if portals_res.data:
+            WORLD_CACHE["portals"] = portals_res.data
+
+        npcs_res = SUPABASE_CLIENT.table("game_npcs").select("*").execute()
+        if npcs_res.data:
+            for n in npcs_res.data:
+                if n["id"] in WORLD_CACHE["npcs"]:
+                    # 현재 이동 중인 좌표는 유지하고 DB 변경분(인수자 등) 반영
+                    WORLD_CACHE["npcs"][n["id"]]["occupied_by_user"] = n.get("occupied_by_user")
+                    WORLD_CACHE["npcs"][n["id"]]["name"] = n.get("name")
+                else:
+                    WORLD_CACHE["npcs"][n["id"]] = n
+    except Exception:
+        pass
+
+
 class SyncRequest(BaseModel):
     player_id: str
     name: str
-    avatar_id: str = "knight"
+    avatar_id: str = "knight_m"
+    map_id: str = "village_plaza"
     x: float
     y: float
+    is_moving: bool = False
+    view_radius: float = 850.0  # 화면 시야 반경 (이 범위 밖의 캐릭터는 계산/전송 제외)
 
 
 class InteractRequest(BaseModel):
@@ -94,55 +167,100 @@ async def get_village_ui_script(filename: str):
     )
 
 
+@router.get("/api/map/{map_id}")
+async def get_map_info(map_id: str):
+    ensure_world_loaded()
+    map_data = WORLD_CACHE["maps"].get(map_id) or WORLD_CACHE["maps"].get("village_plaza")
+    portals = [p for p in WORLD_CACHE["portals"] if p["from_map_id"] == map_data["map_id"]]
+    return {
+        "map": map_data,
+        "portals": portals,
+    }
+
+
 @router.post("/api/sync")
 async def sync_world(req: SyncRequest):
     global LAST_NPC_MOVE
+    ensure_world_loaded()
     now = time.time()
 
+    # 1. 내 위치 및 현재 맵 갱신
     ACTIVE_PLAYERS[req.player_id] = {
         "name": req.name,
         "avatar_id": req.avatar_id,
+        "map_id": req.map_id,
         "x": req.x,
         "y": req.y,
+        "is_moving": req.is_moving,
         "last_seen": now,
     }
 
+    # 2. 접속 종료 유저 정리 (5초 무응답)
     expired = [pid for pid, info in ACTIVE_PLAYERS.items() if now - info["last_seen"] > 5.0]
     for pid in expired:
         del ACTIVE_PLAYERS[pid]
 
+    # 3. 3초마다 AI 주민 이동 (맵 경계 안에서만 산책)
     if now - LAST_NPC_MOVE > 3.0:
         LAST_NPC_MOVE = now
-        for npc in AI_RESIDENTS:
-            if not npc["occupied_by_user"]:
-                npc["x"] = max(300, min(2100, npc["x"] + random.randint(-30, 30)))
-                npc["y"] = max(250, min(1350, npc["y"] + random.randint(-30, 30)))
+        for npc in WORLD_CACHE["npcs"].values():
+            if not npc.get("occupied_by_user"):
+                m_info = WORLD_CACHE["maps"].get(npc["map_id"], {"width": 2400, "height": 1600})
+                max_x = max(250, m_info["width"] - 250)
+                max_y = max(220, m_info["height"] - 220)
+                npc["x"] = max(200, min(max_x, npc["x"] + random.randint(-28, 28)))
+                npc["y"] = max(200, min(max_y, npc["y"] + random.randint(-28, 28)))
 
-    players_list = [
-        {
-            "id": pid,
-            "name": info["name"],
-            "avatar_id": info.get("avatar_id", "knight"),
-            "x": info["x"],
-            "y": info["y"]
-        }
-        for pid, info in ACTIVE_PLAYERS.items()
-    ]
+    # 4. 최적화: 같은 맵에 있으면서 내 화면 시야 반경(view_radius) 안에 있는 캐릭터만 필터링
+    max_dist_sq = req.view_radius * req.view_radius
+    same_map_count = 0
+    visible_players = []
+
+    for pid, info in ACTIVE_PLAYERS.items():
+        if info["map_id"] != req.map_id:
+            continue
+        same_map_count += 1
+        if pid == req.player_id:
+            continue
+        dx = info["x"] - req.x
+        dy = info["y"] - req.y
+        if (dx * dx + dy * dy) <= max_dist_sq:
+            visible_players.append({
+                "id": pid,
+                "name": info["name"],
+                "avatar_id": info["avatar_id"],
+                "x": info["x"],
+                "y": info["y"],
+                "is_moving": info["is_moving"],
+            })
+
+    visible_npcs = []
+    for npc in WORLD_CACHE["npcs"].values():
+        if npc["map_id"] != req.map_id:
+            continue
+        dx = npc["x"] - req.x
+        dy = npc["y"] - req.y
+        if (dx * dx + dy * dy) <= max_dist_sq:
+            visible_npcs.append(npc)
 
     return {
-        "players": players_list,
-        "residents": AI_RESIDENTS,
+        "total_online": len(ACTIVE_PLAYERS),
+        "map_online": same_map_count,
+        "players": visible_players,
+        "residents": visible_npcs,
     }
 
 
 @router.post("/api/interact")
 async def interact_with_resident(req: InteractRequest):
-    npc = next((n for n in AI_RESIDENTS if n["id"] == req.npc_id), None)
+    ensure_world_loaded()
+    npc = WORLD_CACHE["npcs"].get(req.npc_id)
     if not npc:
         return {"status": "error", "message": "주민을 찾을 수 없습니다."}
 
     if req.action == "talk":
-        msg = random.choice(npc["dialogues"])
+        dialogues = npc.get("dialogues") or ["안녕하세요!"]
+        msg = random.choice(dialogues)
         return {"status": "ok", "message": f"[{npc['name']}] {msg}"}
 
     if req.action == "buy":
@@ -152,13 +270,23 @@ async def interact_with_resident(req: InteractRequest):
         }
 
     if req.action == "takeover":
-        if npc["occupied_by_user"]:
+        if npc.get("occupied_by_user"):
             return {
                 "status": "error",
                 "message": f"이미 '{npc['occupied_by_user']}' 님이 이 역할을 맡고 있습니다."
             }
         npc["occupied_by_user"] = req.user_name
         npc["name"] = f"{req.user_name} (유저 운영 중)"
+
+        if SUPABASE_CLIENT:
+            try:
+                SUPABASE_CLIENT.table("game_npcs").update({
+                    "occupied_by_user": req.user_name,
+                    "name": npc["name"]
+                }).eq("id", npc["id"]).execute()
+            except Exception:
+                pass
+
         return {
             "status": "ok",
             "message": f"축하합니다! 이제 '{npc['role']}' 자리를 AI로부터 인수했습니다."

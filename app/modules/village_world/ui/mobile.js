@@ -43,9 +43,7 @@ window.VW_Mobile = (function () {
     if (!container) return;
 
     const guideEl = document.getElementById('vw-hud-guide');
-    if (guideEl) {
-      guideEl.innerHTML = '<strong>2.5D 마을</strong>';
-    }
+    if (guideEl) guideEl.innerHTML = '';
 
     const coordsWrap = document.getElementById('vw-coords-wrap');
     if (coordsWrap) coordsWrap.style.display = 'none';
@@ -100,12 +98,7 @@ window.VW_Mobile = (function () {
     core.preloadCommonTextures(this);
   }
 
-  function create() {
-    core.buildWorldEnvironment(this);
-    setupVirtualJoystick(this);
-  }
-
-  function setupVirtualJoystick(scene) {
+  function buildJoystickVisuals(scene) {
     joyOriginX = 115;
     joyOriginY = 485;
 
@@ -137,8 +130,14 @@ window.VW_Mobile = (function () {
       if (core.isDialogOpen()) return;
       core.openNearestNpcDialog();
     });
+  }
 
-    scene.input.on('pointerdown', (pointer) => {
+  function create() {
+    this.onMapRebuilt = () => buildJoystickVisuals(this);
+    core.buildWorldEnvironment(this);
+    buildJoystickVisuals(this);
+
+    this.input.on('pointerdown', (pointer) => {
       if (core.isDialogOpen()) return;
 
       const distToAction = Phaser.Math.Distance.Between(pointer.x, pointer.y, 855, 495);
@@ -148,14 +147,18 @@ window.VW_Mobile = (function () {
         joyPointerId = pointer.id;
         joyOriginX = Phaser.Math.Clamp(pointer.x, 75, 260);
         joyOriginY = Phaser.Math.Clamp(pointer.y, 320, 525);
-        joyBase.setPosition(joyOriginX, joyOriginY);
-        joyThumb.setPosition(joyOriginX, joyOriginY);
-        joyBase.setAlpha(0.75);
-        joyThumb.setAlpha(0.95);
+        if (joyBase) {
+          joyBase.setPosition(joyOriginX, joyOriginY);
+          joyBase.setAlpha(0.75);
+        }
+        if (joyThumb) {
+          joyThumb.setPosition(joyOriginX, joyOriginY);
+          joyThumb.setAlpha(0.95);
+        }
       }
     });
 
-    scene.input.on('pointermove', (pointer) => {
+    this.input.on('pointermove', (pointer) => {
       if (pointer.id !== joyPointerId) return;
 
       const dx = pointer.x - joyOriginX;
@@ -164,10 +167,12 @@ window.VW_Mobile = (function () {
       const angle = Math.atan2(dy, dx);
       const clampedDist = Math.min(dist, JOY_RADIUS);
 
-      joyThumb.setPosition(
-        joyOriginX + Math.cos(angle) * clampedDist,
-        joyOriginY + Math.sin(angle) * clampedDist
-      );
+      if (joyThumb) {
+        joyThumb.setPosition(
+          joyOriginX + Math.cos(angle) * clampedDist,
+          joyOriginY + Math.sin(angle) * clampedDist
+        );
+      }
 
       if (dist > 8) {
         const power = clampedDist / JOY_RADIUS;
@@ -186,24 +191,32 @@ window.VW_Mobile = (function () {
       joyVector.y = 0;
       joyOriginX = 115;
       joyOriginY = 485;
-      joyBase.setPosition(joyOriginX, joyOriginY);
-      joyThumb.setPosition(joyOriginX, joyOriginY);
-      joyBase.setAlpha(0.45);
-      joyThumb.setAlpha(0.8);
+      if (joyBase) {
+        joyBase.setPosition(joyOriginX, joyOriginY);
+        joyBase.setAlpha(0.45);
+      }
+      if (joyThumb) {
+        joyThumb.setPosition(joyOriginX, joyOriginY);
+        joyThumb.setAlpha(0.8);
+      }
     };
 
-    scene.input.on('pointerup', resetJoystick);
-    scene.input.on('pointercancel', resetJoystick);
+    this.input.on('pointerup', resetJoystick);
+    this.input.on('pointercancel', resetJoystick);
   }
 
-  function update() {
+  function update(time) {
     if (!state.player) return;
     const speed = 240;
     state.player.setVelocity(0);
 
-    if (core.isDialogOpen()) return;
+    if (core.isDialogOpen()) {
+      core.updatePlayerDepthAndHud(time, false);
+      return;
+    }
 
-    if (joyVector.x !== 0 || joyVector.y !== 0) {
+    const isMovingNow = joyVector.x !== 0 || joyVector.y !== 0;
+    if (isMovingNow) {
       state.player.setVelocity(joyVector.x * speed, joyVector.y * speed);
     }
 
@@ -212,7 +225,7 @@ window.VW_Mobile = (function () {
       joyActionBtn.setFillStyle(nearbyNpc ? 0xa3be8c : 0x4c566a, nearbyNpc ? 0.9 : 0.6);
     }
 
-    core.updatePlayerDepthAndHud();
+    core.updatePlayerDepthAndHud(time, isMovingNow);
   }
 
   return { init };

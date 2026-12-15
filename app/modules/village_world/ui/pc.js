@@ -41,7 +41,7 @@ window.VW_PC = (function () {
 
     const guideEl = document.getElementById('vw-hud-guide');
     if (guideEl) {
-      guideEl.innerHTML = '<strong>2.5D 마을 광장</strong> | 이동: 마우스 클릭 · 방향키 | 대화: 주민 클릭 · 스페이스';
+      guideEl.innerHTML = '| 이동: 클릭·방향키 | 대화: 클릭·스페이스';
     }
 
     core.cleanup();
@@ -85,33 +85,41 @@ window.VW_PC = (function () {
     core.preloadCommonTextures(this);
   }
 
-  function create() {
-    core.buildWorldEnvironment(this);
-
-    // 마우스 클릭 목적지 표시 링
-    targetMarker = this.add.circle(0, 0, 12, 0x38bdf8, 0.55);
+  function setupSceneOverlays(scene) {
+    targetPoint = null;
+    targetMarker = scene.add.circle(0, 0, 12, 0x38bdf8, 0.55);
     targetMarker.setStrokeStyle(2, 0xffffff, 0.8);
     targetMarker.setVisible(false);
     targetMarker.setDepth(5);
+    if (minimapCam) {
+      minimapCam.setZoom(Math.min(150 / state.WORLD_W, 100 / state.WORLD_H));
+      minimapCam.centerOn(state.WORLD_W / 2, state.WORLD_H / 2);
+      if (state.playerLabel) minimapCam.ignore(state.playerLabel);
+    }
+  }
 
-    // PC 우측 상단 미니맵 카메라
+  function create() {
+    this.onMapRebuilt = () => setupSceneOverlays(this);
+    core.buildWorldEnvironment(this);
+
     minimapCam = this.cameras.add(795, 12, 150, 100)
-      .setZoom(0.0625)
+      .setZoom(Math.min(150 / state.WORLD_W, 100 / state.WORLD_H))
       .setName('minimap');
     minimapCam.setBackgroundColor(0x1e293b);
     minimapCam.centerOn(state.WORLD_W / 2, state.WORLD_H / 2);
-    if (state.playerLabel) minimapCam.ignore(state.playerLabel);
+    state.minimapCam = minimapCam;
 
     state.ignoreLabelsCallback = (label) => {
       if (minimapCam) minimapCam.ignore(label);
     };
+
+    setupSceneOverlays(this);
 
     cursors = this.input.keyboard.createCursorKeys();
     wasd = this.input.keyboard.addKeys('W,A,S,D');
     spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
 
-    // PC 마우스 클릭 이동 및 주민 직접 클릭
     this.input.on('pointerdown', (pointer) => {
       if (core.isDialogOpen()) return;
 
@@ -135,12 +143,14 @@ window.VW_PC = (function () {
       }
 
       targetPoint = { x: worldX, y: worldY };
-      targetMarker.setPosition(worldX, worldY);
-      targetMarker.setVisible(true);
+      if (targetMarker) {
+        targetMarker.setPosition(worldX, worldY);
+        targetMarker.setVisible(true);
+      }
     });
   }
 
-  function update() {
+  function update(time) {
     if (!state.player) return;
     const speed = 240;
     state.player.setVelocity(0);
@@ -149,6 +159,7 @@ window.VW_PC = (function () {
       if (Phaser.Input.Keyboard.JustDown(escKey)) {
         core.closeDialog();
       }
+      core.updatePlayerDepthAndHud(time, false);
       return;
     }
 
@@ -160,6 +171,7 @@ window.VW_PC = (function () {
     if (cursors.down.isDown || wasd.S.isDown) vy += 1;
 
     const keyPressed = vx !== 0 || vy !== 0;
+    let isMovingNow = false;
 
     if (keyPressed) {
       if (targetPoint) {
@@ -168,10 +180,12 @@ window.VW_PC = (function () {
       }
       const len = Math.sqrt(vx * vx + vy * vy);
       state.player.setVelocity((vx / len) * speed, (vy / len) * speed);
+      isMovingNow = true;
     } else if (targetPoint) {
       const dist = Phaser.Math.Distance.Between(state.player.x, state.player.y, targetPoint.x, targetPoint.y);
       if (dist > 6) {
         state.activeScene.physics.moveTo(state.player, targetPoint.x, targetPoint.y, speed);
+        isMovingNow = true;
       } else {
         state.player.setVelocity(0);
         targetPoint = null;
@@ -179,7 +193,7 @@ window.VW_PC = (function () {
       }
     }
 
-    core.updatePlayerDepthAndHud();
+    core.updatePlayerDepthAndHud(time, isMovingNow);
 
     if (Phaser.Input.Keyboard.JustDown(spaceKey)) {
       core.openNearestNpcDialog();

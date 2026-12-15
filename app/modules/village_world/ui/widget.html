@@ -114,24 +114,26 @@
   .vw-btn-takeover { background: #d08770; color: #1a1d24; }
   .vw-btn-close { background: #bf616a; margin-left: auto; }
 
-  /* 캐릭터 선택 모달 */
+  /* 캐릭터 선택 모달 (남성/여성형 10종) */
   #vw-avatar-modal {
     position: absolute;
     inset: 0;
-    background: rgba(10, 14, 22, 0.84);
+    background: rgba(10, 14, 22, 0.86);
     display: none;
     justify-content: center;
     align-items: center;
     z-index: 50;
-    padding: 16px;
+    padding: 14px;
   }
   .vw-avatar-panel {
     background: #1e2430;
     border: 2px solid #88c0d0;
     border-radius: 12px;
-    padding: 18px;
-    width: 520px;
+    padding: 16px;
+    width: 640px;
     max-width: 100%;
+    max-height: 90%;
+    overflow-y: auto;
     color: #eceff4;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
   }
@@ -139,14 +141,14 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }
   .vw-avatar-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
   }
-  @media (max-width: 480px) {
+  @media (max-width: 640px) {
     .vw-avatar-grid {
       grid-template-columns: repeat(2, 1fr);
     }
@@ -155,7 +157,7 @@
     background: #2e3440;
     border: 2px solid #4c566a;
     border-radius: 10px;
-    padding: 10px 8px;
+    padding: 8px 6px;
     text-align: center;
     cursor: pointer;
     transition: transform 0.12s, border-color 0.12s;
@@ -169,19 +171,19 @@
     background: #354139;
   }
   .vw-avatar-card img {
-    width: 64px;
-    height: 64px;
+    width: 56px;
+    height: 56px;
     image-rendering: pixelated;
     display: block;
-    margin: 0 auto 6px;
+    margin: 0 auto 4px;
   }
   .vw-avatar-name {
     font-weight: bold;
-    font-size: 13px;
+    font-size: 12px;
     color: #eceff4;
   }
   .vw-avatar-desc {
-    font-size: 11px;
+    font-size: 10px;
     color: #d8dee9;
     margin-top: 2px;
   }
@@ -189,7 +191,10 @@
 
 <div id="vw-wrapper">
   <div id="vw-hud-top">
-    <div id="vw-hud-guide"><strong>2.5D 마을 광장</strong></div>
+    <div style="display:flex; align-items:center; gap:6px;">
+      <strong id="vw-map-title" style="color:#a3be8c;">중앙 마을 광장</strong>
+      <span id="vw-hud-guide" style="font-size:12px; color:#d8dee9;"></span>
+    </div>
     <div style="display:flex; align-items:center; gap:6px;">
       <div id="vw-hud-info">
         <span id="vw-conn-status" style="color:#ebcb8b;">연결 중</span> |
@@ -208,7 +213,7 @@
   <div id="vw-avatar-modal">
     <div class="vw-avatar-panel">
       <div class="vw-avatar-header">
-        <strong style="font-size:16px; color:#88c0d0;">캐릭터 선택</strong>
+        <strong style="font-size:16px; color:#88c0d0;">캐릭터 선택 (남성형 / 여성형)</strong>
         <button id="vw-btn-avatar-close" class="vw-btn vw-btn-close" type="button" style="padding:5px 10px;">닫기</button>
       </div>
       <div id="vw-avatar-grid" class="vw-avatar-grid"></div>
