@@ -1,0 +1,17 @@
+{
+  "id": "village_world",
+  "name": "작은 마을 월드",
+  "name_ko": "작은 마을 월드",
+  "name_id": "Dunia Desa Kecil",
+  "description": "AI 주민과 함께 살아가는 작은 2D 마을 프로토타입",
+  "description_ko": "AI 주민과 함께 살아가는 작은 2D 마을 프로토타입",
+  "description_id": "Prototipe desa 2D kecil bersama warga AI",
+  "icon": "🏘️",
+  "category": "game",
+  "order": 99,
+  "enabled": true,
+  "ui": {
+    "widget_html": "/modules/village_world/ui/widget.html",
+    "widget_js": "/modules/village_world/ui/widget.js"
+  }
+}
