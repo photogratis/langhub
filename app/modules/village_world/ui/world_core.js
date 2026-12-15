@@ -37,6 +37,7 @@ window.VW_Core = (function () {
     adminPortalsCache: [],
     adminAssetsCache: [],
     adminObjectsCache: [],
+    adminItemsCache: [],
     uploadedAssetDataUrl: '',
     portalFilter: {
       search: '',
@@ -55,6 +56,9 @@ window.VW_Core = (function () {
     PASS_THROUGH_ZONES: [],
     AVATAR_PRESETS,
     userPoints: 100,
+    userStats: { hunger: 80, thirst: 80, stamina: 100 },
+    userInventory: [],
+    userStableKey: myPlayerId,
     apiBase: null,
     myPlayerId,
     myPlayerName: guestDefaultName,
@@ -84,18 +88,10 @@ window.VW_Core = (function () {
   }
 
   function isPlayerInsidePortal(px, py, portal, margin = 0) {
-    if (portal.portal_type === 'edge_east') {
-      return px >= state.WORLD_W - (36 + margin);
-    }
-    if (portal.portal_type === 'edge_west') {
-      return px <= (36 + margin);
-    }
-    if (portal.portal_type === 'edge_north') {
-      return py <= (36 + margin);
-    }
-    if (portal.portal_type === 'edge_south') {
-      return py >= state.WORLD_H - (36 + margin);
-    }
+    if (portal.portal_type === 'edge_east') return px >= state.WORLD_W - (36 + margin);
+    if (portal.portal_type === 'edge_west') return px <= (36 + margin);
+    if (portal.portal_type === 'edge_north') return py <= (36 + margin);
+    if (portal.portal_type === 'edge_south') return py >= state.WORLD_H - (36 + margin);
     if (portal.portal_type === 'portal') {
       const triggerRadius = portal.radius * 0.68 + margin;
       const dist = Phaser.Math.Distance.Between(px, py, portal.x, portal.y);
@@ -110,9 +106,7 @@ window.VW_Core = (function () {
   }
 
   function isPointInPassThroughZone(x, y) {
-    if (state.currentMapData && state.currentMapData.is_pass_through_all) {
-      return true;
-    }
+    if (state.currentMapData && state.currentMapData.is_pass_through_all) return true;
     return state.PASS_THROUGH_ZONES.some(zone => {
       const dx = x - zone.x;
       const dy = y - zone.y;
@@ -120,17 +114,45 @@ window.VW_Core = (function () {
     });
   }
 
+  function applyWalletAndInventory(wallet, inventory) {
+    if (wallet) {
+      state.userPoints = wallet.points ?? state.userPoints;
+      state.userStats = {
+        hunger: wallet.hunger ?? 80,
+        thirst: wallet.thirst ?? 80,
+        stamina: wallet.stamina ?? 100
+      };
+      const ptsEl = document.getElementById('vw-user-points');
+      if (ptsEl) ptsEl.innerText = state.userPoints;
+    }
+    if (Array.isArray(inventory)) {
+      state.userInventory = inventory;
+      const totalQty = inventory.reduce((acc, it) => acc + (it.quantity || 0), 0);
+      const bagCntEl = document.getElementById('vw-bag-count');
+      if (bagCntEl) bagCntEl.innerText = totalQty;
+    }
+    renderBagModalContent();
+  }
+
+  async function refreshUserInventory() {
+    if (!state.apiBase) return;
+    try {
+      const url = `${state.apiBase}/api/inventory?user_key=${encodeURIComponent(state.userStableKey)}&user_name=${encodeURIComponent(state.myPlayerName)}`;
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const data = await res.json();
+      applyWalletAndInventory(data.wallet, data.inventory);
+    } catch (e) {}
+  }
+
   function detectLocalUserName() {
     try {
-      const globalCandidates = [
-        window.currentUser,
-        window.user,
-        window.__USER__,
-        window.authUser
-      ];
+      const globalCandidates = [window.currentUser, window.user, window.__USER__, window.authUser];
       for (const u of globalCandidates) {
         if (u && typeof u === 'object') {
           const name = u.nickname || u.name || u.full_name || u.display_name || u.username || (u.email ? u.email.split('@')[0] : '');
+          const uid = u.id || u.email || name;
+          if (uid) state.userStableKey = String(uid);
           if (name && String(name).trim()) return String(name).trim();
         }
       }
@@ -144,28 +166,24 @@ window.VW_Core = (function () {
             try {
               const parsed = JSON.parse(raw);
               const name = parsed.nickname || parsed.name || parsed.full_name || parsed.display_name || parsed.username || (parsed.email ? parsed.email.split('@')[0] : '');
+              const uid = parsed.id || parsed.email || name;
+              if (uid) state.userStableKey = String(uid);
               if (name && String(name).trim()) return String(name).trim();
             } catch (e) {}
           } else if (raw.trim() && raw !== 'null' && raw !== 'undefined') {
+            state.userStableKey = raw.trim();
             return raw.trim();
           }
         }
       }
 
-      const domSelectors = [
-        '#user-nickname',
-        '#user-display-name',
-        '#header-user-name',
-        '.user-nickname',
-        '.user-name',
-        '[data-user-nickname]',
-        '[data-user-name]'
-      ];
+      const domSelectors = ['#user-nickname', '#user-display-name', '#header-user-name', '.user-nickname', '.user-name', '[data-user-nickname]', '[data-user-name]'];
       for (const sel of domSelectors) {
         const el = document.querySelector(sel);
         if (el && el.textContent.trim()) {
           const text = el.textContent.replace(/님$/, '').trim();
           if (text && text !== '로그인' && text !== '게스트') {
+            state.userStableKey = text;
             return text;
           }
         }
@@ -175,12 +193,7 @@ window.VW_Core = (function () {
   }
 
   async function fetchLoggedInUserFromServer() {
-    const token =
-      localStorage.getItem('access_token') ||
-      localStorage.getItem('token') ||
-      sessionStorage.getItem('access_token') ||
-      '';
-
+    const token = localStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('access_token') || '';
     const headers = token ? { Authorization: `Bearer ${token}` } : {};
     const meEndpoints = ['/api/auth/me', '/api/me', '/api/users/me', '/auth/me'];
 
@@ -191,18 +204,13 @@ window.VW_Core = (function () {
         const data = await res.json();
         const userObj = data.user || data.data || data;
         if (userObj && typeof userObj === 'object') {
-          const name =
-            userObj.nickname ||
-            userObj.name ||
-            userObj.full_name ||
-            userObj.display_name ||
-            userObj.username ||
-            (userObj.email ? userObj.email.split('@')[0] : '');
+          const name = userObj.nickname || userObj.name || userObj.full_name || userObj.display_name || userObj.username || (userObj.email ? userObj.email.split('@')[0] : '');
+          const uid = userObj.id || userObj.email || name;
+          if (uid) state.userStableKey = String(uid);
           if (name && String(name).trim()) {
             state.myPlayerName = String(name).trim();
-            if (state.playerLabel) {
-              state.playerLabel.setText(`${state.myPlayerName} (나)`);
-            }
+            if (state.playerLabel) state.playerLabel.setText(`${state.myPlayerName} (나)`);
+            await refreshUserInventory();
             return;
           }
         }
@@ -211,12 +219,7 @@ window.VW_Core = (function () {
   }
 
   async function findApiBaseInBackground() {
-    const candidates = [
-      '/api/village_world',
-      '/api/modules/village_world',
-      '/village_world',
-      '/modules/village_world'
-    ];
+    const candidates = ['/api/village_world', '/api/modules/village_world', '/village_world', '/modules/village_world'];
 
     try {
       const specRes = await fetch('/openapi.json');
@@ -224,9 +227,7 @@ window.VW_Core = (function () {
         const spec = await specRes.json();
         const paths = Object.keys(spec.paths || {});
         const syncPath = paths.find(p => p.includes('village_world') && p.endsWith('/api/sync'));
-        if (syncPath) {
-          candidates.unshift(syncPath.replace(/\/api\/sync$/, ''));
-        }
+        if (syncPath) candidates.unshift(syncPath.replace(/\/api\/sync$/, ''));
       }
     } catch (e) {}
 
@@ -240,6 +241,7 @@ window.VW_Core = (function () {
             statusEl.innerText = '동기화 중';
             statusEl.style.color = '#a3be8c';
           }
+          await refreshUserInventory();
           await loadMapFromServer(state.currentMapId, null, null);
           return;
         }
@@ -255,9 +257,7 @@ window.VW_Core = (function () {
 
   function cleanup() {
     if (state.gameInstance) {
-      try {
-        state.gameInstance.destroy(true);
-      } catch (e) {}
+      try { state.gameInstance.destroy(true); } catch (e) {}
       state.gameInstance = null;
     }
     state.npcSprites = {};
@@ -273,6 +273,7 @@ window.VW_Core = (function () {
 
     const localName = detectLocalUserName();
     state.myPlayerName = localName || guestDefaultName;
+    if (!localName) state.userStableKey = myPlayerId;
   }
 
   function bindDialogButtons() {
@@ -285,6 +286,11 @@ window.VW_Core = (function () {
     if (btnBuy) btnBuy.onclick = () => sendAction('buy');
     if (btnTakeover) btnTakeover.onclick = () => sendAction('takeover');
     if (btnClose) btnClose.onclick = closeDialog;
+
+    const btnBag = document.getElementById('vw-btn-bag');
+    const btnBagClose = document.getElementById('vw-btn-bag-close');
+    if (btnBag) btnBag.onclick = openBagModal;
+    if (btnBagClose) btnBagClose.onclick = closeBagModal;
 
     const btnAvatar = document.getElementById('vw-btn-avatar');
     const btnAvatarClose = document.getElementById('vw-btn-avatar-close');
@@ -299,18 +305,22 @@ window.VW_Core = (function () {
     const tabMaps = document.getElementById('vw-tab-maps');
     const tabPortals = document.getElementById('vw-tab-portals');
     const tabObjects = document.getElementById('vw-tab-objects');
+    const tabItems = document.getElementById('vw-tab-items');
     if (tabMaps) tabMaps.onclick = () => switchAdminTab('maps');
     if (tabPortals) tabPortals.onclick = () => switchAdminTab('portals');
     if (tabObjects) tabObjects.onclick = () => switchAdminTab('objects');
+    if (tabItems) tabItems.onclick = () => switchAdminTab('items');
 
     const btnSaveMap = document.getElementById('vw-btn-save-map');
     const btnSavePortal = document.getElementById('vw-btn-save-portal');
     const btnResetPortal = document.getElementById('vw-btn-reset-portal');
     const btnUseMyPos = document.getElementById('vw-btn-use-my-pos');
+    const btnSaveItem = document.getElementById('vw-btn-save-item');
 
     if (btnSaveMap) btnSaveMap.onclick = saveAdminMap;
     if (btnSavePortal) btnSavePortal.onclick = saveAdminPortal;
     if (btnResetPortal) btnResetPortal.onclick = resetPortalForm;
+    if (btnSaveItem) btnSaveItem.onclick = saveAdminItem;
     if (btnUseMyPos) {
       btnUseMyPos.onclick = () => {
         if (!state.player) return;
@@ -320,16 +330,13 @@ window.VW_Core = (function () {
       };
     }
 
-    // 탭 3: 사물 업로드 및 배치 이벤트 바인딩
     const fileInput = document.getElementById('vw-asset-in-file');
     if (fileInput) {
       fileInput.onchange = (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         const isSvg = file.name.toLowerCase().endsWith('.svg') || file.type === 'image/svg+xml';
-        if (isSvg) {
-          document.getElementById('vw-asset-in-mode').value = 'svg';
-        }
+        if (isSvg) document.getElementById('vw-asset-in-mode').value = 'svg';
         const reader = new FileReader();
         reader.onload = (ev) => {
           state.uploadedAssetDataUrl = ev.target.result;
@@ -394,7 +401,6 @@ window.VW_Core = (function () {
       };
     }
 
-    // 탭 2: 검색·필터·정렬·페이지
     const searchInput = document.getElementById('vw-portal-search');
     const filterMapSel = document.getElementById('vw-portal-filter-map');
     const sortSel = document.getElementById('vw-portal-sort-select');
@@ -455,21 +461,116 @@ window.VW_Core = (function () {
     });
   }
 
+  // --- 가방(인벤토리) 로직 ---
+  async function openBagModal() {
+    const modal = document.getElementById('vw-bag-modal');
+    if (!modal) return;
+    document.getElementById('vw-bag-msg').innerText = '';
+    modal.style.display = 'flex';
+    renderBagModalContent();
+    await refreshUserInventory();
+  }
+
+  function closeBagModal() {
+    const modal = document.getElementById('vw-bag-modal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function renderBagModalContent() {
+    const { hunger, thirst, stamina } = state.userStats;
+    const hVal = document.getElementById('vw-stat-hunger-val');
+    const hBar = document.getElementById('vw-stat-hunger-bar');
+    const tVal = document.getElementById('vw-stat-thirst-val');
+    const tBar = document.getElementById('vw-stat-thirst-bar');
+    const sVal = document.getElementById('vw-stat-stamina-val');
+    const sBar = document.getElementById('vw-stat-stamina-bar');
+
+    if (hVal) hVal.innerText = `${hunger} / 100`;
+    if (hBar) hBar.style.width = `${hunger}%`;
+    if (tVal) tVal.innerText = `${thirst} / 100`;
+    if (tBar) tBar.style.width = `${thirst}%`;
+    if (sVal) sVal.innerText = `${stamina} / 100`;
+    if (sBar) sBar.style.width = `${stamina}%`;
+
+    const grid = document.getElementById('vw-inv-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    if (!state.userInventory.length) {
+      grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; color:#94a3b8; padding:24px; background:#252b37; border-radius:8px;">가방이 비어 있습니다. 마을 상인이나 카페에서 물품을 구매해 보세요!</div>`;
+      return;
+    }
+
+    const catLabels = { food: '음식', drink: '음료', trade: '무역/특산물', material: '재료' };
+
+    state.userInventory.forEach(item => {
+      const canUse = (item.hunger_restore || 0) > 0 || (item.thirst_restore || 0) > 0 || (item.stamina_restore || 0) > 0;
+      const sellPrice = Math.max(1, Math.round((item.base_price || 10) * 0.7));
+
+      const effects = [];
+      if (item.hunger_restore) effects.push(`포만감 +${item.hunger_restore}`);
+      if (item.thirst_restore) effects.push(`갈증 +${item.thirst_restore}`);
+      if (item.stamina_restore) effects.push(`체력 +${item.stamina_restore}`);
+
+      const card = document.createElement('div');
+      card.className = 'vw-inv-card';
+      card.innerHTML = `
+        <div>
+          <div class="vw-inv-top">
+            <strong style="font-size:14px; color:#eceff4;">${item.name} <span style="color:#a3be8c;">×${item.quantity}</span></strong>
+            <span class="vw-inv-badge">${catLabels[item.category] || item.category}</span>
+          </div>
+          <div style="font-size:11px; color:#cbd5e1; margin-top:4px;">${item.description || ''}</div>
+          ${effects.length ? `<div style="font-size:11px; color:#ebcb8b; margin-top:4px;">효과: ${effects.join(' · ')}</div>` : ''}
+        </div>
+        <div style="display:flex; gap:6px; justify-content:flex-end;">
+          ${canUse ? `<button type="button" class="vw-btn vw-btn-sm vw-btn-primary" data-use="${item.item_id}">먹기 / 사용</button>` : ''}
+          <button type="button" class="vw-btn vw-btn-sm" data-sell="${item.item_id}">판매 (+${sellPrice} P)</button>
+        </div>
+      `;
+
+      const useBtn = card.querySelector('[data-use]');
+      if (useBtn) useBtn.onclick = () => sendInventoryAction(item.item_id, 'use');
+      const sellBtn = card.querySelector('[data-sell]');
+      if (sellBtn) sellBtn.onclick = () => sendInventoryAction(item.item_id, 'sell');
+
+      grid.appendChild(card);
+    });
+  }
+
+  async function sendInventoryAction(itemId, action) {
+    if (!state.apiBase) return;
+    const res = await fetch(`${state.apiBase}/api/inventory/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_key: state.userStableKey,
+        user_name: state.myPlayerName,
+        item_id: itemId,
+        action: action
+      })
+    });
+    const data = await res.json();
+    const msgEl = document.getElementById('vw-bag-msg');
+    if (msgEl) msgEl.innerText = data.message || '';
+    if (data.status === 'ok') {
+      applyWalletAndInventory(data.wallet, data.inventory);
+    }
+  }
+
   // --- 관리자 패널 로직 ---
   function switchAdminTab(tab) {
     const tabMaps = document.getElementById('vw-tab-maps');
     const tabPortals = document.getElementById('vw-tab-portals');
     const tabObjects = document.getElementById('vw-tab-objects');
+    const tabItems = document.getElementById('vw-tab-items');
     const secMaps = document.getElementById('vw-admin-sec-maps');
     const secPortals = document.getElementById('vw-admin-sec-portals');
     const secObjects = document.getElementById('vw-admin-sec-objects');
+    const secItems = document.getElementById('vw-admin-sec-items');
 
-    tabMaps.classList.remove('active');
-    tabPortals.classList.remove('active');
-    tabObjects.classList.remove('active');
-    secMaps.style.display = 'none';
-    secPortals.style.display = 'none';
-    secObjects.style.display = 'none';
+    [tabMaps, tabPortals, tabObjects, tabItems].forEach(el => el && el.classList.remove('active'));
+    [secMaps, secPortals, secObjects, secItems].forEach(el => { if (el) el.style.display = 'none'; });
 
     if (tab === 'maps') {
       tabMaps.classList.add('active');
@@ -478,11 +579,15 @@ window.VW_Core = (function () {
       tabPortals.classList.add('active');
       secPortals.style.display = 'block';
       renderAdminPortalsTable();
-    } else {
+    } else if (tab === 'objects') {
       tabObjects.classList.add('active');
       secObjects.style.display = 'block';
       renderAdminAssetsList();
       renderAdminObjectsTable();
+    } else {
+      tabItems.classList.add('active');
+      secItems.style.display = 'block';
+      renderAdminItemsTable();
     }
   }
 
@@ -509,11 +614,66 @@ window.VW_Core = (function () {
       state.adminPortalsCache = data.portals || [];
       state.adminAssetsCache = data.assets || [];
       state.adminObjectsCache = data.objects || [];
+      state.adminItemsCache = data.items || [];
       renderAdminMapsTable();
       renderAdminPortalsTable();
       renderAdminAssetsList();
       renderAdminObjectsTable();
+      renderAdminItemsTable();
     } catch (e) {}
+  }
+
+  function renderAdminItemsTable() {
+    const tbody = document.getElementById('vw-admin-item-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    state.adminItemsCache.forEach(it => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td><strong>${it.item_id}</strong></td>
+        <td>${it.name}</td>
+        <td>${it.category}</td>
+        <td>${it.base_price} P</td>
+        <td>포만 +${it.hunger_restore} / 갈증 +${it.thirst_restore} / 체력 +${it.stamina_restore}</td>
+        <td><button type="button" class="vw-btn vw-btn-sm" data-edit="${it.item_id}">수정</button></td>
+      `;
+      tr.querySelector('[data-edit]').onclick = () => {
+        document.getElementById('vw-item-in-id').value = it.item_id;
+        document.getElementById('vw-item-in-name').value = it.name;
+        document.getElementById('vw-item-in-cat').value = it.category;
+        document.getElementById('vw-item-in-price').value = it.base_price;
+        document.getElementById('vw-item-in-h').value = it.hunger_restore;
+        document.getElementById('vw-item-in-t').value = it.thirst_restore;
+        document.getElementById('vw-item-in-s').value = it.stamina_restore;
+        document.getElementById('vw-item-in-desc').value = it.description || '';
+      };
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function saveAdminItem() {
+    if (!state.apiBase) return;
+    const payload = {
+      item_id: document.getElementById('vw-item-in-id').value.trim(),
+      name: document.getElementById('vw-item-in-name').value.trim(),
+      category: document.getElementById('vw-item-in-cat').value,
+      base_price: parseInt(document.getElementById('vw-item-in-price').value || '10', 10),
+      hunger_restore: parseInt(document.getElementById('vw-item-in-h').value || '0', 10),
+      thirst_restore: parseInt(document.getElementById('vw-item-in-t').value || '0', 10),
+      stamina_restore: parseInt(document.getElementById('vw-item-in-s').value || '0', 10),
+      description: document.getElementById('vw-item-in-desc').value.trim()
+    };
+    const res = await fetch(`${state.apiBase}/api/admin/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      await refreshAdminWorldData();
+    }
   }
 
   function renderAdminMapsTable() {
@@ -537,22 +697,11 @@ window.VW_Core = (function () {
 
     state.adminMapsCache.forEach(m => {
       const labelTxt = `${m.name} (${m.map_id})`;
-      if (fromSel) {
-        const opt = new Option(labelTxt, m.map_id, false, m.map_id === state.currentMapId);
-        fromSel.appendChild(opt);
-      }
-      if (toSel) {
-        toSel.appendChild(new Option(labelTxt, m.map_id));
-      }
-      if (filterMapSel) {
-        filterMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === prevFilterVal));
-      }
-      if (objMapSel) {
-        objMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === state.currentMapId));
-      }
-      if (objFilterMapSel) {
-        objFilterMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === prevObjFilterVal));
-      }
+      if (fromSel) fromSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === state.currentMapId));
+      if (toSel) toSel.appendChild(new Option(labelTxt, m.map_id));
+      if (filterMapSel) filterMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === prevFilterVal));
+      if (objMapSel) objMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === state.currentMapId));
+      if (objFilterMapSel) objFilterMapSel.appendChild(new Option(labelTxt, m.map_id, false, m.map_id === prevObjFilterVal));
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
@@ -622,9 +771,7 @@ window.VW_Core = (function () {
     document.getElementById('vw-admin-msg').innerText = data.message || '';
     if (data.status === 'ok') {
       await refreshAdminWorldData();
-      if (state.currentMapId === mapId) {
-        await loadMapFromServer('village_plaza', 1200, 850);
-      }
+      if (state.currentMapId === mapId) await loadMapFromServer('village_plaza', 1200, 850);
     }
   }
 
@@ -786,9 +933,7 @@ window.VW_Core = (function () {
           ${!isBuiltin ? `<button type="button" style="background:none; border:none; color:#bf616a; cursor:pointer; font-weight:bold; padding:0 2px;">×</button>` : ''}
         `;
         const delBtn = chip.querySelector('button');
-        if (delBtn) {
-          delBtn.onclick = () => deleteAdminAsset(a.asset_id);
-        }
+        if (delBtn) delBtn.onclick = () => deleteAdminAsset(a.asset_id);
         chipBox.appendChild(chip);
       }
     });
@@ -1131,7 +1276,6 @@ window.VW_Core = (function () {
     g.clear();
   }
 
-  // 업로드된 SVG / PNG 이미지를 Phaser 텍스처로 동적 등록 (PIXEL 모드 vs SVG/IMG 모드 필터 구분)
   function ensureDynamicAssetTextures(scene, assetsMap) {
     return new Promise((resolve) => {
       const pending = [];
@@ -1147,7 +1291,6 @@ window.VW_Core = (function () {
             try {
               const tex = scene.textures.addImage(texKey, img);
               if (tex && tex.setFilter) {
-                // PIXEL 모드는 도트가 뭉개지지 않게 NEAREST, SVG/일반 이미지는 부드럽게 LINEAR 적용
                 tex.setFilter(asset.render_mode === 'pixel' ? Phaser.Textures.FilterMode.NEAREST : Phaser.Textures.FilterMode.LINEAR);
               }
             } catch (e) {}
@@ -1158,11 +1301,8 @@ window.VW_Core = (function () {
         }));
       });
 
-      if (pending.length === 0) {
-        resolve();
-      } else {
-        Promise.all(pending).then(() => resolve());
-      }
+      if (pending.length === 0) resolve();
+      else Promise.all(pending).then(() => resolve());
     });
   }
 
@@ -1174,15 +1314,10 @@ window.VW_Core = (function () {
     const g = scene.add.graphics();
     g.setDepth(-1000);
 
-    if (theme === 'indoor_smithy') {
-      g.fillStyle(0x3f2e26, 1);
-    } else if (theme === 'indoor_academy') {
-      g.fillStyle(0x5c4033, 1);
-    } else if (theme === 'forest') {
-      g.fillStyle(0x2d4c39, 1);
-    } else {
-      g.fillStyle(0x3a5a40, 1);
-    }
+    if (theme === 'indoor_smithy') g.fillStyle(0x3f2e26, 1);
+    else if (theme === 'indoor_academy') g.fillStyle(0x5c4033, 1);
+    else if (theme === 'forest') g.fillStyle(0x2d4c39, 1);
+    else g.fillStyle(0x3a5a40, 1);
     g.fillRect(0, 0, w, h);
 
     const tileW = 96;
@@ -1303,7 +1438,6 @@ window.VW_Core = (function () {
       }
     });
 
-    // DB(game_map_objects)에서 불러온 나무, 건물, 분수대, 업로드 사물 배치
     mapObjects.forEach(obj => {
       const asset = assetsMap[obj.asset_id] || {
         asset_id: obj.asset_id,
@@ -1486,9 +1620,7 @@ window.VW_Core = (function () {
       state.minimapCam.ignore(state.playerLabel);
     }
 
-    if (scene.onMapRebuilt) {
-      scene.onMapRebuilt();
-    }
+    if (scene.onMapRebuilt) scene.onMapRebuilt();
 
     state.isTransitioningMap = false;
     syncWithServer(true);
@@ -1706,9 +1838,7 @@ window.VW_Core = (function () {
     }
 
     checkPortalsAndMapEdges();
-    if (typeof time === 'number') {
-      tickSync(time);
-    }
+    if (typeof time === 'number') tickSync(time);
   }
 
   function getNearestNpc(maxDist = 110) {
@@ -1753,14 +1883,14 @@ window.VW_Core = (function () {
       body: JSON.stringify({
         npc_id: state.selectedNpc.id,
         action: action,
+        user_key: state.userStableKey,
         user_name: state.myPlayerName
       })
     });
     const result = await res.json();
 
-    if (result.status === 'ok' && action === 'buy') {
-      state.userPoints -= state.selectedNpc.price;
-      document.getElementById('vw-user-points').innerText = state.userPoints;
+    if (result.status === 'ok' && result.wallet) {
+      applyWalletAndInventory(result.wallet, result.inventory);
     }
 
     document.getElementById('vw-dialog-text').innerText = result.message;
@@ -1774,9 +1904,11 @@ window.VW_Core = (function () {
 
   function isDialogOpen() {
     const dialogBox = document.getElementById('vw-dialog-box');
+    const bagModal = document.getElementById('vw-bag-modal');
     const avatarModal = document.getElementById('vw-avatar-modal');
     const adminModal = document.getElementById('vw-admin-modal');
     return (dialogBox && dialogBox.style.display === 'block') ||
+           (bagModal && bagModal.style.display === 'flex') ||
            (avatarModal && avatarModal.style.display === 'flex') ||
            (adminModal && adminModal.style.display === 'flex');
   }

@@ -62,6 +62,14 @@
   .vw-hud-btn:hover {
     background: #4c566a;
   }
+  .vw-hud-btn-bag {
+    background: #2f5233;
+    color: #a3be8c;
+    border-color: #4b7a50;
+  }
+  .vw-hud-btn-bag:hover {
+    background: #3b6640;
+  }
   .vw-hud-btn-admin {
     background: #4338ca;
     color: #e0e7ff;
@@ -155,6 +163,71 @@
     margin-bottom: 12px;
     border-bottom: 1px solid #3b4252;
     padding-bottom: 8px;
+  }
+
+  /* 상태 게이지 바 */
+  .vw-status-bars {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    background: #252b37;
+    padding: 10px 12px;
+    border-radius: 8px;
+    margin-bottom: 12px;
+    border: 1px solid #3b4252;
+  }
+  .vw-stat-item {
+    font-size: 12px;
+  }
+  .vw-stat-head {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    font-weight: bold;
+  }
+  .vw-bar-track {
+    height: 8px;
+    background: #1a1d24;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .vw-bar-fill {
+    height: 100%;
+    transition: width 0.25s ease;
+  }
+
+  /* 인벤토리 그리드 */
+  .vw-inv-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  @media (max-width: 600px) {
+    .vw-inv-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .vw-inv-card {
+    background: #272e3b;
+    border: 1px solid #4c566a;
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .vw-inv-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .vw-inv-badge {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: #3b4252;
+    color: #88c0d0;
   }
 
   .vw-avatar-grid {
@@ -331,6 +404,7 @@
         접속: <span id="vw-online-count" style="color:#a3be8c; font-weight:bold;">1</span>명 |
         <span id="vw-user-points" style="color:#ebcb8b; font-weight:bold;">100</span> P
       </div>
+      <button id="vw-btn-bag" class="vw-hud-btn vw-hud-btn-bag" type="button">가방 (<span id="vw-bag-count">0</span>)</button>
       <button id="vw-btn-avatar" class="vw-hud-btn" type="button">캐릭터</button>
       <button id="vw-btn-admin" class="vw-hud-btn vw-hud-btn-admin" type="button">관리자</button>
       <button id="vw-btn-fullscreen" class="vw-hud-btn" type="button">전체화면</button>
@@ -338,6 +412,36 @@
   </div>
 
   <div id="vw-phaser-container"></div>
+
+  <!-- 내 가방(인벤토리) 및 상태 창 -->
+  <div id="vw-bag-modal" class="vw-modal-backdrop">
+    <div class="vw-modal-panel" style="width:680px;">
+      <div class="vw-modal-header">
+        <div>
+          <strong style="font-size:16px; color:#a3be8c;">내 가방 (인벤토리) & 컨디션</strong>
+          <span id="vw-bag-msg" style="margin-left:10px; font-size:12px; color:#ebcb8b;"></span>
+        </div>
+        <button id="vw-btn-bag-close" class="vw-btn vw-btn-close" type="button" style="padding:5px 10px;">닫기</button>
+      </div>
+
+      <div class="vw-status-bars">
+        <div class="vw-stat-item">
+          <div class="vw-stat-head"><span style="color:#ebcb8b;">포만감 (배고픔)</span><span id="vw-stat-hunger-val">80 / 100</span></div>
+          <div class="vw-bar-track"><div id="vw-stat-hunger-bar" class="vw-bar-fill" style="width:80%; background:#ebcb8b;"></div></div>
+        </div>
+        <div class="vw-stat-item">
+          <div class="vw-stat-head"><span style="color:#88c0d0;">갈증 해소</span><span id="vw-stat-thirst-val">80 / 100</span></div>
+          <div class="vw-bar-track"><div id="vw-stat-thirst-bar" class="vw-bar-fill" style="width:80%; background:#88c0d0;"></div></div>
+        </div>
+        <div class="vw-stat-item">
+          <div class="vw-stat-head"><span style="color:#a3be8c;">체력 · 근력</span><span id="vw-stat-stamina-val">100 / 100</span></div>
+          <div class="vw-bar-track"><div id="vw-stat-stamina-bar" class="vw-bar-fill" style="width:100%; background:#a3be8c;"></div></div>
+        </div>
+      </div>
+
+      <div id="vw-inv-grid" class="vw-inv-grid"></div>
+    </div>
+  </div>
 
   <!-- 캐릭터 선택 창 -->
   <div id="vw-avatar-modal" class="vw-modal-backdrop">
@@ -364,7 +468,8 @@
       <div class="vw-admin-tabs">
         <button id="vw-tab-maps" class="vw-admin-tab active" type="button">1. 맵(지도) 관리</button>
         <button id="vw-tab-portals" class="vw-admin-tab" type="button">2. 건물 입구 · 맵 연결</button>
-        <button id="vw-tab-objects" class="vw-admin-tab" type="button">3. 사물(나무·건물) 배치 & 업로드</button>
+        <button id="vw-tab-objects" class="vw-admin-tab" type="button">3. 사물 배치 & 업로드</button>
+        <button id="vw-tab-items" class="vw-admin-tab" type="button">4. 아이템 · 상점 등록</button>
       </div>
 
       <!-- 탭 1: 맵 관리 -->
@@ -515,7 +620,6 @@
 
       <!-- 탭 3: 사물(오브젝트) 업로드 및 맵 배치 -->
       <div id="vw-admin-sec-objects" style="display:none;">
-        <!-- 3-A. 사물 종류 등록 및 이미지(SVG/PNG) 업로드 -->
         <div class="vw-subbox">
           <div class="vw-subbox-title">① 사물 종류 만들기 & SVG / 도트 이미지 업로드</div>
           <div class="vw-form-grid" style="margin-bottom:6px; padding:8px;">
@@ -559,7 +663,6 @@
           <div id="vw-asset-chip-list" style="display:flex; gap:6px; flex-wrap:wrap; font-size:11px;"></div>
         </div>
 
-        <!-- 3-B. 현재/선택 맵 위에 사물 배치 -->
         <div class="vw-subbox">
           <div class="vw-subbox-title">② 맵 위에 사물 배치하기</div>
           <div class="vw-form-grid" style="margin-bottom:8px; padding:8px;">
@@ -621,6 +724,62 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- 탭 4: 아이템 마스터 등록 -->
+      <div id="vw-admin-sec-items" style="display:none;">
+        <div class="vw-form-grid">
+          <div class="vw-field">
+            <label>아이템 ID (영문/밑줄)</label>
+            <input id="vw-item-in-id" type="text" placeholder="예: item_latte" />
+          </div>
+          <div class="vw-field">
+            <label>아이템 이름</label>
+            <input id="vw-item-in-name" type="text" placeholder="예: 카페라떼" />
+          </div>
+          <div class="vw-field">
+            <label>분류</label>
+            <select id="vw-item-in-cat">
+              <option value="food">음식 (Food)</option>
+              <option value="drink">음료 (Drink)</option>
+              <option value="trade">무역·특산물 (Trade)</option>
+              <option value="material">재료 (Material)</option>
+            </select>
+          </div>
+          <div class="vw-field">
+            <label>기본 가격 (P)</label>
+            <input id="vw-item-in-price" type="number" value="5" />
+          </div>
+          <div class="vw-field">
+            <label>포만감 / 갈증 / 체력 회복량</label>
+            <div style="display:flex; gap:4px;">
+              <input id="vw-item-in-h" type="number" value="0" title="포만감" />
+              <input id="vw-item-in-t" type="number" value="25" title="갈증해소" />
+              <input id="vw-item-in-s" type="number" value="5" title="체력" />
+            </div>
+          </div>
+          <div class="vw-field">
+            <label>설명</label>
+            <input id="vw-item-in-desc" type="text" placeholder="아이템 설명 입력" />
+          </div>
+          <div style="grid-column: span 3; display:flex; justify-content:flex-end;">
+            <button id="vw-btn-save-item" class="vw-btn vw-btn-primary" type="button">아이템 등록·수정하기</button>
+          </div>
+        </div>
+
+        <table class="vw-admin-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>이름</th>
+              <th>분류</th>
+              <th>기본가격</th>
+              <th>회복효과 (포만/갈증/체력)</th>
+              <th>작업</th>
+            </tr>
+          </thead>
+          <tbody id="vw-admin-item-tbody"></tbody>
+        </table>
       </div>
     </div>
   </div>

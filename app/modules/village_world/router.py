@@ -132,13 +132,23 @@ DEFAULT_MAP_OBJECTS = [
     {"id": 10, "map_id": "east_forest", "asset_id": "pixel_tree", "label": "", "x": 680, "y": 520, "scale": 1.0},
 ]
 
+DEFAULT_ITEMS = {
+    "item_gukbap": {"item_id": "item_gukbap", "name": "따뜻한 국밥", "category": "food", "description": "든든하게 배를 채워주는 전통 한식입니다.", "base_price": 5, "hunger_restore": 35, "thirst_restore": 10, "stamina_restore": 10},
+    "item_americano": {"item_id": "item_americano", "name": "아이스 아메리카노", "category": "drink", "description": "시원하게 갈증을 날려주는 카페 인기 메뉴입니다.", "base_price": 4, "hunger_restore": 0, "thirst_restore": 30, "stamina_restore": 5},
+    "item_kopi_joss": {"item_id": "item_kopi_joss", "name": "코피 조스 (Kopi Joss)", "category": "drink", "description": "족자카르타 명물 숯불 커피입니다.", "base_price": 6, "hunger_restore": 5, "thirst_restore": 35, "stamina_restore": 15},
+    "item_herb": {"item_id": "item_herb", "name": "숲의 회복 약초", "category": "material", "description": "동쪽 평화의 숲에서 채집한 신선한 약초입니다.", "base_price": 8, "hunger_restore": 5, "thirst_restore": 5, "stamina_restore": 25},
+    "item_wooden_sword": {"item_id": "item_wooden_sword", "name": "수련용 목검", "category": "trade", "description": "대장간에서 만든 튼튼한 목검입니다.", "base_price": 10, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 0},
+    "item_iron_ore": {"item_id": "item_iron_ore", "name": "단단한 철광석", "category": "material", "description": "대장간 화로에서 제련할 수 있는 원석입니다.", "base_price": 20, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 0},
+    "item_korean_note": {"item_id": "item_korean_note", "name": "오늘의 한국어 노트", "category": "trade", "description": "한국어 핵심 표현이 정리된 학습 노트입니다.", "base_price": 15, "hunger_restore": 0, "thirst_restore": 0, "stamina_restore": 5},
+}
+
 DEFAULT_NPCS = [
-    {"id": "npc_1", "map_id": "village_plaza", "name": "AI 대장장이 민수", "role": "무기 제작자", "x": 1020, "y": 730, "item": "수련용 목검", "price": 10, "occupied_by_user": None, "dialogues": ["대장간 입구로 들어가면 작업실 내부도 구경할 수 있어요.", "포인트가 모이면 제 자리를 인수해 직접 운영해 보세요."]},
-    {"id": "npc_2", "map_id": "village_plaza", "name": "AI 상인 지영", "role": "식량 배급관", "x": 1380, "y": 750, "item": "따뜻한 국밥", "price": 5, "occupied_by_user": None, "dialogues": ["광장 동쪽 끝으로 걸어가면 동쪽 평화의 숲으로 이어집니다!", "오늘도 좋은 하루 보내세요."]},
-    {"id": "npc_3", "map_id": "village_plaza", "name": "AI 안내원 현우", "role": "한국어 튜터", "x": 1200, "y": 930, "item": "오늘의 한국어 노트", "price": 15, "occupied_by_user": None, "dialogues": ["뒤쪽 학당 입구로 들어가면 조용한 교실이 나옵니다.", "다른 유저들과 한국어로 대화해 보세요."]},
-    {"id": "npc_4", "map_id": "east_forest", "name": "AI 숲지기 수진", "role": "약초 채집가", "x": 950, "y": 760, "item": "숲의 회복 약초", "price": 8, "occupied_by_user": None, "dialogues": ["여기는 마을 동쪽 끝과 연결된 평화의 숲입니다.", "조용히 산책하며 한국어 단어를 외우기 좋죠."]},
-    {"id": "npc_5", "map_id": "indoor_smithy", "name": "AI 견습생 철수", "role": "화로 관리자", "x": 600, "y": 420, "item": "단단한 철광석", "price": 20, "occupied_by_user": None, "dialogues": ["대장간 내부에 오신 것을 환영합니다! 입구 쪽 파란 원으로 가면 광장으로 나갑니다."]},
-    {"id": "npc_6", "map_id": "indoor_academy", "name": "AI 선생님 은지", "role": "한국어 강사", "x": 600, "y": 400, "item": "한국어 회화 비법서", "price": 25, "occupied_by_user": None, "dialogues": ["학당 교실에 오신 걸 환영해요! 자리에 앉아 함께 공부해 봅시다."]},
+    {"id": "npc_1", "map_id": "village_plaza", "name": "AI 대장장이 민수", "role": "무기 제작자", "x": 1020, "y": 730, "item_id": "item_wooden_sword", "item": "수련용 목검", "price": 10, "occupied_by_user": None, "dialogues": ["대장간 입구로 들어가면 작업실 내부도 구경할 수 있어요.", "포인트가 모이면 제 자리를 인수해 직접 운영해 보세요."]},
+    {"id": "npc_2", "map_id": "village_plaza", "name": "AI 상인 지영", "role": "식량 배급관", "x": 1380, "y": 750, "item_id": "item_gukbap", "item": "따뜻한 국밥", "price": 5, "occupied_by_user": None, "dialogues": ["국밥 한 그릇 드시면 배고픔이 35만큼 찹니다!", "광장 동쪽 끝으로 걸어가면 동쪽 평화의 숲으로 이어집니다."]},
+    {"id": "npc_3", "map_id": "village_plaza", "name": "AI 안내원 현우", "role": "한국어 튜터", "x": 1200, "y": 930, "item_id": "item_korean_note", "item": "오늘의 한국어 노트", "price": 15, "occupied_by_user": None, "dialogues": ["뒤쪽 학당 입구로 들어가면 조용한 교실이 나옵니다.", "다른 유저들과 한국어로 대화해 보세요."]},
+    {"id": "npc_4", "map_id": "east_forest", "name": "AI 숲지기 수진", "role": "약초 채집가", "x": 950, "y": 760, "item_id": "item_herb", "item": "숲의 회복 약초", "price": 8, "occupied_by_user": None, "dialogues": ["여기는 마을 동쪽 끝과 연결된 평화의 숲입니다.", "약초를 먹으면 체력이 회복됩니다."]},
+    {"id": "npc_5", "map_id": "indoor_smithy", "name": "AI 견습생 철수", "role": "화로 관리자", "x": 600, "y": 420, "item_id": "item_iron_ore", "item": "단단한 철광석", "price": 20, "occupied_by_user": None, "dialogues": ["대장간 내부에 오신 것을 환영합니다! 입구 쪽 파란 원으로 가면 광장으로 나갑니다."]},
+    {"id": "npc_6", "map_id": "indoor_academy", "name": "AI 선생님 은지", "role": "한국어 강사", "x": 600, "y": 400, "item_id": "item_americano", "item": "아이스 아메리카노", "price": 4, "occupied_by_user": None, "dialogues": ["공부하면서 시원한 아이스 아메리카노 한 잔 하세요!"]},
 ]
 
 WORLD_CACHE = {
@@ -147,9 +157,14 @@ WORLD_CACHE = {
     "portals": list(DEFAULT_PORTALS),
     "assets": dict(DEFAULT_ASSETS),
     "map_objects": list(DEFAULT_MAP_OBJECTS),
+    "items": dict(DEFAULT_ITEMS),
     "npcs": {n["id"]: dict(n) for n in DEFAULT_NPCS},
     "last_db_sync": 0.0,
 }
+
+# 오프라인/비로그인 게스트용 메모리 지갑 및 인벤토리
+MEMORY_WALLETS: dict[str, dict] = {}
+MEMORY_INVENTORIES: dict[str, dict[str, int]] = {}
 
 ACTIVE_PLAYERS: dict[str, dict] = {}
 LAST_NPC_MOVE = 0.0
@@ -182,6 +197,10 @@ def ensure_world_loaded(force: bool = False):
         if objs_res.data is not None:
             WORLD_CACHE["map_objects"] = objs_res.data
 
+        items_res = SUPABASE_CLIENT.table("game_items").select("*").execute()
+        if items_res.data:
+            WORLD_CACHE["items"] = {it["item_id"]: it for it in items_res.data}
+
         npcs_res = SUPABASE_CLIENT.table("game_npcs").select("*").execute()
         if npcs_res.data:
             for n in npcs_res.data:
@@ -192,6 +211,135 @@ def ensure_world_loaded(force: bool = False):
                     WORLD_CACHE["npcs"][n["id"]] = n
     except Exception:
         pass
+
+
+def get_or_create_wallet_and_inventory(user_key: str, display_name: str):
+    clean_key = (user_key or "guest").strip()[:80]
+    clean_name = (display_name or "모험가").strip()[:40]
+
+    if SUPABASE_CLIENT:
+        try:
+            w_res = SUPABASE_CLIENT.table("game_user_wallets").select("*").eq("user_key", clean_key).execute()
+            if w_res.data:
+                wallet = w_res.data[0]
+            else:
+                wallet = {
+                    "user_key": clean_key,
+                    "display_name": clean_name,
+                    "points": 100,
+                    "hunger": 80,
+                    "thirst": 80,
+                    "stamina": 100,
+                }
+                SUPABASE_CLIENT.table("game_user_wallets").insert(wallet).execute()
+
+            inv_res = SUPABASE_CLIENT.table("game_user_inventories").select("*").eq("user_key", clean_key).execute()
+            inv_list = []
+            for row in (inv_res.data or []):
+                if row.get("quantity", 0) <= 0:
+                    continue
+                item_meta = WORLD_CACHE["items"].get(row["item_id"], {
+                    "item_id": row["item_id"],
+                    "name": row["item_id"],
+                    "category": "trade",
+                    "description": "",
+                    "base_price": 10,
+                    "hunger_restore": 0,
+                    "thirst_restore": 0,
+                    "stamina_restore": 0,
+                })
+                inv_list.append({
+                    **item_meta,
+                    "quantity": row["quantity"],
+                })
+            return wallet, inv_list
+        except Exception:
+            pass
+
+    if clean_key not in MEMORY_WALLETS:
+        MEMORY_WALLETS[clean_key] = {
+            "user_key": clean_key,
+            "display_name": clean_name,
+            "points": 100,
+            "hunger": 80,
+            "thirst": 80,
+            "stamina": 100,
+        }
+    if clean_key not in MEMORY_INVENTORIES:
+        MEMORY_INVENTORIES[clean_key] = {}
+
+    wallet = MEMORY_WALLETS[clean_key]
+    inv_list = []
+    for item_id, qty in MEMORY_INVENTORIES[clean_key].items():
+        if qty <= 0:
+            continue
+        item_meta = WORLD_CACHE["items"].get(item_id, {
+            "item_id": item_id,
+            "name": item_id,
+            "category": "trade",
+            "description": "",
+            "base_price": 10,
+            "hunger_restore": 0,
+            "thirst_restore": 0,
+            "stamina_restore": 0,
+        })
+        inv_list.append({**item_meta, "quantity": qty})
+
+    return wallet, inv_list
+
+
+def update_wallet_and_item(user_key: str, display_name: str, points_delta: int = 0,
+                           hunger_delta: int = 0, thirst_delta: int = 0, stamina_delta: int = 0,
+                           item_id: Optional[str] = None, qty_delta: int = 0):
+    wallet, _ = get_or_create_wallet_and_inventory(user_key, display_name)
+    new_points = max(0, wallet["points"] + points_delta)
+    new_hunger = max(0, min(100, wallet["hunger"] + hunger_delta))
+    new_thirst = max(0, min(100, wallet["thirst"] + thirst_delta))
+    new_stamina = max(0, min(100, wallet["stamina"] + stamina_delta))
+
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_user_wallets").update({
+                "display_name": display_name,
+                "points": new_points,
+                "hunger": new_hunger,
+                "thirst": new_thirst,
+                "stamina": new_stamina,
+            }).eq("user_key", wallet["user_key"]).execute()
+
+            if item_id and qty_delta != 0:
+                existing = SUPABASE_CLIENT.table("game_user_inventories").select("*").eq("user_key", wallet["user_key"]).eq("item_id", item_id).execute()
+                cur_qty = existing.data[0]["quantity"] if existing.data else 0
+                next_qty = max(0, cur_qty + qty_delta)
+                if next_qty == 0 and existing.data:
+                    SUPABASE_CLIENT.table("game_user_inventories").delete().eq("id", existing.data[0]["id"]).execute()
+                elif existing.data:
+                    SUPABASE_CLIENT.table("game_user_inventories").update({"quantity": next_qty}).eq("id", existing.data[0]["id"]).execute()
+                elif next_qty > 0:
+                    SUPABASE_CLIENT.table("game_user_inventories").insert({
+                        "user_key": wallet["user_key"],
+                        "item_id": item_id,
+                        "quantity": next_qty,
+                    }).execute()
+
+            return get_or_create_wallet_and_inventory(wallet["user_key"], display_name)
+        except Exception:
+            pass
+
+    wallet["points"] = new_points
+    wallet["hunger"] = new_hunger
+    wallet["thirst"] = new_thirst
+    wallet["stamina"] = new_stamina
+
+    if item_id and qty_delta != 0:
+        inv = MEMORY_INVENTORIES.setdefault(wallet["user_key"], {})
+        next_qty = max(0, inv.get(item_id, 0) + qty_delta)
+        if next_qty == 0:
+            inv.pop(item_id, None)
+        else:
+            inv[item_id] = next_qty
+
+    return get_or_create_wallet_and_inventory(wallet["user_key"], display_name)
 
 
 class SyncRequest(BaseModel):
@@ -208,7 +356,26 @@ class SyncRequest(BaseModel):
 class InteractRequest(BaseModel):
     npc_id: str
     action: str
+    user_key: str = "guest"
     user_name: str = "모험가"
+
+
+class InventoryActionRequest(BaseModel):
+    user_key: str
+    user_name: str = "모험가"
+    item_id: str
+    action: str  # 'use' 또는 'sell'
+
+
+class ItemSaveRequest(BaseModel):
+    item_id: str
+    name: str
+    category: str = "food"
+    description: str = ""
+    base_price: int = 10
+    hunger_restore: int = 0
+    thirst_restore: int = 0
+    stamina_restore: int = 0
 
 
 class MapSaveRequest(BaseModel):
@@ -238,7 +405,7 @@ class PortalSaveRequest(BaseModel):
 class AssetSaveRequest(BaseModel):
     asset_id: str
     name: str
-    render_mode: str = "pixel"  # 'pixel', 'svg', 'image'
+    render_mode: str = "pixel"
     image_data: Optional[str] = None
     width: int = 72
     height: int = 88
@@ -304,6 +471,69 @@ async def get_map_info(map_id: str):
     }
 
 
+# 유저 지갑, 상태(배고픔/갈증/체력), 인벤토리 조회
+@router.get("/api/inventory")
+async def get_user_inventory(user_key: str, user_name: str = "모험가"):
+    ensure_world_loaded()
+    wallet, inventory = get_or_create_wallet_and_inventory(user_key, user_name)
+    return {
+        "wallet": wallet,
+        "inventory": inventory,
+        "items_catalog": list(WORLD_CACHE["items"].values()),
+    }
+
+
+# 인벤토리 아이템 사용(먹기/마시기) 또는 상점 판매
+@router.post("/api/inventory/action")
+async def handle_inventory_action(req: InventoryActionRequest):
+    ensure_world_loaded()
+    wallet, inventory = get_or_create_wallet_and_inventory(req.user_key, req.user_name)
+    owned = next((it for it in inventory if it["item_id"] == req.item_id), None)
+    if not owned or owned["quantity"] <= 0:
+        return {"status": "error", "message": "가방에 해당 아이템이 없습니다."}
+
+    item_meta = WORLD_CACHE["items"].get(req.item_id, owned)
+
+    if req.action == "use":
+        h_add = item_meta.get("hunger_restore", 0)
+        t_add = item_meta.get("thirst_restore", 0)
+        s_add = item_meta.get("stamina_restore", 0)
+        if h_add == 0 and t_add == 0 and s_add == 0:
+            return {"status": "error", "message": f"'{item_meta['name']}'은(는) 먹거나 사용할 수 없는 물품입니다."}
+
+        new_wallet, new_inv = update_wallet_and_item(
+            req.user_key, req.user_name,
+            hunger_delta=h_add, thirst_delta=t_add, stamina_delta=s_add,
+            item_id=req.item_id, qty_delta=-1
+        )
+        effects = []
+        if h_add: effects.append(f"포만감 +{h_add}")
+        if t_add: effects.append(f"갈증해소 +{t_add}")
+        if s_add: effects.append(f"체력 +{s_add}")
+        return {
+            "status": "ok",
+            "message": f"'{item_meta['name']}'을(를) 사용했습니다! ({', '.join(effects)})",
+            "wallet": new_wallet,
+            "inventory": new_inv,
+        }
+
+    if req.action == "sell":
+        sell_price = max(1, int(round(item_meta.get("base_price", 10) * 0.7)))
+        new_wallet, new_inv = update_wallet_and_item(
+            req.user_key, req.user_name,
+            points_delta=sell_price,
+            item_id=req.item_id, qty_delta=-1
+        )
+        return {
+            "status": "ok",
+            "message": f"'{item_meta['name']}'을(를) 판매해 {sell_price} P를 받았습니다.",
+            "wallet": new_wallet,
+            "inventory": new_inv,
+        }
+
+    return {"status": "error", "message": "알 수 없는 행동입니다."}
+
+
 @router.get("/api/admin/world")
 async def get_admin_world():
     ensure_world_loaded(force=True)
@@ -312,7 +542,37 @@ async def get_admin_world():
         "portals": WORLD_CACHE["portals"],
         "assets": list(WORLD_CACHE["assets"].values()),
         "objects": WORLD_CACHE["map_objects"],
+        "items": list(WORLD_CACHE["items"].values()),
     }
+
+
+@router.post("/api/admin/items")
+async def save_admin_item(req: ItemSaveRequest):
+    clean_id = re.sub(r"[^a-zA-Z0-9_-]", "_", req.item_id.strip())
+    if not clean_id:
+        return {"status": "error", "message": "아이템 ID를 입력해 주세요."}
+
+    payload = {
+        "item_id": clean_id,
+        "name": req.name.strip() or clean_id,
+        "category": req.category,
+        "description": req.description.strip(),
+        "base_price": max(1, req.base_price),
+        "hunger_restore": req.hunger_restore,
+        "thirst_restore": req.thirst_restore,
+        "stamina_restore": req.stamina_restore,
+    }
+
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_items").upsert(payload).execute()
+            ensure_world_loaded(force=True)
+            return {"status": "ok", "message": f"아이템 '{payload['name']}' 저장 완료"}
+        except Exception as e:
+            return {"status": "error", "message": f"DB 저장 오류: {str(e)}"}
+
+    WORLD_CACHE["items"][clean_id] = payload
+    return {"status": "ok", "message": f"아이템 '{payload['name']}' 저장 완료"}
 
 
 @router.post("/api/admin/maps")
@@ -413,7 +673,6 @@ async def delete_admin_portal(portal_id: int):
     return {"status": "ok", "message": "연결이 삭제되었습니다."}
 
 
-# 관리자용: 사물(오브젝트) 종류 및 업로드 이미지(PNG/SVG) 저장
 @router.post("/api/admin/assets")
 async def save_admin_asset(req: AssetSaveRequest):
     clean_id = re.sub(r"[^a-zA-Z0-9_-]", "_", req.asset_id.strip())
@@ -421,7 +680,6 @@ async def save_admin_asset(req: AssetSaveRequest):
         return {"status": "error", "message": "사물 ID를 입력해 주세요."}
 
     stored_image_data = req.image_data
-    # data:image/... 형식의 업로드 파일은 로컬 파일로도 백업 저장하고 DB에는 그대로 보관 (Render 재배포 대비)
     if stored_image_data and stored_image_data.startswith("data:image/"):
         try:
             header, b64_body = stored_image_data.split(",", 1)
@@ -479,7 +737,6 @@ async def delete_admin_asset(asset_id: str):
     return {"status": "ok", "message": "사물이 삭제되었습니다."}
 
 
-# 관리자용: 맵 위에 사물 배치 및 수정
 @router.post("/api/admin/objects")
 async def save_admin_object(req: MapObjectSaveRequest):
     payload = {
@@ -610,9 +867,22 @@ async def interact_with_resident(req: InteractRequest):
         return {"status": "ok", "message": f"[{npc['name']}] {msg}"}
 
     if req.action == "buy":
+        wallet, _ = get_or_create_wallet_and_inventory(req.user_key, req.user_name)
+        price = npc.get("price", 10)
+        if wallet["points"] < price:
+            return {"status": "error", "message": f"포인트가 부족합니다! (보유: {wallet['points']} P / 필요: {price} P)"}
+
+        item_id = npc.get("item_id") or "item_gukbap"
+        new_wallet, new_inv = update_wallet_and_item(
+            req.user_key, req.user_name,
+            points_delta=-price,
+            item_id=item_id, qty_delta=1
+        )
         return {
             "status": "ok",
-            "message": f"[{npc['name']}] '{npc['item']}'을(를) {npc['price']} 포인트에 건네주었습니다."
+            "message": f"[{npc['name']}] '{npc['item']}'을(를) {price} P에 구매해 가방에 넣었습니다!",
+            "wallet": new_wallet,
+            "inventory": new_inv,
         }
 
     if req.action == "takeover":
