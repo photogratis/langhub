@@ -24,6 +24,7 @@ window.VW_Core = (function () {
     currentMapId: 'village_plaza',
     currentMapData: null,
     currentPortals: [],
+    lockedPortalKeys: new Set(), // 도착 직후 한 번 밖으로 나갔다 오기 전까지 잠기는 출입구 목록
     adminMapsCache: [],
     adminPortalsCache: [],
     portalFilter: {
@@ -58,6 +59,33 @@ window.VW_Core = (function () {
     minimapCam: null,
     ignoreLabelsCallback: null
   };
+
+  function getPortalUniqueKey(portal, index) {
+    return portal.id !== undefined && portal.id !== null
+      ? `id_${portal.id}`
+      : `idx_${index}_${portal.portal_type}_${portal.x}_${portal.y}`;
+  }
+
+  function isPlayerInsidePortal(px, py, portal, margin = 0) {
+    if (portal.portal_type === 'edge_east') {
+      return px >= state.WORLD_W - (36 + margin);
+    }
+    if (portal.portal_type === 'edge_west') {
+      return px <= (36 + margin);
+    }
+    if (portal.portal_type === 'edge_north') {
+      return py <= (36 + margin);
+    }
+    if (portal.portal_type === 'edge_south') {
+      return py >= state.WORLD_H - (36 + margin);
+    }
+    if (portal.portal_type === 'portal') {
+      const triggerRadius = portal.radius * 0.68 + margin;
+      const dist = Phaser.Math.Distance.Between(px, py, portal.x, portal.y);
+      return dist <= triggerRadius;
+    }
+    return false;
+  }
 
   function getAvatarTextureKey(avatarId) {
     const valid = AVATAR_PRESETS.some(a => a.id === avatarId);
@@ -224,6 +252,7 @@ window.VW_Core = (function () {
     state.characterGroup = null;
     state.selectedNpc = null;
     state.isTransitioningMap = false;
+    state.lockedPortalKeys.clear();
 
     const localName = detectLocalUserName();
     state.myPlayerName = localName || guestDefaultName;
@@ -272,7 +301,6 @@ window.VW_Core = (function () {
       };
     }
 
-    // 입구/연결 목록 검색·필터·정렬·페이지 이벤트 바인딩
     const searchInput = document.getElementById('vw-portal-search');
     const filterMapSel = document.getElementById('vw-portal-filter-map');
     const sortSel = document.getElementById('vw-portal-sort-select');
@@ -317,7 +345,6 @@ window.VW_Core = (function () {
       };
     }
 
-    // 테이블 헤더 클릭 정렬
     document.querySelectorAll('#vw-admin-sec-portals th.vw-sortable').forEach(th => {
       th.onclick = () => {
         const field = th.getAttribute('data-sort');
@@ -520,7 +547,6 @@ window.VW_Core = (function () {
       mapNameLookup[m.map_id] = m.name;
     });
 
-    // 1. 검색 및 출발 맵 필터링
     const { search, fromMap, sortBy, sortDir, pageSize } = state.portalFilter;
     let filtered = state.adminPortalsCache.filter(p => {
       if (fromMap && p.from_map_id !== fromMap) return false;
@@ -533,7 +559,6 @@ window.VW_Core = (function () {
       return true;
     });
 
-    // 2. 정렬 (오름차순 / 내림차순)
     filtered.sort((a, b) => {
       let va = a[sortBy] ?? '';
       let vb = b[sortBy] ?? '';
@@ -546,7 +571,6 @@ window.VW_Core = (function () {
       return sortDir === 'desc' ? -cmp : cmp;
     });
 
-    // 3. 페이지 계산
     const totalCount = filtered.length;
     const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
     if (state.portalFilter.page > totalPages) {
@@ -1066,6 +1090,15 @@ window.VW_Core = (function () {
     const targetX = spawnX !== null ? spawnX : mapData.spawn_x;
     const targetY = spawnY !== null ? spawnY : mapData.spawn_y;
 
+    // 도착 좌표와 겹치거나 근처(여유 반경 24px)에 있는 출입구는 '잠금 상태'로 등록해
+    // 플레이어가 밖으로 한 번 완전히 나갔다가 들어올 때까지 작동하지 않게 보호
+    state.lockedPortalKeys.clear();
+    portals.forEach((portal, idx) => {
+      if (isPlayerInsidePortal(targetX, targetY, portal, 24)) {
+        state.lockedPortalKeys.add(getPortalUniqueKey(portal, idx));
+      }
+    });
+
     rebuildSceneForCurrentMap(targetX, targetY);
   }
 
@@ -1151,25 +1184,20 @@ window.VW_Core = (function () {
     const px = state.player.x;
     const py = state.player.y;
 
-    for (const portal of state.currentPortals) {
-      let triggered = false;
+    for (let i = 0; i < state.currentPortals.length; i++) {
+      const portal = state.currentPortals[i];
+      const pKey = getPortalUniqueKey(portal, i);
 
-      if (portal.portal_type === 'edge_east' && px >= state.WORLD_W - 32) {
-        triggered = true;
-      } else if (portal.portal_type === 'edge_west' && px <= 32) {
-        triggered = true;
-      } else if (portal.portal_type === 'edge_north' && py <= 32) {
-        triggered = true;
-      } else if (portal.portal_type === 'edge_south' && py >= state.WORLD_H - 32) {
-        triggered = true;
-      } else if (portal.portal_type === 'portal') {
-        const dist = Phaser.Math.Distance.Between(px, py, portal.x, portal.y);
-        if (dist <= portal.radius * 0.65) {
-          triggered = true;
+      // 방금 도착해 잠겨 있는 출입구라면, 밖으로 충분히 벗어나기 전까지 절대 작동하지 않음
+      if (state.lockedPortalKeys.has(pKey)) {
+        if (!isPlayerInsidePortal(px, py, portal, 18)) {
+          // 출구 영역 바깥으로 완전히 걸어 나갔으므로 잠금 해제 (이제 다시 들어가면 이동 가능)
+          state.lockedPortalKeys.delete(pKey);
         }
+        continue;
       }
 
-      if (triggered) {
+      if (isPlayerInsidePortal(px, py, portal, 0)) {
         state.isTransitioningMap = true;
         closeDialog();
         loadMapFromServer(portal.to_map_id, portal.target_x, portal.target_y);
