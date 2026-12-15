@@ -12,6 +12,9 @@
 
   let player = null;
   let playerLabel = null;
+  let targetPoint = null; // 터치 이동 목적지
+  let targetMarker = null;
+
   let cursors = null;
   let wasd = null;
   let spaceKey = null;
@@ -34,7 +37,6 @@
     return myPlayerName;
   }
 
-  // 화면을 막지 않고 백그라운드에서 API 경로 자동 탐색
   async function findApiBaseInBackground() {
     const candidates = [
       '/api/village_world',
@@ -81,7 +83,7 @@
 
     const statusEl = document.getElementById('vw-conn-status');
     if (statusEl) {
-      statusEl.innerText = '오프라인 모드 (라우터 확인 필요)';
+      statusEl.innerText = '오프라인 모드';
       statusEl.style.color = '#bf616a';
     }
   }
@@ -89,7 +91,6 @@
   function startVillageWorld() {
     const container = document.getElementById('vw-phaser-container');
     if (!container) {
-      // shell.js가 HTML을 아직 붙이는 중이면 0.1초 뒤 재시도
       setTimeout(startVillageWorld, 100);
       return;
     }
@@ -103,7 +104,7 @@
         script.src = 'https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js';
         script.onload = createGameCanvas;
         script.onerror = function () {
-          container.innerHTML = '<div style="padding:40px; text-align:center; color:#bf616a;">게임 엔진을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.</div>';
+          container.innerHTML = '<div style="padding:40px; text-align:center; color:#bf616a;">게임 엔진을 불러오지 못했습니다.</div>';
         };
         document.head.appendChild(script);
       } else {
@@ -134,6 +135,7 @@
     npcSprites = {};
     npcLabels = {};
     otherPlayers = {};
+    targetPoint = null;
 
     const btnTalk = document.getElementById('vw-btn-talk');
     const btnBuy = document.getElementById('vw-btn-buy');
@@ -145,12 +147,16 @@
     if (btnTakeover) btnTakeover.onclick = () => sendAction('takeover');
     if (btnClose) btnClose.onclick = closeDialog;
 
-    // 1단계: 네트워크 대기 없이 게임 화면 즉시 생성
     const config = {
-      type: Phaser.CANVAS, // 엣지/크롬 모두에서 WebGL 충돌 없이 100% 렌더링되는 모드
+      type: Phaser.CANVAS,
       width: 960,
       height: 600,
       parent: 'vw-phaser-container',
+      // PC 및 휴대폰 화면 크기에 자동 맞춤 설정
+      scale: {
+        mode: Phaser.Scale.FIT,
+        autoCenter: Phaser.Scale.CENTER_BOTH
+      },
       physics: {
         default: 'arcade',
         arcade: { debug: false }
@@ -163,8 +169,6 @@
     };
 
     gameInstance = new Phaser.Game(config);
-
-    // 2단계: 백그라운드에서 서버 연결 시작
     findApiBaseInBackground();
   }
 
@@ -228,6 +232,10 @@
     bg.fillStyle(0x88c0d0, 0.5);
     bg.fillCircle(480, 300, 38);
 
+    // 터치 목적지 표시 원
+    targetMarker = this.add.circle(0, 0, 10, 0x88c0d0, 0.5);
+    targetMarker.setVisible(false);
+
     // 내 플레이어 생성
     player = this.physics.add.sprite(480, 480, 'vw_player_tex');
     player.setCollideWorldBounds(true);
@@ -243,7 +251,34 @@
     spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
 
-    // 주기적 서버 동기화 시작
+    // 휴대폰 터치 / 마우스 클릭 이동 지원
+    this.input.on('pointerdown', (pointer) => {
+      const dialogBox = document.getElementById('vw-dialog-box');
+      if (dialogBox && dialogBox.style.display === 'block') return;
+
+      // 주민을 직접 터치했는지 확인
+      let clickedNpc = null;
+      Object.values(npcSprites).forEach(sprite => {
+        const distToClick = Phaser.Math.Distance.Between(pointer.x, pointer.y, sprite.x, sprite.y);
+        if (distToClick < 32) {
+          clickedNpc = sprite;
+        }
+      });
+
+      if (clickedNpc) {
+        const distToPlayer = Phaser.Math.Distance.Between(player.x, player.y, clickedNpc.x, clickedNpc.y);
+        if (distToPlayer < 95) {
+          openNpcDialog(clickedNpc.npcData);
+          return;
+        }
+      }
+
+      // 터치한 위치로 이동 목표 설정
+      targetPoint = { x: pointer.x, y: pointer.y };
+      targetMarker.setPosition(pointer.x, pointer.y);
+      targetMarker.setVisible(true);
+    });
+
     syncTimer = setInterval(() => {
       if (!document.getElementById('vw-phaser-container')) {
         clearInterval(syncTimer);
@@ -277,7 +312,6 @@
       syncPlayers(data.players || []);
       syncResidents(data.residents || []);
     } catch (e) {
-      // 일시적 통신 지연 무시
     } finally {
       isSyncing = false;
     }
@@ -388,11 +422,40 @@
       return;
     }
 
-    if (cursors.left.isDown || wasd.A.isDown) player.setVelocityX(-speed);
-    else if (cursors.right.isDown || wasd.D.isDown) player.setVelocityX(speed);
+    let keyPressed = false;
+    if (cursors.left.isDown || wasd.A.isDown) {
+      player.setVelocityX(-speed);
+      keyPressed = true;
+    } else if (cursors.right.isDown || wasd.D.isDown) {
+      player.setVelocityX(speed);
+      keyPressed = true;
+    }
 
-    if (cursors.up.isDown || wasd.W.isDown) player.setVelocityY(-speed);
-    else if (cursors.down.isDown || wasd.S.isDown) player.setVelocityY(speed);
+    if (cursors.up.isDown || wasd.W.isDown) {
+      player.setVelocityY(-speed);
+      keyPressed = true;
+    } else if (cursors.down.isDown || wasd.S.isDown) {
+      player.setVelocityY(speed);
+      keyPressed = true;
+    }
+
+    // 키보드 입력 시 터치 이동 취소
+    if (keyPressed && targetPoint) {
+      targetPoint = null;
+      if (targetMarker) targetMarker.setVisible(false);
+    }
+
+    // 터치 목적지로 이동 처리
+    if (!keyPressed && targetPoint) {
+      const dist = Phaser.Math.Distance.Between(player.x, player.y, targetPoint.x, targetPoint.y);
+      if (dist > 6) {
+        activeScene.physics.moveTo(player, targetPoint.x, targetPoint.y, speed);
+      } else {
+        player.setVelocity(0);
+        targetPoint = null;
+        if (targetMarker) targetMarker.setVisible(false);
+      }
+    }
 
     if (playerLabel) {
       playerLabel.setPosition(player.x, player.y + 28);
@@ -405,7 +468,7 @@
 
   function openNearestNpcDialog() {
     let nearest = null;
-    let minDist = 90;
+    let minDist = 95;
 
     Object.values(npcSprites).forEach(sprite => {
       const dist = Phaser.Math.Distance.Between(player.x, player.y, sprite.x, sprite.y);
@@ -416,12 +479,16 @@
     });
 
     if (nearest) {
-      selectedNpc = nearest;
-      document.getElementById('vw-dialog-title').innerText = `${nearest.name} - [${nearest.role}]`;
-      document.getElementById('vw-dialog-text').innerText =
-        `판매 물품: ${nearest.item} (${nearest.price} P)\n원하시는 행동을 선택하세요.`;
-      document.getElementById('vw-dialog-box').style.display = 'block';
+      openNpcDialog(nearest);
     }
+  }
+
+  function openNpcDialog(npc) {
+    selectedNpc = npc;
+    document.getElementById('vw-dialog-title').innerText = `${npc.name} - [${npc.role}]`;
+    document.getElementById('vw-dialog-text').innerText =
+      `판매 물품: ${npc.item} (${npc.price} P)\n원하시는 행동을 선택하세요.`;
+    document.getElementById('vw-dialog-box').style.display = 'block';
   }
 
   async function sendAction(action) {
@@ -457,7 +524,6 @@
     selectedNpc = null;
   }
 
-  // 즉시 실행 및 전역 초기화 함수 등록
   window.init_village_world = startVillageWorld;
   startVillageWorld();
 })();
