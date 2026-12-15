@@ -4,6 +4,14 @@ window.VW_Core = (function () {
   const START_X = 1200;
   const START_Y = 850;
 
+  // 캐릭터끼리 서로 통과할 수 있는 안전/입구 구역 목록 (원형 구역)
+  const PASS_THROUGH_ZONES = [
+    { name: '중앙 광장 안전지대', x: 1200, y: 800, radius: 170 },
+    { name: '대장간 입구', x: 960, y: 715, radius: 65 },
+    { name: '식량 거래소 입구', x: 1440, y: 735, radius: 65 },
+    { name: '한국어 학당 입구', x: 1200, y: 1085, radius: 65 }
+  ];
+
   const myPlayerId = 'p_' + Math.random().toString(36).substring(2, 10);
   const guestDefaultName = '모험가-' + myPlayerId.slice(2, 6);
 
@@ -12,6 +20,7 @@ window.VW_Core = (function () {
     WORLD_H,
     START_X,
     START_Y,
+    PASS_THROUGH_ZONES,
     userPoints: 100,
     apiBase: null,
     myPlayerId,
@@ -22,12 +31,22 @@ window.VW_Core = (function () {
     otherPlayers: {},
     player: null,
     playerLabel: null,
+    obstacleGroup: null,
+    characterGroup: null,
     syncTimer: null,
     isSyncing: false,
     gameInstance: null,
     activeScene: null,
     ignoreLabelsCallback: null
   };
+
+  function isPointInPassThroughZone(x, y) {
+    return PASS_THROUGH_ZONES.some(zone => {
+      const dx = x - zone.x;
+      const dy = y - zone.y;
+      return (dx * dx + dy * dy) <= (zone.radius * zone.radius);
+    });
+  }
 
   function detectLocalUserName() {
     try {
@@ -186,6 +205,8 @@ window.VW_Core = (function () {
     state.otherPlayers = {};
     state.player = null;
     state.playerLabel = null;
+    state.obstacleGroup = null;
+    state.characterGroup = null;
     state.selectedNpc = null;
 
     const localName = detectLocalUserName();
@@ -341,11 +362,28 @@ window.VW_Core = (function () {
     g.lineStyle(4, 0xadb5bd, 0.6);
     g.strokeEllipse(1200, 800, 920, 520);
 
-    // 중앙 분수대
-    const fountain = scene.physics.add.staticSprite(1200, 780, 'vw_fountain');
-    fountain.setDepth(fountain.y);
+    // 통과 가능 구역(안전지대/입구) 바닥 표시 그리기
+    const zoneGraphics = scene.add.graphics();
+    zoneGraphics.setDepth(-999);
+    PASS_THROUGH_ZONES.forEach(zone => {
+      zoneGraphics.fillStyle(0x38bdf8, 0.14);
+      zoneGraphics.fillCircle(zone.x, zone.y, zone.radius);
+      zoneGraphics.lineStyle(2, 0x7dd3fc, 0.45);
+      zoneGraphics.strokeCircle(zone.x, zone.y, zone.radius);
+    });
 
-    // 상점 건물
+    // 고정 장애물 그룹 (분수대, 상점 건물, 나무)
+    state.obstacleGroup = scene.physics.add.staticGroup();
+    // 다른 캐릭터 및 NPC 그룹 (동적 충돌용)
+    state.characterGroup = scene.physics.add.group({ immovable: true });
+
+    // 1. 중앙 분수대 (발밑 타원 중심에만 충돌 영역 설정)
+    const fountain = state.obstacleGroup.create(1200, 780, 'vw_fountain');
+    fountain.setDepth(fountain.y);
+    fountain.body.setSize(136, 48);
+    fountain.body.setOffset(22, 42);
+
+    // 2. 상점 건물 3채 (건물 몸체 하단에만 충돌 영역 설정 -> 지붕 뒤로는 걸어갈 수 있음)
     const shopPositions = [
       { x: 960, y: 650, label: '대장간 부스' },
       { x: 1440, y: 670, label: '식량 거래소' },
@@ -353,8 +391,11 @@ window.VW_Core = (function () {
     ];
 
     shopPositions.forEach(s => {
-      const shop = scene.physics.add.staticSprite(s.x, s.y, 'vw_shop_building');
+      const shop = state.obstacleGroup.create(s.x, s.y, 'vw_shop_building');
       shop.setDepth(shop.y);
+      shop.body.setSize(96, 36);
+      shop.body.setOffset(22, 54);
+
       const sign = scene.add.text(s.x, s.y - 54, s.label, {
         fontSize: '12px',
         color: '#fef08a',
@@ -364,7 +405,7 @@ window.VW_Core = (function () {
       sign.setDepth(shop.y + 1);
     });
 
-    // 나무
+    // 3. 나무 14그루 (나무 밑동 기둥에만 충돌 영역 설정)
     const treeCoords = [
       [750, 580], [820, 920], [1580, 560], [1620, 940],
       [620, 760], [1780, 780], [1050, 480], [1360, 490],
@@ -372,14 +413,38 @@ window.VW_Core = (function () {
       [520, 1180], [1880, 1160]
     ];
     treeCoords.forEach(([tx, ty]) => {
-      const tree = scene.add.sprite(tx, ty, 'vw_pixel_tree');
+      const tree = state.obstacleGroup.create(tx, ty, 'vw_pixel_tree');
       tree.setDepth(ty + 30);
+      tree.body.setSize(22, 16);
+      tree.body.setOffset(25, 62);
     });
 
-    // 내 플레이어
+    // 4. 내 플레이어 생성 (발밑 기준으로 충돌 박스 설정)
     state.player = scene.physics.add.sprite(START_X, START_Y, 'vw_player_tex');
     state.player.setCollideWorldBounds(true);
+    state.player.body.setSize(24, 14);
+    state.player.body.setOffset(12, 30);
     state.player.setDepth(state.player.y);
+
+    // 장애물과는 항상 충돌 (통과 불가)
+    scene.physics.add.collider(state.player, state.obstacleGroup);
+
+    // 다른 플레이어·AI 주민과는 '통과 구역' 밖에 있을 때만 충돌!
+    scene.physics.add.collider(
+      state.player,
+      state.characterGroup,
+      null,
+      (playerObj, otherObj) => {
+        const myInZone = isPointInPassThroughZone(playerObj.x, playerObj.y);
+        const otherInZone = isPointInPassThroughZone(otherObj.x, otherObj.y);
+        // 둘 중 한 명이라도 통과 구역(입구/광장 안전지대)에 있으면 통과 허용(false 반환)
+        if (myInZone || otherInZone) {
+          return false;
+        }
+        return true;
+      },
+      scene
+    );
 
     state.playerLabel = scene.add.text(START_X, START_Y + 32, `${state.myPlayerName} (나)`, {
       fontSize: '13px',
@@ -435,7 +500,7 @@ window.VW_Core = (function () {
 
   function syncPlayers(players) {
     const scene = state.activeScene;
-    if (!scene) return;
+    if (!scene || !state.characterGroup) return;
 
     const countEl = document.getElementById('vw-online-count');
     if (countEl) countEl.innerText = players.length;
@@ -447,8 +512,12 @@ window.VW_Core = (function () {
       currentIds.add(p.id);
 
       if (!state.otherPlayers[p.id]) {
-        const sprite = scene.add.sprite(p.x, p.y, 'vw_other_player_tex');
+        const sprite = state.characterGroup.create(p.x, p.y, 'vw_other_player_tex');
+        sprite.setImmovable(true);
+        sprite.body.setSize(24, 14);
+        sprite.body.setOffset(12, 30);
         sprite.setDepth(p.y);
+
         const label = scene.add.text(p.x, p.y + 32, p.name, {
           fontSize: '12px',
           color: '#ffffff',
@@ -464,6 +533,10 @@ window.VW_Core = (function () {
         target.label.setText(p.name);
         target.sprite.setDepth(p.y);
         target.label.setDepth(p.y + 1);
+
+        // 통과 구역 안에서는 반투명하게 표시해 통과 가능 상태 시각화
+        const inZone = isPointInPassThroughZone(p.x, p.y);
+        target.sprite.setAlpha(inZone ? 0.72 : 1.0);
 
         scene.tweens.add({
           targets: target.sprite,
@@ -493,13 +566,16 @@ window.VW_Core = (function () {
 
   function syncResidents(residents) {
     const scene = state.activeScene;
-    if (!scene) return;
+    if (!scene || !state.characterGroup) return;
 
     residents.forEach(npc => {
       const tex = npc.occupied_by_user ? 'vw_user_npc_tex' : 'vw_npc_tex';
 
       if (!state.npcSprites[npc.id]) {
-        const sprite = scene.physics.add.sprite(npc.x, npc.y, tex);
+        const sprite = state.characterGroup.create(npc.x, npc.y, tex);
+        sprite.setImmovable(true);
+        sprite.body.setSize(24, 14);
+        sprite.body.setOffset(12, 30);
         sprite.npcData = npc;
         sprite.setDepth(npc.y);
         state.npcSprites[npc.id] = sprite;
@@ -519,6 +595,9 @@ window.VW_Core = (function () {
         sprite.npcData = npc;
         sprite.setDepth(npc.y);
         state.npcLabels[npc.id].setDepth(npc.y + 1);
+
+        const inZone = isPointInPassThroughZone(npc.x, npc.y);
+        sprite.setAlpha(inZone ? 0.75 : 1.0);
 
         scene.tweens.add({
           targets: sprite,
@@ -542,13 +621,19 @@ window.VW_Core = (function () {
   function updatePlayerDepthAndHud() {
     if (!state.player) return;
     state.player.setDepth(state.player.y);
+
+    // 내 캐릭터가 통과 가능 구역에 들어가면 살짝 반투명하게 표시
+    const myInZone = isPointInPassThroughZone(state.player.x, state.player.y);
+    state.player.setAlpha(myInZone ? 0.75 : 1.0);
+
     if (state.playerLabel) {
       state.playerLabel.setPosition(state.player.x, state.player.y + 32);
       state.playerLabel.setDepth(state.player.y + 1);
     }
     const coordsEl = document.getElementById('vw-coords');
     if (coordsEl) {
-      coordsEl.innerText = `${Math.round(state.player.x)}, ${Math.round(state.player.y)}`;
+      const zoneTag = myInZone ? ' [통과구역]' : '';
+      coordsEl.innerText = `${Math.round(state.player.x)}, ${Math.round(state.player.y)}${zoneTag}`;
     }
   }
 
@@ -633,6 +718,7 @@ window.VW_Core = (function () {
     openNearestNpcDialog,
     openNpcDialog,
     closeDialog,
-    isDialogOpen
+    isDialogOpen,
+    isPointInPassThroughZone
   };
 })();
