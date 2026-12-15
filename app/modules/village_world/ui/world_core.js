@@ -3,16 +3,12 @@ window.VW_Core = (function () {
   const guestDefaultName = '모험가-' + myPlayerId.slice(2, 6);
   const savedAvatar = localStorage.getItem('vw_selected_avatar') || 'knight_m';
 
-  // 남성형 5종 + 여성형 5종 도트 캐릭터 프리셋
   const AVATAR_PRESETS = [
-    // 남성형 5종
     { id: 'knight_m', name: '푸른 기사 (남)', desc: '마을의 수호 기사', gender: 'm', cloak: 0x3b6ea5, hair: 0x2b2118, trim: 0x88c0d0, hat: 'none' },
     { id: 'mage_m', name: '고깔 마법사 (남)', desc: '지혜의 아크메이지', gender: 'm', cloak: 0x6d28d9, hair: 0xe2e8f0, trim: 0xfde047, hat: 'wizard' },
     { id: 'merchant_m', name: '황금 상인 (남)', desc: '거래소의 큰손', gender: 'm', cloak: 0xb45309, hair: 0x1f2937, trim: 0xfbbf24, hat: 'turban' },
     { id: 'warrior_m', name: '붉은 전사 (남)', desc: '열정의 개척자', gender: 'm', cloak: 0xb91c1c, hair: 0x111827, trim: 0xfca5a5, hat: 'headband' },
     { id: 'scholar_m', name: '학당 선비 (남)', desc: '갓을 쓴 한국어 학자', gender: 'm', cloak: 0xf1f5f9, hair: 0x0f172a, trim: 0x38bdf8, hat: 'gat' },
-
-    // 여성형 5종 (긴 머리, 트윈테일, 리본, 치마 도트 표현)
     { id: 'knight_f', name: '은빛 여기사 (여)', desc: '용맹한 마을 수호자', gender: 'f', cloak: 0x2563eb, hair: 0xfacc15, trim: 0xbae6fd, hat: 'ribbon' },
     { id: 'mage_f', name: '별빛 마녀 (여)', desc: '신비로운 마법사', gender: 'f', cloak: 0x9333ea, hair: 0xf472b6, trim: 0xfef08a, hat: 'wizard' },
     { id: 'ranger_f', name: '숲의 요정 (여)', desc: '초록 망토의 여행자', gender: 'f', cloak: 0x16a34a, hair: 0x92400e, trim: 0xbef264, hat: 'hood' },
@@ -28,6 +24,8 @@ window.VW_Core = (function () {
     currentMapId: 'village_plaza',
     currentMapData: null,
     currentPortals: [],
+    adminMapsCache: [],
+    adminPortalsCache: [],
     PASS_THROUGH_ZONES: [],
     AVATAR_PRESETS,
     userPoints: 100,
@@ -238,8 +236,275 @@ window.VW_Core = (function () {
     const btnAvatarClose = document.getElementById('vw-btn-avatar-close');
     if (btnAvatar) btnAvatar.onclick = openAvatarModal;
     if (btnAvatarClose) btnAvatarClose.onclick = closeAvatarModal;
+
+    // 관리자 버튼 및 탭 바인딩
+    const btnAdmin = document.getElementById('vw-btn-admin');
+    const btnAdminClose = document.getElementById('vw-btn-admin-close');
+    if (btnAdmin) btnAdmin.onclick = openAdminModal;
+    if (btnAdminClose) btnAdminClose.onclick = closeAdminModal;
+
+    const tabMaps = document.getElementById('vw-tab-maps');
+    const tabPortals = document.getElementById('vw-tab-portals');
+    if (tabMaps) tabMaps.onclick = () => switchAdminTab('maps');
+    if (tabPortals) tabPortals.onclick = () => switchAdminTab('portals');
+
+    const btnSaveMap = document.getElementById('vw-btn-save-map');
+    const btnSavePortal = document.getElementById('vw-btn-save-portal');
+    const btnResetPortal = document.getElementById('vw-btn-reset-portal');
+    const btnUseMyPos = document.getElementById('vw-btn-use-my-pos');
+
+    if (btnSaveMap) btnSaveMap.onclick = saveAdminMap;
+    if (btnSavePortal) btnSavePortal.onclick = saveAdminPortal;
+    if (btnResetPortal) btnResetPortal.onclick = resetPortalForm;
+    if (btnUseMyPos) {
+      btnUseMyPos.onclick = () => {
+        if (!state.player) return;
+        document.getElementById('vw-portal-in-from').value = state.currentMapId;
+        document.getElementById('vw-portal-in-x').value = Math.round(state.player.x);
+        document.getElementById('vw-portal-in-y').value = Math.round(state.player.y);
+      };
+    }
   }
 
+  // --- 관리자 패널 로직 ---
+  function switchAdminTab(tab) {
+    const tabMaps = document.getElementById('vw-tab-maps');
+    const tabPortals = document.getElementById('vw-tab-portals');
+    const secMaps = document.getElementById('vw-admin-sec-maps');
+    const secPortals = document.getElementById('vw-admin-sec-portals');
+
+    if (tab === 'maps') {
+      tabMaps.classList.add('active');
+      tabPortals.classList.remove('active');
+      secMaps.style.display = 'block';
+      secPortals.style.display = 'none';
+    } else {
+      tabMaps.classList.remove('active');
+      tabPortals.classList.add('active');
+      secMaps.style.display = 'none';
+      secPortals.style.display = 'block';
+    }
+  }
+
+  async function openAdminModal() {
+    const modal = document.getElementById('vw-admin-modal');
+    if (!modal) return;
+    document.getElementById('vw-admin-msg').innerText = '';
+    modal.style.display = 'flex';
+    await refreshAdminWorldData();
+  }
+
+  function closeAdminModal() {
+    const modal = document.getElementById('vw-admin-modal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  async function refreshAdminWorldData() {
+    if (!state.apiBase) return;
+    try {
+      const res = await fetch(`${state.apiBase}/api/admin/world`);
+      if (!res.ok) return;
+      const data = await res.json();
+      state.adminMapsCache = data.maps || [];
+      state.adminPortalsCache = data.portals || [];
+      renderAdminMapsTable();
+      renderAdminPortalsTable();
+    } catch (e) {}
+  }
+
+  function renderAdminMapsTable() {
+    const tbody = document.getElementById('vw-admin-map-tbody');
+    const fromSel = document.getElementById('vw-portal-in-from');
+    const toSel = document.getElementById('vw-portal-in-to');
+    if (!tbody) return;
+
+    tbody.innerHTML = '';
+    if (fromSel) fromSel.innerHTML = '';
+    if (toSel) toSel.innerHTML = '';
+
+    state.adminMapsCache.forEach(m => {
+      if (fromSel) {
+        const opt1 = document.createElement('option');
+        opt1.value = m.map_id;
+        opt1.textContent = `${m.name} (${m.map_id})`;
+        if (m.map_id === state.currentMapId) opt1.selected = true;
+        fromSel.appendChild(opt1);
+      }
+      if (toSel) {
+        const opt2 = document.createElement('option');
+        opt2.value = m.map_id;
+        opt2.textContent = `${m.name} (${m.map_id})`;
+        toSel.appendChild(opt2);
+      }
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td><strong>${m.map_id}</strong></td>
+        <td>${m.name}</td>
+        <td>${m.theme}</td>
+        <td>${m.width}x${m.height}</td>
+        <td>${m.is_pass_through_all ? '예' : '아니오'}</td>
+        <td style="display:flex; gap:4px;">
+          <button type="button" class="vw-btn vw-btn-sm vw-btn-primary" data-go="${m.map_id}">이동</button>
+          <button type="button" class="vw-btn vw-btn-sm" data-edit="${m.map_id}">수정</button>
+          ${m.map_id !== 'village_plaza' ? `<button type="button" class="vw-btn vw-btn-sm" style="background:#bf616a;" data-del="${m.map_id}">삭제</button>` : ''}
+        </td>
+      `;
+      tr.querySelector('[data-go]').onclick = async () => {
+        closeAdminModal();
+        await loadMapFromServer(m.map_id, m.spawn_x, m.spawn_y);
+      };
+      tr.querySelector('[data-edit]').onclick = () => {
+        document.getElementById('vw-map-in-id').value = m.map_id;
+        document.getElementById('vw-map-in-name').value = m.name;
+        document.getElementById('vw-map-in-theme').value = m.theme;
+        document.getElementById('vw-map-in-w').value = m.width;
+        document.getElementById('vw-map-in-h').value = m.height;
+        document.getElementById('vw-map-in-sx').value = m.spawn_x;
+        document.getElementById('vw-map-in-sy').value = m.spawn_y;
+        document.getElementById('vw-map-in-pass').checked = Boolean(m.is_pass_through_all);
+      };
+      const delBtn = tr.querySelector('[data-del]');
+      if (delBtn) {
+        delBtn.onclick = () => deleteAdminMap(m.map_id);
+      }
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function saveAdminMap() {
+    if (!state.apiBase) return;
+    const payload = {
+      map_id: document.getElementById('vw-map-in-id').value.trim(),
+      name: document.getElementById('vw-map-in-name').value.trim(),
+      theme: document.getElementById('vw-map-in-theme').value,
+      width: parseInt(document.getElementById('vw-map-in-w').value || '2400', 10),
+      height: parseInt(document.getElementById('vw-map-in-h').value || '1600', 10),
+      spawn_x: parseInt(document.getElementById('vw-map-in-sx').value || '1200', 10),
+      spawn_y: parseInt(document.getElementById('vw-map-in-sy').value || '800', 10),
+      is_pass_through_all: document.getElementById('vw-map-in-pass').checked
+    };
+
+    const res = await fetch(`${state.apiBase}/api/admin/maps`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      await refreshAdminWorldData();
+      if (payload.map_id === state.currentMapId) {
+        await loadMapFromServer(state.currentMapId, state.player ? state.player.x : null, state.player ? state.player.y : null);
+      }
+    }
+  }
+
+  async function deleteAdminMap(mapId) {
+    if (!state.apiBase) return;
+    const res = await fetch(`${state.apiBase}/api/admin/maps/${mapId}`, { method: 'DELETE' });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      await refreshAdminWorldData();
+      if (state.currentMapId === mapId) {
+        await loadMapFromServer('village_plaza', 1200, 850);
+      }
+    }
+  }
+
+  function resetPortalForm() {
+    document.getElementById('vw-portal-in-id').value = '';
+    document.getElementById('vw-portal-in-label').value = '';
+    document.getElementById('vw-portal-in-type').value = 'portal';
+    document.getElementById('vw-portal-in-r').value = '65';
+  }
+
+  function renderAdminPortalsTable() {
+    const tbody = document.getElementById('vw-admin-portal-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    const typeNames = {
+      portal: '입구/포털',
+      edge_east: '동쪽 끝 경계',
+      edge_west: '서쪽 끝 경계',
+      edge_north: '북쪽 끝 경계',
+      edge_south: '남쪽 끝 경계'
+    };
+
+    state.adminPortalsCache.forEach(p => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${p.from_map_id}</td>
+        <td>${typeNames[p.portal_type] || p.portal_type}</td>
+        <td><strong>${p.label}</strong> (${p.x}, ${p.y})</td>
+        <td>${p.to_map_id} (${p.target_x}, ${p.target_y})</td>
+        <td style="display:flex; gap:4px;">
+          <button type="button" class="vw-btn vw-btn-sm" data-edit="${p.id}">수정</button>
+          <button type="button" class="vw-btn vw-btn-sm" style="background:#bf616a;" data-del="${p.id}">삭제</button>
+        </td>
+      `;
+      tr.querySelector('[data-edit]').onclick = () => {
+        document.getElementById('vw-portal-in-id').value = p.id;
+        document.getElementById('vw-portal-in-from').value = p.from_map_id;
+        document.getElementById('vw-portal-in-type').value = p.portal_type;
+        document.getElementById('vw-portal-in-label').value = p.label;
+        document.getElementById('vw-portal-in-x').value = p.x;
+        document.getElementById('vw-portal-in-y').value = p.y;
+        document.getElementById('vw-portal-in-r').value = p.radius;
+        document.getElementById('vw-portal-in-to').value = p.to_map_id;
+        document.getElementById('vw-portal-in-tx').value = p.target_x;
+        document.getElementById('vw-portal-in-ty').value = p.target_y;
+      };
+      tr.querySelector('[data-del]').onclick = () => deleteAdminPortal(p.id);
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function saveAdminPortal() {
+    if (!state.apiBase) return;
+    const rawId = document.getElementById('vw-portal-in-id').value;
+    const payload = {
+      id: rawId ? parseInt(rawId, 10) : null,
+      from_map_id: document.getElementById('vw-portal-in-from').value,
+      portal_type: document.getElementById('vw-portal-in-type').value,
+      label: document.getElementById('vw-portal-in-label').value.trim(),
+      x: parseInt(document.getElementById('vw-portal-in-x').value || '0', 10),
+      y: parseInt(document.getElementById('vw-portal-in-y').value || '0', 10),
+      radius: parseInt(document.getElementById('vw-portal-in-r').value || '65', 10),
+      to_map_id: document.getElementById('vw-portal-in-to').value,
+      target_x: parseInt(document.getElementById('vw-portal-in-tx').value || '600', 10),
+      target_y: parseInt(document.getElementById('vw-portal-in-ty').value || '720', 10)
+    };
+
+    const res = await fetch(`${state.apiBase}/api/admin/portals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      resetPortalForm();
+      await refreshAdminWorldData();
+      // 현재 보고 있는 맵의 입구가 수정/추가되었으면 즉시 반영
+      await loadMapFromServer(state.currentMapId, state.player ? state.player.x : null, state.player ? state.player.y : null);
+    }
+  }
+
+  async function deleteAdminPortal(portalId) {
+    if (!state.apiBase) return;
+    const res = await fetch(`${state.apiBase}/api/admin/portals/${portalId}`, { method: 'DELETE' });
+    const data = await res.json();
+    document.getElementById('vw-admin-msg').innerText = data.message || '';
+    if (data.status === 'ok') {
+      await refreshAdminWorldData();
+      await loadMapFromServer(state.currentMapId, state.player ? state.player.x : null, state.player ? state.player.y : null);
+    }
+  }
+
+  // --- 캐릭터 선택 로직 ---
   function selectAvatar(avatarId) {
     state.myAvatarId = avatarId;
     try {
@@ -285,51 +550,42 @@ window.VW_Core = (function () {
     if (modal) modal.style.display = 'none';
   }
 
-  // 남성형('m')과 여성형('f')을 구분해 그리는 2.5D 도트 캐릭터 스프라이트 생성기
   function generatePixelCharacterTexture(scene, key, cloakColor, hairColor, trimColor, hatType = 'none', gender = 'm') {
     const g = scene.make.graphics({ x: 0, y: 0, add: false });
 
-    // 발밑 그림자
     g.fillStyle(0x000000, 0.35);
     g.fillEllipse(24, 42, 28, 12);
 
-    // 다리 / 신발
     g.fillStyle(gender === 'f' ? 0x4b5563 : 0x2e3440, 1);
     g.fillRect(17, 35, 5, 7);
     g.fillRect(26, 35, 5, 7);
 
-    // 몸통 의상 (여성형은 치마 플레어 디테일 추가)
     g.fillStyle(cloakColor, 1);
     g.fillRect(14, 21, 20, 14);
     if (gender === 'f') {
-      g.fillRect(12, 30, 24, 6); // 치마 라인
+      g.fillRect(12, 30, 24, 6);
     }
     g.fillStyle(trimColor, 1);
     g.fillRect(22, 21, 4, 14);
 
-    // 팔
     g.fillStyle(cloakColor, 1);
     g.fillRect(10, 23, 4, 10);
     g.fillRect(34, 23, 4, 10);
 
-    // 여성형 긴 머리카락 뒷머리 표현 (어깨 아래로 내려오는 머릿결)
     if (gender === 'f') {
       g.fillStyle(hairColor, 1);
       g.fillRect(11, 11, 4, 17);
       g.fillRect(33, 11, 4, 17);
     }
 
-    // 얼굴
     g.fillStyle(0xffd5b8, 1);
     g.fillRect(15, 10, 18, 12);
 
-    // 앞머리
     g.fillStyle(hairColor, 1);
     g.fillRect(14, 8, 20, 4);
     g.fillRect(13, 10, 3, 7);
     g.fillRect(32, 10, 3, 7);
 
-    // 눈 (여성형은 속눈썹 포인트)
     g.fillStyle(0x1a1d24, 1);
     g.fillRect(18, 14, 3, 4);
     g.fillRect(27, 14, 3, 4);
@@ -339,7 +595,6 @@ window.VW_Core = (function () {
       g.fillRect(30, 17, 2, 2);
     }
 
-    // 전용 모자 / 장식
     if (hatType === 'wizard') {
       g.fillStyle(0x5b21b6, 1);
       g.fillRect(11, 7, 26, 3);
@@ -368,7 +623,6 @@ window.VW_Core = (function () {
       g.fillStyle(0xfde047, 1);
       g.fillRect(22, 6, 4, 2);
     } else if (hatType === 'daenggi') {
-      // 전통 댕기 머리 장식
       g.fillStyle(0xef4444, 1);
       g.fillRect(21, 5, 6, 3);
       g.fillRect(10, 22, 3, 8);
@@ -389,7 +643,6 @@ window.VW_Core = (function () {
 
     const g = scene.make.graphics({ x: 0, y: 0, add: false });
 
-    // 2.5D 상점 부스
     g.fillStyle(0x000000, 0.3);
     g.fillEllipse(70, 92, 120, 32);
     g.fillStyle(0x7c4a2d, 1);
@@ -410,7 +663,6 @@ window.VW_Core = (function () {
     g.generateTexture('vw_shop_building', 140, 108);
     g.clear();
 
-    // 2.5D 도트 나무
     g.fillStyle(0x000000, 0.3);
     g.fillEllipse(36, 78, 44, 16);
     g.fillStyle(0x6b4226, 1);
@@ -424,7 +676,6 @@ window.VW_Core = (function () {
     g.generateTexture('vw_pixel_tree', 72, 88);
     g.clear();
 
-    // 2.5D 분수대
     g.fillStyle(0x000000, 0.35);
     g.fillEllipse(90, 72, 168, 86);
     g.fillStyle(0x64748b, 1);
@@ -447,7 +698,6 @@ window.VW_Core = (function () {
     const g = scene.add.graphics();
     g.setDepth(-1000);
 
-    // 테마별 바닥 타일 색상
     if (theme === 'indoor_smithy') {
       g.fillStyle(0x3f2e26, 1);
     } else if (theme === 'indoor_academy') {
@@ -485,7 +735,6 @@ window.VW_Core = (function () {
           g.fillStyle(isEven ? 0x4a3b32 : 0x3e3129, 1);
           g.lineStyle(1, 0x2b211b, 0.7);
         } else {
-          // indoor_academy (따뜻한 원목 마루)
           g.fillStyle(isEven ? 0x8d5b4c : 0x7a4e41, 1);
           g.lineStyle(1, 0x5c3a30, 0.65);
         }
@@ -501,7 +750,6 @@ window.VW_Core = (function () {
       }
     }
 
-    // 통과 가능 구역 및 포털/입구 바닥 시각화
     const zoneGraphics = scene.add.graphics();
     zoneGraphics.setDepth(-999);
 
@@ -512,7 +760,6 @@ window.VW_Core = (function () {
       zoneGraphics.strokeCircle(zone.x, zone.y, zone.radius);
     });
 
-    // 포털 및 맵 경계 안내 표시
     portals.forEach(portal => {
       if (portal.portal_type === 'portal') {
         zoneGraphics.fillStyle(0x38bdf8, 0.25);
@@ -550,11 +797,32 @@ window.VW_Core = (function () {
           fontStyle: 'bold'
         }).setOrigin(0.5);
         edgeText.setDepth(500);
+      } else if (portal.portal_type === 'edge_north') {
+        zoneGraphics.fillStyle(0xa3e635, 0.22);
+        zoneGraphics.fillRect(0, 0, w, 50);
+        const edgeText = scene.add.text(w / 2, 42, `▲ ${portal.label}`, {
+          fontSize: '14px',
+          color: '#ecfccb',
+          backgroundColor: 'rgba(54, 83, 20, 0.85)',
+          padding: { x: 8, y: 4 },
+          fontStyle: 'bold'
+        }).setOrigin(0.5);
+        edgeText.setDepth(500);
+      } else if (portal.portal_type === 'edge_south') {
+        zoneGraphics.fillStyle(0xa3e635, 0.22);
+        zoneGraphics.fillRect(0, h - 50, w, 50);
+        const edgeText = scene.add.text(w / 2, h - 42, `▼ ${portal.label}`, {
+          fontSize: '14px',
+          color: '#ecfccb',
+          backgroundColor: 'rgba(54, 83, 20, 0.85)',
+          padding: { x: 8, y: 4 },
+          fontStyle: 'bold'
+        }).setOrigin(0.5);
+        edgeText.setDepth(500);
       }
     });
 
-    // 테마별 장애물 배치
-    if (theme === 'plaza') {
+    if (theme === 'plaza' && mapData.map_id === 'village_plaza') {
       g.lineStyle(4, 0xadb5bd, 0.6);
       g.strokeEllipse(1200, 800, 920, 520);
 
@@ -564,9 +832,9 @@ window.VW_Core = (function () {
       fountain.body.setOffset(22, 42);
 
       const shopPositions = [
-        { x: 960, y: 650, label: '대장간 (입장 가능)' },
+        { x: 960, y: 650, label: '대장간' },
         { x: 1440, y: 670, label: '식량 거래소' },
-        { x: 1200, y: 1020, label: '한국어 학당 (입장 가능)' }
+        { x: 1200, y: 1020, label: '한국어 학당' }
       ];
 
       shopPositions.forEach(s => {
@@ -596,16 +864,17 @@ window.VW_Core = (function () {
         tree.body.setOffset(25, 62);
       });
     } else if (theme === 'forest') {
-      const forestTrees = [
+      const treeCoords = [
         [420, 360], [680, 520], [520, 1080], [880, 420],
-        [1150, 620], [1180, 1020], [1480, 450], [1560, 1120],
-        [1850, 580], [1920, 980], [2100, 420], [2080, 1180]
+        [1150, 620], [1180, 1020], [1480, 450], [1560, 1120]
       ];
-      forestTrees.forEach(([tx, ty]) => {
-        const tree = state.obstacleGroup.create(tx, ty, 'vw_pixel_tree');
-        tree.setDepth(ty + 30);
-        tree.body.setSize(22, 16);
-        tree.body.setOffset(25, 62);
+      treeCoords.forEach(([tx, ty]) => {
+        if (tx < w - 120 && ty < h - 120) {
+          const tree = state.obstacleGroup.create(tx, ty, 'vw_pixel_tree');
+          tree.setDepth(ty + 30);
+          tree.body.setSize(22, 16);
+          tree.body.setOffset(25, 62);
+        }
       });
     }
   }
@@ -642,7 +911,6 @@ window.VW_Core = (function () {
     state.WORLD_W = mapData.width;
     state.WORLD_H = mapData.height;
 
-    // 통과 구역 재구성 (광장 기본 안전지대 + 현재 맵의 모든 포털/입구)
     state.PASS_THROUGH_ZONES = portals
       .filter(p => p.portal_type === 'portal')
       .map(p => ({ name: p.label, x: p.x, y: p.y, radius: p.radius }));
@@ -664,7 +932,6 @@ window.VW_Core = (function () {
     const scene = state.activeScene;
     if (!scene) return;
 
-    // 기존 월드 오브젝트/유저/NPC 초기화
     scene.children.removeAll(true);
     state.npcSprites = {};
     state.npcLabels = {};
@@ -676,7 +943,6 @@ window.VW_Core = (function () {
 
     renderMapThemeObjects(scene, state.currentMapData, state.currentPortals);
 
-    // 플레이어 배치
     state.player = scene.physics.add.sprite(spawnX, spawnY, getAvatarTextureKey(state.myAvatarId));
     state.player.setCollideWorldBounds(true);
     state.player.body.setSize(24, 14);
@@ -715,7 +981,6 @@ window.VW_Core = (function () {
       state.minimapCam.ignore(state.playerLabel);
     }
 
-    // PC/모바일 전용 오버레이 재설정이 필요하면 이벤트 호출
     if (scene.onMapRebuilt) {
       scene.onMapRebuilt();
     }
@@ -772,7 +1037,6 @@ window.VW_Core = (function () {
     }
   }
 
-  // 움직임 여부에 따라 동기화 주기 자동 조절 (이동 중: 140ms / 정지 상태: 200ms)
   function tickSync(time) {
     if (!state.apiBase || !state.player || state.isTransitioningMap) return;
     const interval = state.isMoving ? 140 : 200;
@@ -857,7 +1121,6 @@ window.VW_Core = (function () {
         const inZone = isPointInPassThroughZone(p.x, p.y);
         target.sprite.setAlpha(inZone ? 0.72 : 1.0);
 
-        // 정지한 캐릭터는 불필요한 애니메이션 생략
         if (p.is_moving || Math.abs(target.sprite.x - p.x) > 2 || Math.abs(target.sprite.y - p.y) > 2) {
           scene.tweens.add({
             targets: target.sprite,
@@ -877,7 +1140,6 @@ window.VW_Core = (function () {
       }
     });
 
-    // 화면 시야(850px)를 벗어나거나 퇴장한 유저는 즉시 제거
     Object.keys(state.otherPlayers).forEach(id => {
       if (!currentIds.has(id)) {
         state.otherPlayers[id].sprite.destroy();
@@ -1043,8 +1305,10 @@ window.VW_Core = (function () {
   function isDialogOpen() {
     const dialogBox = document.getElementById('vw-dialog-box');
     const avatarModal = document.getElementById('vw-avatar-modal');
+    const adminModal = document.getElementById('vw-admin-modal');
     return (dialogBox && dialogBox.style.display === 'block') ||
-           (avatarModal && avatarModal.style.display === 'flex');
+           (avatarModal && avatarModal.style.display === 'flex') ||
+           (adminModal && adminModal.style.display === 'flex');
   }
 
   return {

@@ -62,6 +62,14 @@
   .vw-hud-btn:hover {
     background: #4c566a;
   }
+  .vw-hud-btn-admin {
+    background: #4338ca;
+    color: #e0e7ff;
+    border-color: #6366f1;
+  }
+  .vw-hud-btn-admin:hover {
+    background: #4f46e5;
+  }
   #vw-wrapper.vw-mobile-mode #vw-hud-top {
     right: 10px;
     font-size: 12px;
@@ -102,7 +110,7 @@
     background: #4c566a;
     color: #ffffff;
     border: none;
-    padding: 9px 14px;
+    padding: 8px 13px;
     border-radius: 6px;
     cursor: pointer;
     font-size: 13px;
@@ -113,36 +121,43 @@
   .vw-btn-primary:hover { background: #b5d19c; }
   .vw-btn-takeover { background: #d08770; color: #1a1d24; }
   .vw-btn-close { background: #bf616a; margin-left: auto; }
+  .vw-btn-sm { padding: 4px 8px; font-size: 11px; }
 
-  /* 캐릭터 선택 모달 (남성/여성형 10종) */
-  #vw-avatar-modal {
+  /* 모달 공통 */
+  .vw-modal-backdrop {
     position: absolute;
     inset: 0;
-    background: rgba(10, 14, 22, 0.86);
+    background: rgba(10, 14, 22, 0.88);
     display: none;
     justify-content: center;
     align-items: center;
     z-index: 50;
     padding: 14px;
+    user-select: text;
+    -webkit-user-select: text;
   }
-  .vw-avatar-panel {
+  .vw-modal-panel {
     background: #1e2430;
     border: 2px solid #88c0d0;
     border-radius: 12px;
     padding: 16px;
-    width: 640px;
+    width: 740px;
     max-width: 100%;
-    max-height: 90%;
+    max-height: 92%;
     overflow-y: auto;
     color: #eceff4;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
   }
-  .vw-avatar-header {
+  .vw-modal-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
     margin-bottom: 12px;
+    border-bottom: 1px solid #3b4252;
+    padding-bottom: 8px;
   }
+
+  /* 캐릭터 선택 그리드 */
   .vw-avatar-grid {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
@@ -187,6 +202,72 @@
     color: #d8dee9;
     margin-top: 2px;
   }
+
+  /* 관리자 폼 및 테이블 */
+  .vw-admin-tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .vw-admin-tab {
+    background: #2e3440;
+    color: #d8dee9;
+    border: 1px solid #4c566a;
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+  .vw-admin-tab.active {
+    background: #88c0d0;
+    color: #1a1d24;
+    border-color: #88c0d0;
+  }
+  .vw-form-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    background: #272e3b;
+    padding: 12px;
+    border-radius: 8px;
+    margin-bottom: 12px;
+  }
+  @media (max-width: 640px) {
+    .vw-form-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+  .vw-field label {
+    display: block;
+    font-size: 11px;
+    color: #88c0d0;
+    margin-bottom: 3px;
+  }
+  .vw-field input, .vw-field select {
+    width: 100%;
+    box-sizing: border-box;
+    background: #1a1d24;
+    color: #eceff4;
+    border: 1px solid #4c566a;
+    border-radius: 5px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  .vw-admin-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .vw-admin-table th, .vw-admin-table td {
+    border-bottom: 1px solid #3b4252;
+    padding: 7px 6px;
+    text-align: left;
+  }
+  .vw-admin-table th {
+    color: #88c0d0;
+    background: #252b37;
+  }
 </style>
 
 <div id="vw-wrapper">
@@ -195,14 +276,15 @@
       <strong id="vw-map-title" style="color:#a3be8c;">중앙 마을 광장</strong>
       <span id="vw-hud-guide" style="font-size:12px; color:#d8dee9;"></span>
     </div>
-    <div style="display:flex; align-items:center; gap:6px;">
+    <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
       <div id="vw-hud-info">
         <span id="vw-conn-status" style="color:#ebcb8b;">연결 중</span> |
-        <span id="vw-coords-wrap">좌표: <span id="vw-coords" style="color:#88c0d0;">1200, 850</span> | </span>
+        <span id="vw-coords-wrap"><span id="vw-coords" style="color:#88c0d0;">1200, 850</span> | </span>
         접속: <span id="vw-online-count" style="color:#a3be8c; font-weight:bold;">1</span>명 |
         <span id="vw-user-points" style="color:#ebcb8b; font-weight:bold;">100</span> P
       </div>
       <button id="vw-btn-avatar" class="vw-hud-btn" type="button">캐릭터</button>
+      <button id="vw-btn-admin" class="vw-hud-btn vw-hud-btn-admin" type="button">관리자</button>
       <button id="vw-btn-fullscreen" class="vw-hud-btn" type="button">전체화면</button>
     </div>
   </div>
@@ -210,13 +292,154 @@
   <div id="vw-phaser-container"></div>
 
   <!-- 캐릭터 선택 창 -->
-  <div id="vw-avatar-modal">
-    <div class="vw-avatar-panel">
-      <div class="vw-avatar-header">
+  <div id="vw-avatar-modal" class="vw-modal-backdrop">
+    <div class="vw-modal-panel" style="width:640px;">
+      <div class="vw-modal-header">
         <strong style="font-size:16px; color:#88c0d0;">캐릭터 선택 (남성형 / 여성형)</strong>
         <button id="vw-btn-avatar-close" class="vw-btn vw-btn-close" type="button" style="padding:5px 10px;">닫기</button>
       </div>
       <div id="vw-avatar-grid" class="vw-avatar-grid"></div>
+    </div>
+  </div>
+
+  <!-- 관리자 모드 창 (맵 및 입구/포털 관리) -->
+  <div id="vw-admin-modal" class="vw-modal-backdrop">
+    <div class="vw-modal-panel">
+      <div class="vw-modal-header">
+        <div>
+          <strong style="font-size:16px; color:#88c0d0;">월드 관리자 설정</strong>
+          <span id="vw-admin-msg" style="margin-left:10px; font-size:12px; color:#a3be8c;"></span>
+        </div>
+        <button id="vw-btn-admin-close" class="vw-btn vw-btn-close" type="button" style="padding:5px 10px;">닫기</button>
+      </div>
+
+      <div class="vw-admin-tabs">
+        <button id="vw-tab-maps" class="vw-admin-tab active" type="button">1. 맵(지도) 관리</button>
+        <button id="vw-tab-portals" class="vw-admin-tab" type="button">2. 건물 입구 · 맵 연결 관리</button>
+      </div>
+
+      <!-- 탭 1: 맵 관리 -->
+      <div id="vw-admin-sec-maps">
+        <div class="vw-form-grid">
+          <div class="vw-field">
+            <label>맵 ID (영문/밑줄)</label>
+            <input id="vw-map-in-id" type="text" placeholder="예: south_beach" />
+          </div>
+          <div class="vw-field">
+            <label>맵 표시 이름</label>
+            <input id="vw-map-in-name" type="text" placeholder="예: 남쪽 해변 마을" />
+          </div>
+          <div class="vw-field">
+            <label>바닥 테마</label>
+            <select id="vw-map-in-theme">
+              <option value="plaza">광장 (석재+잔디)</option>
+              <option value="forest">숲 (푸른 숲길)</option>
+              <option value="indoor_smithy">실내 - 대장간 바닥</option>
+              <option value="indoor_academy">실내 - 원목 마루</option>
+            </select>
+          </div>
+          <div class="vw-field">
+            <label>가로 크기 (px)</label>
+            <input id="vw-map-in-w" type="number" value="2400" />
+          </div>
+          <div class="vw-field">
+            <label>세로 크기 (px)</label>
+            <input id="vw-map-in-h" type="number" value="1600" />
+          </div>
+          <div class="vw-field">
+            <label>기본 시작 좌표 (X, Y)</label>
+            <div style="display:flex; gap:4px;">
+              <input id="vw-map-in-sx" type="number" value="1200" />
+              <input id="vw-map-in-sy" type="number" value="800" />
+            </div>
+          </div>
+          <div class="vw-field" style="grid-column: span 2; display:flex; align-items:center; gap:6px; padding-top:14px;">
+            <input id="vw-map-in-pass" type="checkbox" style="width:auto;" />
+            <label style="margin:0; cursor:pointer;" for="vw-map-in-pass">이 맵 전체를 캐릭터 서로 통과 가능 구역으로 설정 (실내 추천)</label>
+          </div>
+          <div style="display:flex; align-items:flex-end; justify-content:flex-end;">
+            <button id="vw-btn-save-map" class="vw-btn vw-btn-primary" type="button" style="width:100%;">맵 저장하기</button>
+          </div>
+        </div>
+
+        <table class="vw-admin-table">
+          <thead>
+            <tr>
+              <th>맵 ID</th>
+              <th>이름</th>
+              <th>테마</th>
+              <th>크기</th>
+              <th>전체통과</th>
+              <th>작업</th>
+            </tr>
+          </thead>
+          <tbody id="vw-admin-map-tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- 탭 2: 입구 및 경계 연결 관리 -->
+      <div id="vw-admin-sec-portals" style="display:none;">
+        <div class="vw-form-grid">
+          <input id="vw-portal-in-id" type="hidden" />
+          <div class="vw-field">
+            <label>출발 맵</label>
+            <select id="vw-portal-in-from"></select>
+          </div>
+          <div class="vw-field">
+            <label>연결 방식</label>
+            <select id="vw-portal-in-type">
+              <option value="portal">건물 입구 / 원형 포털</option>
+              <option value="edge_east">맵 동쪽(오른쪽) 끝 이동</option>
+              <option value="edge_west">맵 서쪽(왼쪽) 끝 이동</option>
+              <option value="edge_north">맵 북쪽(위쪽) 끝 이동</option>
+              <option value="edge_south">맵 남쪽(아래쪽) 끝 이동</option>
+            </select>
+          </div>
+          <div class="vw-field">
+            <label>입구/안내 표시 이름</label>
+            <input id="vw-portal-in-label" type="text" placeholder="예: 식량 거래소 입구" />
+          </div>
+          <div class="vw-field">
+            <label>입구 위치 (X, Y) <button id="vw-btn-use-my-pos" type="button" class="vw-hud-btn" style="padding:1px 5px; font-size:10px;">현재 내 위치</button></label>
+            <div style="display:flex; gap:4px;">
+              <input id="vw-portal-in-x" type="number" value="1440" />
+              <input id="vw-portal-in-y" type="number" value="735" />
+            </div>
+          </div>
+          <div class="vw-field">
+            <label>감지 반경 (px)</label>
+            <input id="vw-portal-in-r" type="number" value="65" />
+          </div>
+          <div class="vw-field">
+            <label>도착 맵</label>
+            <select id="vw-portal-in-to"></select>
+          </div>
+          <div class="vw-field">
+            <label>도착 후 배치 좌표 (X, Y)</label>
+            <div style="display:flex; gap:4px;">
+              <input id="vw-portal-in-tx" type="number" value="600" />
+              <input id="vw-portal-in-ty" type="number" value="720" />
+            </div>
+          </div>
+          <div style="grid-column: span 2; display:flex; align-items:flex-end; justify-content:flex-end; gap:6px;">
+            <button id="vw-btn-reset-portal" class="vw-btn" type="button">새로 입력</button>
+            <button id="vw-btn-save-portal" class="vw-btn vw-btn-primary" type="button">입구·연결 저장하기</button>
+          </div>
+        </div>
+
+        <table class="vw-admin-table">
+          <thead>
+            <tr>
+              <th>출발 맵</th>
+              <th>방식</th>
+              <th>입구 이름 (좌표)</th>
+              <th>도착 맵 (좌표)</th>
+              <th>작업</th>
+            </tr>
+          </thead>
+          <tbody id="vw-admin-portal-tbody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 

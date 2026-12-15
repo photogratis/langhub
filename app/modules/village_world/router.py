@@ -2,16 +2,15 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from pathlib import Path
+from typing import Optional
 import os
 import random
 import time
-import math
 
 router = APIRouter(prefix="/village_world", tags=["village_world"])
 
 UI_DIR = Path(__file__).parent / "ui"
 
-# Supabase 클라이언트 초기화 (기존 환경변수 사용)
 SUPABASE_CLIENT = None
 try:
     from supabase import create_client
@@ -22,7 +21,6 @@ try:
 except Exception:
     SUPABASE_CLIENT = None
 
-# DB 미연결 시에도 100% 동작하는 기본 월드 캐시
 DEFAULT_MAPS = {
     "village_plaza": {
         "map_id": "village_plaza",
@@ -96,9 +94,9 @@ ACTIVE_PLAYERS: dict[str, dict] = {}
 LAST_NPC_MOVE = 0.0
 
 
-def ensure_world_loaded():
+def ensure_world_loaded(force: bool = False):
     now = time.time()
-    if WORLD_CACHE["loaded"] and (now - WORLD_CACHE["last_db_sync"] < 30.0):
+    if not force and WORLD_CACHE["loaded"] and (now - WORLD_CACHE["last_db_sync"] < 30.0):
         return
     WORLD_CACHE["loaded"] = True
     WORLD_CACHE["last_db_sync"] = now
@@ -111,15 +109,14 @@ def ensure_world_loaded():
         if maps_res.data:
             WORLD_CACHE["maps"] = {m["map_id"]: m for m in maps_res.data}
 
-        portals_res = SUPABASE_CLIENT.table("game_portals").select("*").execute()
-        if portals_res.data:
+        portals_res = SUPABASE_CLIENT.table("game_portals").select("*").order("id").execute()
+        if portals_res.data is not None:
             WORLD_CACHE["portals"] = portals_res.data
 
         npcs_res = SUPABASE_CLIENT.table("game_npcs").select("*").execute()
         if npcs_res.data:
             for n in npcs_res.data:
                 if n["id"] in WORLD_CACHE["npcs"]:
-                    # 현재 이동 중인 좌표는 유지하고 DB 변경분(인수자 등) 반영
                     WORLD_CACHE["npcs"][n["id"]]["occupied_by_user"] = n.get("occupied_by_user")
                     WORLD_CACHE["npcs"][n["id"]]["name"] = n.get("name")
                 else:
@@ -136,13 +133,37 @@ class SyncRequest(BaseModel):
     x: float
     y: float
     is_moving: bool = False
-    view_radius: float = 850.0  # 화면 시야 반경 (이 범위 밖의 캐릭터는 계산/전송 제외)
+    view_radius: float = 850.0
 
 
 class InteractRequest(BaseModel):
     npc_id: str
     action: str
     user_name: str = "모험가"
+
+
+class MapSaveRequest(BaseModel):
+    map_id: str
+    name: str
+    theme: str = "plaza"
+    width: int = 2400
+    height: int = 1600
+    spawn_x: int = 1200
+    spawn_y: int = 850
+    is_pass_through_all: bool = False
+
+
+class PortalSaveRequest(BaseModel):
+    id: Optional[int] = None
+    from_map_id: str
+    portal_type: str = "portal"
+    label: str
+    x: int
+    y: int
+    radius: int = 65
+    to_map_id: str
+    target_x: int
+    target_y: int
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -178,13 +199,124 @@ async def get_map_info(map_id: str):
     }
 
 
+# 관리자용: 전체 맵 및 포털 목록 조회
+@router.get("/api/admin/world")
+async def get_admin_world():
+    ensure_world_loaded(force=True)
+    return {
+        "maps": list(WORLD_CACHE["maps"].values()),
+        "portals": WORLD_CACHE["portals"],
+    }
+
+
+# 관리자용: 맵 추가 및 수정
+@router.post("/api/admin/maps")
+async def save_admin_map(req: MapSaveRequest):
+    clean_id = req.map_id.strip()
+    if not clean_id:
+        return {"status": "error", "message": "맵 ID를 입력해 주세요."}
+
+    payload = {
+        "map_id": clean_id,
+        "name": req.name.strip() or clean_id,
+        "theme": req.theme,
+        "width": max(800, min(6000, req.width)),
+        "height": max(600, min(6000, req.height)),
+        "spawn_x": req.spawn_x,
+        "spawn_y": req.spawn_y,
+        "is_pass_through_all": req.is_pass_through_all,
+    }
+
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_maps").upsert(payload).execute()
+        except Exception as e:
+            return {"status": "error", "message": f"DB 저장 오류: {str(e)}"}
+
+    WORLD_CACHE["maps"][clean_id] = payload
+    return {"status": "ok", "message": f"맵 '{payload['name']}' 저장 완료", "map": payload}
+
+
+# 관리자용: 맵 삭제
+@router.delete("/api/admin/maps/{map_id}")
+async def delete_admin_map(map_id: str):
+    if map_id == "village_plaza":
+        return {"status": "error", "message": "기본 시작 맵(village_plaza)은 삭제할 수 없습니다."}
+
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_maps").delete().eq("map_id", map_id).execute()
+        except Exception as e:
+            return {"status": "error", "message": f"DB 삭제 오류: {str(e)}"}
+
+    WORLD_CACHE["maps"].pop(map_id, None)
+    WORLD_CACHE["portals"] = [
+        p for p in WORLD_CACHE["portals"]
+        if p["from_map_id"] != map_id and p["to_map_id"] != map_id
+    ]
+    return {"status": "ok", "message": "맵이 삭제되었습니다."}
+
+
+# 관리자용: 입구/포털/경계 연결 추가 및 수정
+@router.post("/api/admin/portals")
+async def save_admin_portal(req: PortalSaveRequest):
+    payload = {
+        "from_map_id": req.from_map_id,
+        "portal_type": req.portal_type,
+        "label": req.label.strip() or "이동 입구",
+        "x": req.x,
+        "y": req.y,
+        "radius": max(20, min(2000, req.radius)),
+        "to_map_id": req.to_map_id,
+        "target_x": req.target_x,
+        "target_y": req.target_y,
+    }
+
+    if SUPABASE_CLIENT:
+        try:
+            if req.id:
+                SUPABASE_CLIENT.table("game_portals").update(payload).eq("id", req.id).execute()
+            else:
+                SUPABASE_CLIENT.table("game_portals").insert(payload).execute()
+            ensure_world_loaded(force=True)
+            return {"status": "ok", "message": "연결(입구/포털) 정보가 저장되었습니다."}
+        except Exception as e:
+            return {"status": "error", "message": f"DB 저장 오류: {str(e)}"}
+
+    # DB 미연결 로컬 메모리 모드 폴백
+    if req.id:
+        for idx, p in enumerate(WORLD_CACHE["portals"]):
+            if p.get("id") == req.id:
+                WORLD_CACHE["portals"][idx] = {"id": req.id, **payload}
+                break
+    else:
+        new_id = max([p.get("id", 0) for p in WORLD_CACHE["portals"]] + [0]) + 1
+        WORLD_CACHE["portals"].append({"id": new_id, **payload})
+
+    return {"status": "ok", "message": "연결(입구/포털) 정보가 저장되었습니다."}
+
+
+# 관리자용: 입구/포털 삭제
+@router.delete("/api/admin/portals/{portal_id}")
+async def delete_admin_portal(portal_id: int):
+    if SUPABASE_CLIENT:
+        try:
+            SUPABASE_CLIENT.table("game_portals").delete().eq("id", portal_id).execute()
+            ensure_world_loaded(force=True)
+            return {"status": "ok", "message": "연결이 삭제되었습니다."}
+        except Exception as e:
+            return {"status": "error", "message": f"DB 삭제 오류: {str(e)}"}
+
+    WORLD_CACHE["portals"] = [p for p in WORLD_CACHE["portals"] if p.get("id") != portal_id]
+    return {"status": "ok", "message": "연결이 삭제되었습니다."}
+
+
 @router.post("/api/sync")
 async def sync_world(req: SyncRequest):
     global LAST_NPC_MOVE
     ensure_world_loaded()
     now = time.time()
 
-    # 1. 내 위치 및 현재 맵 갱신
     ACTIVE_PLAYERS[req.player_id] = {
         "name": req.name,
         "avatar_id": req.avatar_id,
@@ -195,12 +327,10 @@ async def sync_world(req: SyncRequest):
         "last_seen": now,
     }
 
-    # 2. 접속 종료 유저 정리 (5초 무응답)
     expired = [pid for pid, info in ACTIVE_PLAYERS.items() if now - info["last_seen"] > 5.0]
     for pid in expired:
         del ACTIVE_PLAYERS[pid]
 
-    # 3. 3초마다 AI 주민 이동 (맵 경계 안에서만 산책)
     if now - LAST_NPC_MOVE > 3.0:
         LAST_NPC_MOVE = now
         for npc in WORLD_CACHE["npcs"].values():
@@ -211,7 +341,6 @@ async def sync_world(req: SyncRequest):
                 npc["x"] = max(200, min(max_x, npc["x"] + random.randint(-28, 28)))
                 npc["y"] = max(200, min(max_y, npc["y"] + random.randint(-28, 28)))
 
-    # 4. 최적화: 같은 맵에 있으면서 내 화면 시야 반경(view_radius) 안에 있는 캐릭터만 필터링
     max_dist_sq = req.view_radius * req.view_radius
     same_map_count = 0
     visible_players = []
