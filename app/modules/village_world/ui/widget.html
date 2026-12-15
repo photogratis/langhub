@@ -14,17 +14,19 @@
     position: absolute;
     top: 10px;
     left: 10px;
-    right: 10px;
+    right: 170px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     background: rgba(20, 24, 33, 0.88);
     color: #eceff4;
-    padding: 10px 16px;
+    padding: 8px 14px;
     border-radius: 8px;
-    font-size: 14px;
+    font-size: 13px;
     z-index: 10;
     pointer-events: none;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   #vw-dialog-box {
     position: absolute;
@@ -76,11 +78,12 @@
 
 <div id="vw-wrapper">
   <div id="vw-hud-top">
-    <div><strong>작은 마을 광장</strong> | 이동: 방향키 / WASD | 대화: 근처에서 스페이스바</div>
+    <div><strong>2.5D 마을 광장</strong> | 이동: 방향키·터치 | 대화: 스페이스·터치</div>
     <div>
-      <span id="vw-conn-status" style="color:#ebcb8b; margin-right:8px;">연결 중...</span> |
-      접속자: <span id="vw-online-count" style="color:#a3be8c; font-weight:bold;">0</span>명 |
-      포인트: <span id="vw-user-points" style="color:#ebcb8b; font-weight:bold;">100</span> P
+      <span id="vw-conn-status" style="color:#ebcb8b;">연결 중...</span> |
+      좌표: <span id="vw-coords" style="color:#88c0d0;">1200, 800</span> |
+      접속: <span id="vw-online-count" style="color:#a3be8c; font-weight:bold;">1</span>명 |
+      <span id="vw-user-points" style="color:#ebcb8b; font-weight:bold;">100</span> P
     </div>
   </div>
 

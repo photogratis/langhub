@@ -1,4 +1,9 @@
 (function () {
+  const WORLD_W = 2400;
+  const WORLD_H = 1600;
+  const START_X = 1200;
+  const START_Y = 850;
+
   let userPoints = 100;
   let apiBase = null;
 
@@ -25,11 +30,10 @@
   let isSyncing = false;
   let gameInstance = null;
   let activeScene = null;
+  let minimapCam = null;
 
-  // 1단계: 브라우저 메모리·저장소·화면 상단에서 로그인 유저 닉네임 즉시 탐색
   function detectLocalUserName() {
     try {
-      // 1) 전역 변수 확인 (shell.js 등에서 관리하는 사용자 객체)
       const globalCandidates = [
         window.currentUser,
         window.user,
@@ -43,7 +47,6 @@
         }
       }
 
-      // 2) localStorage / sessionStorage 확인
       const storageKeys = ['nickname', 'user_name', 'username', 'display_name', 'user', 'currentUser', 'auth_user'];
       for (const storage of [localStorage, sessionStorage]) {
         for (const key of storageKeys) {
@@ -61,7 +64,6 @@
         }
       }
 
-      // 3) 상단 네비게이션 바에 표시된 로그인 사용자 이름 요소 확인
       const domSelectors = [
         '#user-nickname',
         '#user-display-name',
@@ -84,7 +86,6 @@
     return '';
   }
 
-  // 2단계: 서버 인증 API에서 로그인 사용자 정보 조회 (토큰/쿠키 기반)
   async function fetchLoggedInUserFromServer() {
     const token =
       localStorage.getItem('access_token') ||
@@ -154,15 +155,15 @@
           body: JSON.stringify({
             player_id: myPlayerId,
             name: myPlayerName,
-            x: 480,
-            y: 480
+            x: START_X,
+            y: START_Y
           })
         });
         if (res.ok) {
           apiBase = base;
           const statusEl = document.getElementById('vw-conn-status');
           if (statusEl) {
-            statusEl.innerText = '실시간 동기화 중';
+            statusEl.innerText = '동기화 중';
             statusEl.style.color = '#a3be8c';
           }
           return;
@@ -172,7 +173,7 @@
 
     const statusEl = document.getElementById('vw-conn-status');
     if (statusEl) {
-      statusEl.innerText = '오프라인 모드';
+      statusEl.innerText = '오프라인';
       statusEl.style.color = '#bf616a';
     }
   }
@@ -242,6 +243,7 @@
       width: 960,
       height: 600,
       parent: 'vw-phaser-container',
+      pixelArt: true,
       scale: {
         mode: Phaser.Scale.FIT,
         autoCenter: Phaser.Scale.CENTER_BOTH
@@ -258,113 +260,265 @@
     };
 
     gameInstance = new Phaser.Game(config);
-
-    // 백그라운드에서 로그인 정보 및 서버 경로 동기화
     fetchLoggedInUserFromServer();
     findApiBaseInBackground();
   }
 
+  // 도트 캐릭터 스프라이트 코드 생성 함수 (머리카락, 얼굴, 눈, 망토, 그림자)
+  function generatePixelCharacterTexture(scene, key, cloakColor, hairColor, trimColor) {
+    const g = scene.make.graphics({ x: 0, y: 0, add: false });
+
+    // 발밑 타원형 그림자 (2.5D 입체감 핵심)
+    g.fillStyle(0x000000, 0.35);
+    g.fillEllipse(24, 42, 28, 12);
+
+    // 다리 및 부츠
+    g.fillStyle(0x2e3440, 1);
+    g.fillRect(16, 34, 6, 8);
+    g.fillRect(26, 34, 6, 8);
+
+    // 몸통 (망토/갑옷)
+    g.fillStyle(cloakColor, 1);
+    g.fillRect(14, 20, 20, 16);
+    g.fillStyle(trimColor, 1);
+    g.fillRect(22, 20, 4, 16); // 중앙 장식선
+
+    // 팔
+    g.fillStyle(cloakColor, 1);
+    g.fillRect(10, 22, 4, 11);
+    g.fillRect(34, 22, 4, 11);
+
+    // 얼굴 (살구색)
+    g.fillStyle(0xffd5b8, 1);
+    g.fillRect(15, 8, 18, 13);
+
+    // 머리카락
+    g.fillStyle(hairColor, 1);
+    g.fillRect(14, 5, 20, 6);
+    g.fillRect(13, 8, 3, 8);
+    g.fillRect(32, 8, 3, 8);
+
+    // 눈 (픽셀 도트)
+    g.fillStyle(0x1a1d24, 1);
+    g.fillRect(18, 13, 3, 4);
+    g.fillRect(27, 13, 3, 4);
+
+    g.generateTexture(key, 48, 48);
+    g.clear();
+  }
+
   function preload() {
+    // 1. 도트 캐릭터 4종 생성 (나, 다른 유저, AI 주민, 유저 운영 상인)
+    generatePixelCharacterTexture(this, 'vw_player_tex', 0x3b6ea5, 0x2b2118, 0x88c0d0);
+    generatePixelCharacterTexture(this, 'vw_other_player_tex', 0x8b5cf6, 0x3d2b1f, 0xeceff4);
+    generatePixelCharacterTexture(this, 'vw_npc_tex', 0xd97706, 0x4b5563, 0xfcd34d);
+    generatePixelCharacterTexture(this, 'vw_user_npc_tex', 0x16a34a, 0x1f2937, 0x86efac);
+
     const g = this.make.graphics({ x: 0, y: 0, add: false });
 
-    // 내 캐릭터 (파란색)
-    g.fillStyle(0x5e81ac, 1);
-    g.fillCircle(18, 18, 18);
-    g.lineStyle(3, 0xffffff, 1);
-    g.strokeCircle(18, 18, 17);
-    g.generateTexture('vw_player_tex', 36, 36);
+    // 2. 2.5D 입체 상점 부스 (지붕 + 기둥 + 카운터)
+    g.fillStyle(0x000000, 0.3);
+    g.fillEllipse(70, 92, 120, 32); // 건물 그림자
+    g.fillStyle(0x7c4a2d, 1);
+    g.fillRect(22, 46, 96, 44); // 나무 벽면
+    g.fillStyle(0x5c341d, 1);
+    g.fillRect(22, 72, 96, 18); // 판매 카운터
+    // 대각선 느낌의 지붕
+    g.fillStyle(0xb91c1c, 1);
+    g.beginPath();
+    g.moveTo(70, 8);
+    g.lineTo(132, 42);
+    g.lineTo(124, 52);
+    g.lineTo(16, 52);
+    g.lineTo(8, 42);
+    g.closePath();
+    g.fillPath();
+    g.lineStyle(2, 0xfca5a5, 0.8);
+    g.strokePath();
+    g.generateTexture('vw_shop_building', 140, 108);
     g.clear();
 
-    // 다른 접속 유저 (보라색)
-    g.fillStyle(0xb48ead, 1);
-    g.fillCircle(18, 18, 18);
-    g.lineStyle(3, 0xeceff4, 1);
-    g.strokeCircle(18, 18, 17);
-    g.generateTexture('vw_other_player_tex', 36, 36);
+    // 3. 2.5D 도트 나무
+    g.fillStyle(0x000000, 0.3);
+    g.fillEllipse(36, 78, 44, 16);
+    g.fillStyle(0x6b4226, 1);
+    g.fillRect(30, 50, 12, 28); // 기둥
+    g.fillStyle(0x2d6a4f, 1);
+    g.fillCircle(36, 38, 24);
+    g.fillStyle(0x40916c, 1);
+    g.fillCircle(30, 32, 17);
+    g.fillStyle(0x52b788, 1);
+    g.fillCircle(42, 34, 15);
+    g.generateTexture('vw_pixel_tree', 72, 88);
     g.clear();
 
-    // AI 주민 (주황색)
-    g.fillStyle(0xd08770, 1);
-    g.fillCircle(18, 18, 18);
-    g.lineStyle(2, 0xebcb8b, 1);
-    g.strokeCircle(18, 18, 17);
-    g.generateTexture('vw_npc_tex', 36, 36);
+    // 4. 2.5D 중앙 광장 분수대
+    g.fillStyle(0x000000, 0.35);
+    g.fillEllipse(90, 72, 168, 86);
+    g.fillStyle(0x64748b, 1);
+    g.fillEllipse(90, 66, 160, 80); // 외벽 석재
+    g.fillStyle(0x38bdf8, 0.85);
+    g.fillEllipse(90, 64, 136, 64); // 물 표면
+    g.fillStyle(0x94a3b8, 1);
+    g.fillRect(80, 26, 20, 38); // 중앙 기둥
+    g.fillStyle(0xe0f2fe, 0.9);
+    g.fillEllipse(90, 26, 42, 18); // 물줄기 상단
+    g.generateTexture('vw_fountain', 180, 115);
     g.clear();
+  }
 
-    // 유저가 인수한 자리 (초록색)
-    g.fillStyle(0xa3be8c, 1);
-    g.fillCircle(18, 18, 18);
-    g.lineStyle(3, 0xffffff, 1);
-    g.strokeCircle(18, 18, 17);
-    g.generateTexture('vw_user_npc_tex', 36, 36);
-    g.clear();
+  function drawIsometricVillageFloor(scene) {
+    const g = scene.add.graphics();
+    g.setDepth(-1000);
+
+    // 기본 초원 배경
+    g.fillStyle(0x3a5a40, 1);
+    g.fillRect(0, 0, WORLD_W, WORLD_H);
+
+    // 2.5D 마름모(다이아몬드) 격자 타일 패턴
+    const tileW = 96;
+    const tileH = 48;
+
+    for (let y = 0; y <= WORLD_H + tileH; y += tileH) {
+      for (let x = 0; x <= WORLD_W + tileW; x += tileW) {
+        const offsetX = (Math.floor(y / tileH) % 2) * (tileW / 2);
+        const cx = x + offsetX;
+        const cy = y;
+
+        // 중앙 광장 영역(1200, 800 주변)은 2.5D 돌바닥 타일, 외곽은 잔디 타일
+        const distFromCenter = Phaser.Math.Distance.Between(cx, cy, 1200, 800);
+        const isPlaza = distFromCenter < 460;
+
+        if (isPlaza) {
+          g.fillStyle((Math.floor(x / tileW) + Math.floor(y / tileH)) % 2 === 0 ? 0x6c757d : 0x5c636a, 1);
+          g.lineStyle(1, 0x495057, 0.7);
+        } else {
+          g.fillStyle((Math.floor(x / tileW) + Math.floor(y / tileH)) % 2 === 0 ? 0x3a5a40 : 0x344e41, 1);
+          g.lineStyle(1, 0x2d4436, 0.5);
+        }
+
+        g.beginPath();
+        g.moveTo(cx, cy - tileH / 2);
+        g.lineTo(cx + tileW / 2, cy);
+        g.lineTo(cx, cy + tileH / 2);
+        g.lineTo(cx - tileW / 2, cy);
+        g.closePath();
+        g.fillPath();
+        g.strokePath();
+      }
+    }
+
+    // 광장 외곽 테두리 도로
+    g.lineStyle(4, 0xadb5bd, 0.6);
+    g.strokeEllipse(1200, 800, 920, 520);
   }
 
   function create() {
     activeScene = this;
 
-    const bg = this.add.graphics();
-    bg.fillStyle(0x2e3440, 1);
-    bg.fillRect(0, 0, 960, 600);
+    // 1. 월드 물리 경계 확장 (2400 x 1600)
+    this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
 
-    bg.lineStyle(1, 0x3b4252, 0.7);
-    for (let x = 0; x <= 960; x += 48) {
-      bg.moveTo(x, 0);
-      bg.lineTo(x, 600);
-    }
-    for (let y = 0; y <= 600; y += 48) {
-      bg.moveTo(0, y);
-      bg.lineTo(960, y);
-    }
-    bg.strokePath();
+    // 2. 2.5D 마름모 타일 바닥 그리기
+    drawIsometricVillageFloor(this);
 
-    // 중앙 광장 분수대
-    bg.fillStyle(0x434c5e, 1);
-    bg.fillCircle(480, 300, 55);
-    bg.fillStyle(0x88c0d0, 0.5);
-    bg.fillCircle(480, 300, 38);
+    // 3. 정적 오브젝트(분수대, 상점 건물, 나무) 배치 및 Y좌표 기반 깊이 정렬
+    const fountain = this.physics.add.staticSprite(1200, 780, 'vw_fountain');
+    fountain.setDepth(fountain.y);
 
-    // 터치 목적지 표시 원
-    targetMarker = this.add.circle(0, 0, 10, 0x88c0d0, 0.5);
+    const shopPositions = [
+      { x: 960, y: 650, label: '대장간 부스' },
+      { x: 1440, y: 670, label: '식량 거래소' },
+      { x: 1200, y: 1020, label: '한국어 학당' }
+    ];
+
+    shopPositions.forEach(s => {
+      const shop = this.physics.add.staticSprite(s.x, s.y, 'vw_shop_building');
+      shop.setDepth(shop.y);
+      const sign = this.add.text(s.x, s.y - 54, s.label, {
+        fontSize: '12px',
+        color: '#fef08a',
+        backgroundColor: 'rgba(0,0,0,0.65)',
+        padding: { x: 6, y: 2 }
+      }).setOrigin(0.5);
+      sign.setDepth(shop.y + 1);
+    });
+
+    // 광장 주변에 2.5D 도트 나무 배치
+    const treeCoords = [
+      [750, 580], [820, 920], [1580, 560], [1620, 940],
+      [620, 760], [1780, 780], [1050, 480], [1360, 490],
+      [980, 1140], [1420, 1130], [500, 450], [1900, 460],
+      [520, 1180], [1880, 1160]
+    ];
+    treeCoords.forEach(([tx, ty]) => {
+      const tree = this.add.sprite(tx, ty, 'vw_pixel_tree');
+      tree.setDepth(ty + 30);
+    });
+
+    // 4. 터치 목적지 표시 원
+    targetMarker = this.add.circle(0, 0, 12, 0x38bdf8, 0.6);
     targetMarker.setVisible(false);
+    targetMarker.setDepth(5);
 
-    // 내 플레이어 생성
-    player = this.physics.add.sprite(480, 480, 'vw_player_tex');
+    // 5. 내 플레이어 생성 (화면 중앙에 카메라가 고정되어 따라다님!)
+    player = this.physics.add.sprite(START_X, START_Y, 'vw_player_tex');
     player.setCollideWorldBounds(true);
+    player.setDepth(player.y);
 
-    playerLabel = this.add.text(480, 508, `${myPlayerName} (나)`, {
+    playerLabel = this.add.text(START_X, START_Y + 32, `${myPlayerName} (나)`, {
       fontSize: '13px',
-      color: '#88c0d0',
+      color: '#7dd3fc',
+      backgroundColor: 'rgba(15, 23, 42, 0.75)',
+      padding: { x: 6, y: 2 },
       fontStyle: 'bold'
     }).setOrigin(0.5);
+    playerLabel.setDepth(player.y + 1);
+
+    // 6. 메인 카메라 설정: 캐릭터를 화면 중앙에 두고 배경이 움직이도록 추적
+    this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
+    this.cameras.main.startFollow(player, true, 0.12, 0.12);
+
+    // 7. 오른쪽 상단 전체 마을 미니맵 카메라 추가
+    minimapCam = this.cameras.add(795, 12, 150, 100)
+      .setZoom(0.0625)
+      .setName('minimap');
+    minimapCam.setBackgroundColor(0x1e293b);
+    minimapCam.centerOn(WORLD_W / 2, WORLD_H / 2);
+    minimapCam.ignore([playerLabel]);
 
     cursors = this.input.keyboard.createCursorKeys();
     wasd = this.input.keyboard.addKeys('W,A,S,D');
     spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
 
+    // 8. 카메라 스크롤 좌표를 반영한 클릭/터치 이동 및 주민 상호작용
     this.input.on('pointerdown', (pointer) => {
       const dialogBox = document.getElementById('vw-dialog-box');
       if (dialogBox && dialogBox.style.display === 'block') return;
 
+      // 카메라가 이동한 만큼 실제 월드 좌표(worldX, worldY)로 변환
+      const worldX = pointer.worldX;
+      const worldY = pointer.worldY;
+
       let clickedNpc = null;
       Object.values(npcSprites).forEach(sprite => {
-        const distToClick = Phaser.Math.Distance.Between(pointer.x, pointer.y, sprite.x, sprite.y);
-        if (distToClick < 32) {
+        const distToClick = Phaser.Math.Distance.Between(worldX, worldY, sprite.x, sprite.y);
+        if (distToClick < 40) {
           clickedNpc = sprite;
         }
       });
 
       if (clickedNpc) {
         const distToPlayer = Phaser.Math.Distance.Between(player.x, player.y, clickedNpc.x, clickedNpc.y);
-        if (distToPlayer < 95) {
+        if (distToPlayer < 110) {
           openNpcDialog(clickedNpc.npcData);
           return;
         }
       }
 
-      targetPoint = { x: pointer.x, y: pointer.y };
-      targetMarker.setPosition(pointer.x, pointer.y);
+      targetPoint = { x: worldX, y: worldY };
+      targetMarker.setPosition(worldX, worldY);
       targetMarker.setVisible(true);
     });
 
@@ -420,17 +574,23 @@
 
       if (!otherPlayers[p.id]) {
         const sprite = activeScene.add.sprite(p.x, p.y, 'vw_other_player_tex');
-        const label = activeScene.add.text(p.x, p.y + 28, p.name, {
+        sprite.setDepth(p.y);
+        const label = activeScene.add.text(p.x, p.y + 32, p.name, {
           fontSize: '12px',
           color: '#ffffff',
-          backgroundColor: 'rgba(180,142,173,0.85)',
+          backgroundColor: 'rgba(139, 92, 246, 0.85)',
           padding: { x: 5, y: 2 }
         }).setOrigin(0.5);
+        label.setDepth(p.y + 1);
+        if (minimapCam) minimapCam.ignore(label);
 
         otherPlayers[p.id] = { sprite, label };
       } else {
         const target = otherPlayers[p.id];
         target.label.setText(p.name);
+        target.sprite.setDepth(p.y);
+        target.label.setDepth(p.y + 1);
+
         activeScene.tweens.add({
           targets: target.sprite,
           x: p.x,
@@ -441,7 +601,7 @@
         activeScene.tweens.add({
           targets: target.label,
           x: p.x,
-          y: p.y + 28,
+          y: p.y + 32,
           duration: 140,
           ease: 'Linear'
         });
@@ -466,19 +626,24 @@
       if (!npcSprites[npc.id]) {
         const sprite = activeScene.physics.add.sprite(npc.x, npc.y, tex);
         sprite.npcData = npc;
+        sprite.setDepth(npc.y);
         npcSprites[npc.id] = sprite;
 
-        const label = activeScene.add.text(npc.x, npc.y + 28, npc.name, {
+        const label = activeScene.add.text(npc.x, npc.y + 32, npc.name, {
           fontSize: '12px',
-          color: '#ebcb8b',
-          backgroundColor: 'rgba(0,0,0,0.55)',
-          padding: { x: 4, y: 2 }
+          color: '#fde047',
+          backgroundColor: 'rgba(0,0,0,0.65)',
+          padding: { x: 5, y: 2 }
         }).setOrigin(0.5);
+        label.setDepth(npc.y + 1);
+        if (minimapCam) minimapCam.ignore(label);
         npcLabels[npc.id] = label;
       } else {
         const sprite = npcSprites[npc.id];
         sprite.setTexture(tex);
         sprite.npcData = npc;
+        sprite.setDepth(npc.y);
+        npcLabels[npc.id].setDepth(npc.y + 1);
 
         activeScene.tweens.add({
           targets: sprite,
@@ -490,7 +655,7 @@
         activeScene.tweens.add({
           targets: npcLabels[npc.id],
           x: npc.x,
-          y: npc.y + 28,
+          y: npc.y + 32,
           duration: 1000,
           ease: 'Power1'
         });
@@ -501,7 +666,7 @@
 
   function update() {
     if (!player) return;
-    const speed = 220;
+    const speed = 240;
     player.setVelocity(0);
 
     const dialogBox = document.getElementById('vw-dialog-box');
@@ -545,8 +710,17 @@
       }
     }
 
+    // 2.5D 원근 정렬: 내 캐릭터의 Y좌표가 바뀔 때마다 앞뒤 겹침 순서 갱신
+    player.setDepth(player.y);
     if (playerLabel) {
-      playerLabel.setPosition(player.x, player.y + 28);
+      playerLabel.setPosition(player.x, player.y + 32);
+      playerLabel.setDepth(player.y + 1);
+    }
+
+    // 상단 좌표 HUD 실시간 갱신
+    const coordsEl = document.getElementById('vw-coords');
+    if (coordsEl) {
+      coordsEl.innerText = `${Math.round(player.x)}, ${Math.round(player.y)}`;
     }
 
     if (Phaser.Input.Keyboard.JustDown(spaceKey)) {
@@ -556,7 +730,7 @@
 
   function openNearestNpcDialog() {
     let nearest = null;
-    let minDist = 95;
+    let minDist = 110;
 
     Object.values(npcSprites).forEach(sprite => {
       const dist = Phaser.Math.Distance.Between(player.x, player.y, sprite.x, sprite.y);

@@ -9,33 +9,33 @@ router = APIRouter(prefix="/village_world", tags=["village_world"])
 
 UI_DIR = Path(__file__).parent / "ui"
 
-# AI 주민 데이터
+# 넓은 2.5D 마을 광장(중심 1200, 800 기준)에 배치된 AI 주민 데이터
 AI_RESIDENTS = [
     {
         "id": "npc_1",
         "name": "AI 대장장이 민수",
         "role": "무기 제작자 (유저 대체 가능)",
-        "x": 280,
-        "y": 220,
+        "x": 1020,
+        "y": 720,
         "item": "수련용 목검",
         "price": 10,
         "occupied_by_user": None,
         "dialogues": [
-            "어서 오세요! 아직 인간 대장장이가 없어서 제가 임시로 일하고 있습니다.",
-            "포인트가 모이면 제 자리를 인수해서 직접 가게를 운영하실 수 있어요."
+            "어서 오세요! 2.5D 광장이 넓어져서 대장간을 차리기에 딱 좋습니다.",
+            "포인트가 모이면 제 자리를 인수해서 직접 무기를 만들어 파실 수 있어요."
         ]
     },
     {
         "id": "npc_2",
         "name": "AI 상인 지영",
         "role": "식량 배급관",
-        "x": 620,
-        "y": 260,
+        "x": 1380,
+        "y": 750,
         "item": "따뜻한 국밥",
         "price": 5,
         "occupied_by_user": None,
         "dialogues": [
-            "기본 식사는 언제든 준비되어 있습니다. 오늘도 좋은 하루 보내세요!",
+            "광장 동쪽 상점가에 오신 걸 환영합니다! 든든하게 드시고 탐험하세요.",
             "마을에 사람이 늘어나면 거래소가 훨씬 활기차질 거예요."
         ]
     },
@@ -43,19 +43,18 @@ AI_RESIDENTS = [
         "id": "npc_3",
         "name": "AI 안내원 현우",
         "role": "한국어 튜터",
-        "x": 450,
-        "y": 420,
+        "x": 1200,
+        "y": 930,
         "item": "오늘의 한국어 표현 노트",
         "price": 15,
         "occupied_by_user": None,
         "dialogues": [
-            "안녕하세요! 마을 광장에서 다른 사람들과 한국어로 대화해 보세요.",
+            "중앙 분수대 남쪽 광장입니다! 다른 유저들과 한국어로 인사해 보세요.",
             "학습 도구에서 얻은 포인트를 이곳 마을에서 사용할 수 있습니다."
         ]
     }
 ]
 
-# 접속 중인 플레이어 목록: { player_id: {"name": str, "x": float, "y": float, "last_seen": float} }
 ACTIVE_PLAYERS: dict[str, dict] = {}
 LAST_NPC_MOVE = 0.0
 
@@ -84,7 +83,6 @@ async def sync_world(req: SyncRequest):
     global LAST_NPC_MOVE
     now = time.time()
 
-    # 1. 내 위치 및 접속 시간 갱신
     ACTIVE_PLAYERS[req.player_id] = {
         "name": req.name,
         "x": req.x,
@@ -92,18 +90,16 @@ async def sync_world(req: SyncRequest):
         "last_seen": now,
     }
 
-    # 2. 5초 이상 응답 없는 접속자 정리
     expired = [pid for pid, info in ACTIVE_PLAYERS.items() if now - info["last_seen"] > 5.0]
     for pid in expired:
         del ACTIVE_PLAYERS[pid]
 
-    # 3. 3초마다 AI 주민 위치 이동
     if now - LAST_NPC_MOVE > 3.0:
         LAST_NPC_MOVE = now
         for npc in AI_RESIDENTS:
             if not npc["occupied_by_user"]:
-                npc["x"] = max(100, min(860, npc["x"] + random.randint(-25, 25)))
-                npc["y"] = max(100, min(500, npc["y"] + random.randint(-25, 25)))
+                npc["x"] = max(300, min(2100, npc["x"] + random.randint(-30, 30)))
+                npc["y"] = max(250, min(1350, npc["y"] + random.randint(-30, 30)))
 
     players_list = [
         {"id": pid, "name": info["name"], "x": info["x"], "y": info["y"]}
