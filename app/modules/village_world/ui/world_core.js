@@ -4,7 +4,6 @@ window.VW_Core = (function () {
   const START_X = 1200;
   const START_Y = 850;
 
-  // 캐릭터끼리 서로 통과할 수 있는 안전/입구 구역 목록 (원형 구역)
   const PASS_THROUGH_ZONES = [
     { name: '중앙 광장 안전지대', x: 1200, y: 800, radius: 170 },
     { name: '대장간 입구', x: 960, y: 715, radius: 65 },
@@ -12,8 +11,67 @@ window.VW_Core = (function () {
     { name: '한국어 학당 입구', x: 1200, y: 1085, radius: 65 }
   ];
 
+  // 선택 가능한 6종 도트 캐릭터 프리셋
+  const AVATAR_PRESETS = [
+    {
+      id: 'knight',
+      name: '푸른 기사',
+      desc: '균형 잡힌 마을 수호자',
+      cloak: 0x3b6ea5,
+      hair: 0x2b2118,
+      trim: 0x88c0d0,
+      hat: 'none'
+    },
+    {
+      id: 'mage',
+      name: '보랏빛 마법사',
+      desc: '고깔모자를 쓴 지혜의 탐구자',
+      cloak: 0x7c3aed,
+      hair: 0xe2e8f0,
+      trim: 0xfde047,
+      hat: 'wizard'
+    },
+    {
+      id: 'merchant',
+      name: '황금 상인',
+      desc: '거래소를 누비는 부호',
+      cloak: 0xb45309,
+      hair: 0x1f2937,
+      trim: 0xfbbf24,
+      hat: 'turban'
+    },
+    {
+      id: 'ranger',
+      name: '숲의 궁수',
+      desc: '초록 망토의 빠른 여행자',
+      cloak: 0x15803d,
+      hair: 0x78350f,
+      trim: 0xa3e635,
+      hat: 'hood'
+    },
+    {
+      id: 'warrior',
+      name: '붉은 전사',
+      desc: '열정 넘치는 개척자',
+      cloak: 0xb91c1c,
+      hair: 0x111827,
+      trim: 0xfca5a5,
+      hat: 'headband'
+    },
+    {
+      id: 'scholar',
+      name: '학당 선비',
+      desc: '갓을 쓴 한국어 학자',
+      cloak: 0xf8fafc,
+      hair: 0x0f172a,
+      trim: 0x38bdf8,
+      hat: 'gat'
+    }
+  ];
+
   const myPlayerId = 'p_' + Math.random().toString(36).substring(2, 10);
   const guestDefaultName = '모험가-' + myPlayerId.slice(2, 6);
+  const savedAvatar = localStorage.getItem('vw_selected_avatar') || 'knight';
 
   const state = {
     WORLD_W,
@@ -21,10 +79,12 @@ window.VW_Core = (function () {
     START_X,
     START_Y,
     PASS_THROUGH_ZONES,
+    AVATAR_PRESETS,
     userPoints: 100,
     apiBase: null,
     myPlayerId,
     myPlayerName: guestDefaultName,
+    myAvatarId: savedAvatar,
     selectedNpc: null,
     npcSprites: {},
     npcLabels: {},
@@ -39,6 +99,11 @@ window.VW_Core = (function () {
     activeScene: null,
     ignoreLabelsCallback: null
   };
+
+  function getAvatarTextureKey(avatarId) {
+    const valid = AVATAR_PRESETS.some(a => a.id === avatarId);
+    return 'vw_avatar_' + (valid ? avatarId : 'knight');
+  }
 
   function isPointInPassThroughZone(x, y) {
     return PASS_THROUGH_ZONES.some(zone => {
@@ -166,6 +231,7 @@ window.VW_Core = (function () {
           body: JSON.stringify({
             player_id: state.myPlayerId,
             name: state.myPlayerName,
+            avatar_id: state.myAvatarId,
             x: START_X,
             y: START_Y
           })
@@ -223,48 +289,136 @@ window.VW_Core = (function () {
     if (btnBuy) btnBuy.onclick = () => sendAction('buy');
     if (btnTakeover) btnTakeover.onclick = () => sendAction('takeover');
     if (btnClose) btnClose.onclick = closeDialog;
+
+    const btnAvatar = document.getElementById('vw-btn-avatar');
+    const btnAvatarClose = document.getElementById('vw-btn-avatar-close');
+    if (btnAvatar) btnAvatar.onclick = openAvatarModal;
+    if (btnAvatarClose) btnAvatarClose.onclick = closeAvatarModal;
   }
 
-  function generatePixelCharacterTexture(scene, key, cloakColor, hairColor, trimColor) {
+  function selectAvatar(avatarId) {
+    state.myAvatarId = avatarId;
+    try {
+      localStorage.setItem('vw_selected_avatar', avatarId);
+    } catch (e) {}
+
+    if (state.player) {
+      state.player.setTexture(getAvatarTextureKey(avatarId));
+    }
+    closeAvatarModal();
+    syncWithServer();
+  }
+
+  function openAvatarModal() {
+    const modal = document.getElementById('vw-avatar-modal');
+    const grid = document.getElementById('vw-avatar-grid');
+    if (!modal || !grid) return;
+
+    grid.innerHTML = '';
+    AVATAR_PRESETS.forEach(preset => {
+      const card = document.createElement('div');
+      card.className = 'vw-avatar-card' + (preset.id === state.myAvatarId ? ' selected' : '');
+
+      // 생성된 텍스처를 데이터 URL 이미지로 추출해 미리보기 표시
+      let imgSrc = '';
+      if (state.activeScene && state.activeScene.textures) {
+        imgSrc = state.activeScene.textures.getBase64(getAvatarTextureKey(preset.id));
+      }
+
+      card.innerHTML = `
+        ${imgSrc ? `<img src="${imgSrc}" alt="${preset.name}">` : ''}
+        <div class="vw-avatar-name">${preset.name}</div>
+        <div class="vw-avatar-desc">${preset.desc}</div>
+      `;
+      card.onclick = () => selectAvatar(preset.id);
+      grid.appendChild(card);
+    });
+
+    modal.style.display = 'flex';
+  }
+
+  function closeAvatarModal() {
+    const modal = document.getElementById('vw-avatar-modal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function generatePixelCharacterTexture(scene, key, cloakColor, hairColor, trimColor, hatType = 'none') {
     const g = scene.make.graphics({ x: 0, y: 0, add: false });
 
+    // 발밑 그림자
     g.fillStyle(0x000000, 0.35);
     g.fillEllipse(24, 42, 28, 12);
 
+    // 부츠
     g.fillStyle(0x2e3440, 1);
     g.fillRect(16, 34, 6, 8);
     g.fillRect(26, 34, 6, 8);
 
+    // 의상 몸통
     g.fillStyle(cloakColor, 1);
-    g.fillRect(14, 20, 20, 16);
+    g.fillRect(14, 21, 20, 15);
     g.fillStyle(trimColor, 1);
-    g.fillRect(22, 20, 4, 16);
+    g.fillRect(22, 21, 4, 15);
 
+    // 팔
     g.fillStyle(cloakColor, 1);
-    g.fillRect(10, 22, 4, 11);
-    g.fillRect(34, 22, 4, 11);
+    g.fillRect(10, 23, 4, 10);
+    g.fillRect(34, 23, 4, 10);
 
+    // 얼굴
     g.fillStyle(0xffd5b8, 1);
-    g.fillRect(15, 8, 18, 13);
+    g.fillRect(15, 10, 18, 12);
 
+    // 머리카락
     g.fillStyle(hairColor, 1);
-    g.fillRect(14, 5, 20, 6);
-    g.fillRect(13, 8, 3, 8);
-    g.fillRect(32, 8, 3, 8);
+    g.fillRect(14, 8, 20, 4);
+    g.fillRect(13, 10, 3, 7);
+    g.fillRect(32, 10, 3, 7);
 
+    // 눈
     g.fillStyle(0x1a1d24, 1);
-    g.fillRect(18, 13, 3, 4);
-    g.fillRect(27, 13, 3, 4);
+    g.fillRect(18, 14, 3, 4);
+    g.fillRect(27, 14, 3, 4);
+
+    // 캐릭터별 전용 모자/장식
+    if (hatType === 'wizard') {
+      g.fillStyle(0x5b21b6, 1);
+      g.fillRect(11, 7, 26, 3);
+      g.fillRect(16, 3, 16, 4);
+      g.fillRect(20, 0, 8, 3);
+    } else if (hatType === 'turban') {
+      g.fillStyle(0xfbbf24, 1);
+      g.fillRect(13, 5, 22, 5);
+      g.fillStyle(0xef4444, 1);
+      g.fillRect(22, 6, 4, 4);
+    } else if (hatType === 'hood') {
+      g.fillStyle(0x166534, 1);
+      g.fillRect(12, 6, 24, 4);
+      g.fillRect(12, 10, 3, 10);
+      g.fillRect(33, 10, 3, 10);
+    } else if (hatType === 'headband') {
+      g.fillStyle(0xef4444, 1);
+      g.fillRect(14, 9, 20, 3);
+    } else if (hatType === 'gat') {
+      // 전통 갓
+      g.fillStyle(0x111827, 1);
+      g.fillRect(8, 7, 32, 2);
+      g.fillRect(17, 2, 14, 5);
+    }
 
     g.generateTexture(key, 48, 48);
     g.clear();
   }
 
   function preloadCommonTextures(scene) {
-    generatePixelCharacterTexture(scene, 'vw_player_tex', 0x3b6ea5, 0x2b2118, 0x88c0d0);
-    generatePixelCharacterTexture(scene, 'vw_other_player_tex', 0x8b5cf6, 0x3d2b1f, 0xeceff4);
-    generatePixelCharacterTexture(scene, 'vw_npc_tex', 0xd97706, 0x4b5563, 0xfcd34d);
-    generatePixelCharacterTexture(scene, 'vw_user_npc_tex', 0x16a34a, 0x1f2937, 0x86efac);
+    // 선택 가능한 6종 플레이어 아바타 텍스처 전부 생성
+    AVATAR_PRESETS.forEach(p => {
+      generatePixelCharacterTexture(scene, getAvatarTextureKey(p.id), p.cloak, p.hair, p.trim, p.hat);
+    });
+
+    // AI 주민 및 유저 운영 상인 전용 텍스처
+    generatePixelCharacterTexture(scene, 'vw_npc_tex', 0xd97706, 0x4b5563, 0xfcd34d, 'headband');
+    generatePixelCharacterTexture(scene, 'vw_user_npc_tex', 0x16a34a, 0x1f2937, 0x86efac, 'turban');
 
     const g = scene.make.graphics({ x: 0, y: 0, add: false });
 
@@ -322,7 +476,6 @@ window.VW_Core = (function () {
     state.activeScene = scene;
     scene.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
 
-    // 2.5D 마름모 바닥 타일
     const g = scene.add.graphics();
     g.setDepth(-1000);
     g.fillStyle(0x3a5a40, 1);
@@ -362,7 +515,6 @@ window.VW_Core = (function () {
     g.lineStyle(4, 0xadb5bd, 0.6);
     g.strokeEllipse(1200, 800, 920, 520);
 
-    // 통과 가능 구역(안전지대/입구) 바닥 표시 그리기
     const zoneGraphics = scene.add.graphics();
     zoneGraphics.setDepth(-999);
     PASS_THROUGH_ZONES.forEach(zone => {
@@ -372,18 +524,14 @@ window.VW_Core = (function () {
       zoneGraphics.strokeCircle(zone.x, zone.y, zone.radius);
     });
 
-    // 고정 장애물 그룹 (분수대, 상점 건물, 나무)
     state.obstacleGroup = scene.physics.add.staticGroup();
-    // 다른 캐릭터 및 NPC 그룹 (동적 충돌용)
     state.characterGroup = scene.physics.add.group({ immovable: true });
 
-    // 1. 중앙 분수대 (발밑 타원 중심에만 충돌 영역 설정)
     const fountain = state.obstacleGroup.create(1200, 780, 'vw_fountain');
     fountain.setDepth(fountain.y);
     fountain.body.setSize(136, 48);
     fountain.body.setOffset(22, 42);
 
-    // 2. 상점 건물 3채 (건물 몸체 하단에만 충돌 영역 설정 -> 지붕 뒤로는 걸어갈 수 있음)
     const shopPositions = [
       { x: 960, y: 650, label: '대장간 부스' },
       { x: 1440, y: 670, label: '식량 거래소' },
@@ -405,7 +553,6 @@ window.VW_Core = (function () {
       sign.setDepth(shop.y + 1);
     });
 
-    // 3. 나무 14그루 (나무 밑동 기둥에만 충돌 영역 설정)
     const treeCoords = [
       [750, 580], [820, 920], [1580, 560], [1620, 940],
       [620, 760], [1780, 780], [1050, 480], [1360, 490],
@@ -419,17 +566,14 @@ window.VW_Core = (function () {
       tree.body.setOffset(25, 62);
     });
 
-    // 4. 내 플레이어 생성 (발밑 기준으로 충돌 박스 설정)
-    state.player = scene.physics.add.sprite(START_X, START_Y, 'vw_player_tex');
+    // 선택한 캐릭터 외형으로 내 플레이어 생성
+    state.player = scene.physics.add.sprite(START_X, START_Y, getAvatarTextureKey(state.myAvatarId));
     state.player.setCollideWorldBounds(true);
     state.player.body.setSize(24, 14);
     state.player.body.setOffset(12, 30);
     state.player.setDepth(state.player.y);
 
-    // 장애물과는 항상 충돌 (통과 불가)
     scene.physics.add.collider(state.player, state.obstacleGroup);
-
-    // 다른 플레이어·AI 주민과는 '통과 구역' 밖에 있을 때만 충돌!
     scene.physics.add.collider(
       state.player,
       state.characterGroup,
@@ -437,10 +581,7 @@ window.VW_Core = (function () {
       (playerObj, otherObj) => {
         const myInZone = isPointInPassThroughZone(playerObj.x, playerObj.y);
         const otherInZone = isPointInPassThroughZone(otherObj.x, otherObj.y);
-        // 둘 중 한 명이라도 통과 구역(입구/광장 안전지대)에 있으면 통과 허용(false 반환)
-        if (myInZone || otherInZone) {
-          return false;
-        }
+        if (myInZone || otherInZone) return false;
         return true;
       },
       scene
@@ -455,11 +596,9 @@ window.VW_Core = (function () {
     }).setOrigin(0.5);
     state.playerLabel.setDepth(state.player.y + 1);
 
-    // 메인 카메라 추적
     scene.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
     scene.cameras.main.startFollow(state.player, true, 0.12, 0.12);
 
-    // 주기적 서버 동기화 시작
     state.syncTimer = setInterval(() => {
       if (!document.getElementById('vw-phaser-container')) {
         clearInterval(state.syncTimer);
@@ -482,6 +621,7 @@ window.VW_Core = (function () {
         body: JSON.stringify({
           player_id: state.myPlayerId,
           name: state.myPlayerName,
+          avatar_id: state.myAvatarId,
           x: Math.round(state.player.x),
           y: Math.round(state.player.y)
         })
@@ -511,8 +651,10 @@ window.VW_Core = (function () {
       if (p.id === state.myPlayerId) return;
       currentIds.add(p.id);
 
+      const texKey = getAvatarTextureKey(p.avatar_id);
+
       if (!state.otherPlayers[p.id]) {
-        const sprite = state.characterGroup.create(p.x, p.y, 'vw_other_player_tex');
+        const sprite = state.characterGroup.create(p.x, p.y, texKey);
         sprite.setImmovable(true);
         sprite.body.setSize(24, 14);
         sprite.body.setOffset(12, 30);
@@ -530,11 +672,13 @@ window.VW_Core = (function () {
         state.otherPlayers[p.id] = { sprite, label };
       } else {
         const target = state.otherPlayers[p.id];
+        if (target.sprite.texture.key !== texKey) {
+          target.sprite.setTexture(texKey);
+        }
         target.label.setText(p.name);
         target.sprite.setDepth(p.y);
         target.label.setDepth(p.y + 1);
 
-        // 통과 구역 안에서는 반투명하게 표시해 통과 가능 상태 시각화
         const inZone = isPointInPassThroughZone(p.x, p.y);
         target.sprite.setAlpha(inZone ? 0.72 : 1.0);
 
@@ -622,7 +766,6 @@ window.VW_Core = (function () {
     if (!state.player) return;
     state.player.setDepth(state.player.y);
 
-    // 내 캐릭터가 통과 가능 구역에 들어가면 살짝 반투명하게 표시
     const myInZone = isPointInPassThroughZone(state.player.x, state.player.y);
     state.player.setAlpha(myInZone ? 0.75 : 1.0);
 
@@ -702,7 +845,9 @@ window.VW_Core = (function () {
 
   function isDialogOpen() {
     const dialogBox = document.getElementById('vw-dialog-box');
-    return dialogBox && dialogBox.style.display === 'block';
+    const avatarModal = document.getElementById('vw-avatar-modal');
+    return (dialogBox && dialogBox.style.display === 'block') ||
+           (avatarModal && avatarModal.style.display === 'flex');
   }
 
   return {

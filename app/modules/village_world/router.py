@@ -61,6 +61,7 @@ LAST_NPC_MOVE = 0.0
 class SyncRequest(BaseModel):
     player_id: str
     name: str
+    avatar_id: str = "knight"
     x: float
     y: float
 
@@ -77,7 +78,6 @@ async def get_village_widget():
     return HTMLResponse(content=widget_file.read_text(encoding="utf-8"))
 
 
-# 분리된 JS 파일(world_core.js, pc.js, mobile.js) 제공 엔드포인트
 @router.get("/ui/{filename}")
 async def get_village_ui_script(filename: str):
     allowed_files = {"world_core.js", "pc.js", "mobile.js", "widget.js"}
@@ -101,6 +101,7 @@ async def sync_world(req: SyncRequest):
 
     ACTIVE_PLAYERS[req.player_id] = {
         "name": req.name,
+        "avatar_id": req.avatar_id,
         "x": req.x,
         "y": req.y,
         "last_seen": now,
@@ -118,7 +119,13 @@ async def sync_world(req: SyncRequest):
                 npc["y"] = max(250, min(1350, npc["y"] + random.randint(-30, 30)))
 
     players_list = [
-        {"id": pid, "name": info["name"], "x": info["x"], "y": info["y"]}
+        {
+            "id": pid,
+            "name": info["name"],
+            "avatar_id": info.get("avatar_id", "knight"),
+            "x": info["x"],
+            "y": info["y"]
+        }
         for pid, info in ACTIVE_PLAYERS.items()
     ]
 
