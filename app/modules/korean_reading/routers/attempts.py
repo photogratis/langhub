@@ -10,14 +10,17 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Q
 from app.core.database import supabase
 from app.core.module_guard import require_module_access
 from app.base.auth.dependencies import get_current_user, get_optional_user
-from app.modules.korean_reading.schemas import ReadingVisibilityUpdate
+from app.modules.korean_reading.schemas import (
+    ReadingVisibilityUpdate,
+    GuestAttemptClaimRequest,
+)
 from app.modules.korean_reading.service import evaluate_reading_accuracy
 from app.modules.korean_reading.routers.passages import require_teacher_or_admin
 
 router = APIRouter()
 
 GUEST_RETENTION_HOURS = 1
-_CLEANUP_THROTTLE_SECONDS = 180  # API 요청 시 최소 3분 간격으로 중복 실행 방지
+_CLEANUP_THROTTLE_SECONDS = 180
 _last_guest_cleanup_ts = 0.0
 _bg_cleanup_started = False
 
@@ -162,6 +165,49 @@ async def submit_reading_attempt(
     saved["char_count"] = char_count
     saved["word_count"] = word_count
     return saved
+
+
+### =========================================================
+### 1-1. 비회원 녹음 기록을 로그인한 회원 계정으로 귀속(소유권 이전)
+### =========================================================
+@router.post("/attempts/claim")
+def claim_guest_reading_attempts(
+    req: GuestAttemptClaimRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    clean_ids = [str(aid).strip() for aid in (req.attempt_ids or []) if str(aid).strip()]
+    if not clean_ids:
+        return {"claimed_count": 0, "claimed_ids": []}
+
+    # 1시간 내 아직 삭제되지 않았고 user_id가 비어 있는(게스트) 기록만 조회
+    cutoff_iso = (
+        datetime.now(timezone.utc) - timedelta(hours=GUEST_RETENTION_HOURS)
+    ).isoformat()
+
+    res = (
+        supabase.table("reading_attempts")
+        .select("id")
+        .in_("id", clean_ids[:30])
+        .is_("user_id", "null")
+        .gte("created_at", cutoff_iso)
+        .execute()
+    )
+    valid_ids = [r["id"] for r in (res.data or [])]
+    if not valid_ids:
+        return {"claimed_count": 0, "claimed_ids": []}
+
+    nickname = current_user.get("nickname") or current_user.get("email") or "회원"
+    supabase.table("reading_attempts").update(
+        {
+            "user_id": str(current_user["id"]),
+            "user_nickname": nickname,
+        }
+    ).in_("id", valid_ids).execute()
+
+    return {
+        "claimed_count": len(valid_ids),
+        "claimed_ids": valid_ids,
+    }
 
 
 ### =========================================================

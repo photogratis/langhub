@@ -15,10 +15,11 @@
     <!-- 필터 바 -->
     <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px; margin-bottom:14px;">
       <div class="row" style="margin-bottom:8px;">
-        <div style="flex:2;">
-          <select id="kr-filter-group" onchange="onKreadingGroupChange()">
+        <div style="flex:2; display:flex; gap:6px;">
+          <select id="kr-filter-group" onchange="onKreadingGroupChange()" style="flex:1;">
             <option value="">전체 그룹 (모든 읽기 자료)</option>
           </select>
+          <button type="button" id="kr-btn-copy-group-link" class="secondary hidden" style="padding:0 10px; font-size:12px; white-space:nowrap;" onclick="copySelectedKreadingGroupLink()">🔗 그룹 링크 복사</button>
         </div>
         <div style="flex:1;">
           <select id="kr-filter-level" onchange="loadReadingPassages(1)">
@@ -64,6 +65,7 @@
           <div id="kr-active-meta" style="font-size:13px; color:#64748b;"></div>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="kr-btn-share-passage" class="secondary" style="padding:6px 10px; font-size:12px;" onclick="copyCurrentPassageShareLink()">🔗 공유 링크 복사</button>
           <button type="button" id="kr-btn-prev-passage" class="secondary hidden" style="padding:6px 10px; font-size:12px;" onclick="navigateInGroup(-1)">⬅️ 이전 지문</button>
           <button type="button" id="kr-btn-next-passage" class="secondary hidden" style="padding:6px 10px; font-size:12px;" onclick="navigateInGroup(1)">다음 지문 ➡️</button>
           <button type="button" id="kr-btn-close-panel" class="secondary" style="padding:6px 10px; font-size:12px;" onclick="closeReadingPanel()">닫기</button>
@@ -127,10 +129,21 @@
 
       <!-- 평가 리포트 영역 -->
       <div id="kr-result-box" class="hidden" style="margin-top:18px; border-top:2px dashed #cbd5e1; padding-top:16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
           <h4 id="kr-report-title" style="margin:0;">📊 읽기 평가 리포트</h4>
           <span id="kr-res-visibility-badge" class="tag"></span>
         </div>
+
+        <!-- 비회원 전용: 회원가입·로그인 후 영구 저장 안내 배너 -->
+        <div id="kr-guest-claim-banner" class="hidden" style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:12px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div id="kr-guest-claim-text" style="font-size:13px; color:#92400e; line-height:1.5;">
+            ⏳ 비회원 녹음은 <b>1시간 후 자동 삭제</b>됩니다. 지금 회원가입 또는 로그인하시면 방금 녹음한 데이터가 <b>내 계정에 영구 저장</b>됩니다!
+          </div>
+          <button type="button" id="kr-btn-guest-signup" style="background:#d97706; white-space:nowrap;" onclick="goToAuthToSaveGuestReading()">
+            🔐 회원가입 / 로그인하고 저장하기
+          </button>
+        </div>
+
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px;">
           <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:12px; text-align:center;">
             <div id="kr-stat-acc" style="font-size:12px; color:#166534;">발음·내용 정확도</div>

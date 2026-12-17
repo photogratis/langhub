@@ -1,6 +1,6 @@
 /* =========================================================
  * korean_reading/ui/js/tab_admin.js
- * 메뉴 5: 지문·그룹 관리 (선생님·관리자 전용)
+ * 메뉴 5: 지문·그룹 관리 (선생님·관리자 전용, 그룹/지문 공유 링크 복사 포함)
  * ========================================================= */
 
 async function loadReadingGroups() {
@@ -152,6 +152,7 @@ function renderAdminGroupList() {
           ${g.title_id ? `<span style="font-size:12px; color:#64748b; margin-left:4px;">(${g.title_id})</span>` : ""}
         </div>
         <div style="display:flex; gap:6px;">
+          <button type="button" class="secondary" style="padding:4px 8px; font-size:12px;" onclick="copyKreadingShareLink({ group_id: '${g.id}' })">${tKr("btn_copy_link")}</button>
           <button type="button" style="background:#0284c7; padding:4px 8px; font-size:12px;" onclick="startEditReadingGroup('${g.id}')">${tKr("btn_edit")}</button>
           <button type="button" style="background:#dc2626; padding:4px 8px; font-size:12px;" onclick="deleteReadingGroup('${g.id}')">${tKr("btn_delete")}</button>
         </div>
@@ -318,6 +319,7 @@ function renderAdminReadingPassagesPage(page = 1) {
             <span style="font-size:12px; color:#64748b; margin-left:6px;">(${p.char_count}음절 · ${p.author_name || "선생님"})</span>
           </div>
           <div style="display:flex; gap:6px;">
+            <button type="button" class="secondary" style="padding:6px 10px; font-size:12px;" onclick="copyKreadingShareLink({ passage_id: '${p.id}' })">${tKr("btn_copy_link")}</button>
             <button type="button" style="background:#0284c7; padding:6px 10px; font-size:12px;" onclick="openEditReadingPassage('${p.id}')">${tKr("btn_edit")}</button>
             <button type="button" style="background:#dc2626; padding:6px 10px; font-size:12px;" onclick="deleteReadingPassage('${p.id}')">${tKr("btn_delete")}</button>
           </div>

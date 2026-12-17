@@ -38,3 +38,7 @@ class ReadingPassageUpdate(BaseModel):
 
 class ReadingVisibilityUpdate(BaseModel):
     is_public: bool
+
+
+class GuestAttemptClaimRequest(BaseModel):
+    attempt_ids: List[str] = Field(default_factory=list)

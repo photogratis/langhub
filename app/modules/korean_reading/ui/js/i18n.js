@@ -12,6 +12,9 @@ const KR_I18N = {
     tab_admin: "⚙️ 지문·그룹 관리",
     all_groups: "전체 그룹 (모든 읽기 자료)",
     ungrouped: "📌 단독 지문만 보기 (그룹 없음)",
+    btn_copy_group_link: "🔗 그룹 링크 복사",
+    btn_copy_link: "🔗 링크 복사",
+    btn_share_passage: "🔗 공유 링크 복사",
     all_levels: "전체 난이도",
     level_beginner: "초급",
     level_intermediate: "중급",
@@ -56,6 +59,9 @@ const KR_I18N = {
     report_title: "📊 읽기 평가 리포트",
     badge_public: "공개 기록 등록됨",
     badge_private: "비공개 기록",
+    guest_claim_html:
+      "⏳ 비회원 녹음은 <b>1시간 후 자동 삭제</b>됩니다. 지금 회원가입 또는 로그인하시면 방금 녹음한 데이터가 <b>내 계정에 영구 저장</b>됩니다!",
+    btn_guest_signup: "🔐 회원가입 / 로그인하고 저장하기",
     stat_acc: "발음·내용 정확도",
     stat_speed: "읽기 속도 (분당 음절)",
     stat_time: "순수 발화 시간",
@@ -120,6 +126,9 @@ const KR_I18N = {
     tab_admin: "⚙️ Kelola Materi & Grup",
     all_groups: "Semua Grup (Semua Materi)",
     ungrouped: "📌 Materi Tunggal Saja (Tanpa Grup)",
+    btn_copy_group_link: "🔗 Salin Link Grup",
+    btn_copy_link: "🔗 Salin Link",
+    btn_share_passage: "🔗 Salin Link Berbagi",
     all_levels: "Semua Tingkat",
     level_beginner: "Pemula",
     level_intermediate: "Menengah",
@@ -164,6 +173,9 @@ const KR_I18N = {
     report_title: "📊 Laporan Evaluasi Membaca",
     badge_public: "Dipublikasikan",
     badge_private: "Pribadi",
+    guest_claim_html:
+      "⏳ Rekaman tamu akan <b>otomatis dihapus setelah 1 jam</b>. Daftar atau masuk sekarang agar rekaman ini <b>tersimpan permanen di akun Anda</b>!",
+    btn_guest_signup: "🔐 Daftar / Masuk untuk Menyimpan",
     stat_acc: "Akurasi Pelafalan",
     stat_speed: "Kecepatan Baca (CPM)",
     stat_time: "Waktu Bicara Murni",
@@ -262,6 +274,9 @@ function applyKreadingLanguage() {
   setText("kr-tab-staff-attempts", "tab_staff_attempts");
   setText("kr-tab-admin", "tab_admin");
 
+  setText("kr-btn-copy-group-link", "btn_copy_group_link");
+  setText("kr-btn-share-passage", "btn_share_passage");
+
   setPh("kr-filter-tag", "ph_tag");
   setPh("kr-filter-q", "ph_search_title");
   setText("kr-btn-reset-group", "btn_reset_group");
@@ -306,6 +321,10 @@ function applyKreadingLanguage() {
   setText("kr-btn-cancel", "btn_cancel");
 
   setText("kr-report-title", "report_title");
+  const guestClaimTextEl = document.getElementById("kr-guest-claim-text");
+  if (guestClaimTextEl) guestClaimTextEl.innerHTML = tKr("guest_claim_html");
+  setText("kr-btn-guest-signup", "btn_guest_signup");
+
   setText("kr-stat-acc", "stat_acc");
   setText("kr-stat-speed", "stat_speed");
   setText("kr-stat-time", "stat_time");

@@ -1,6 +1,6 @@
 /* =========================================================
  * korean_reading/ui/js/tab_my.js
- * 메뉴 3: 내 녹음 관리 (내 녹음 청취, 공개/비공개 전환, 본인 녹음 삭제)
+ * 메뉴 3: 내 녹음 관리 (비회원 임시 녹음 자동 귀속 연동, 공개/비공개 전환, 본인 녹음 삭제)
  * ========================================================= */
 
 async function loadMyReadingAttempts() {
@@ -8,6 +8,10 @@ async function loadMyReadingAttempts() {
   if (!currentUser) {
     container.innerHTML = `<p style="color:#64748b; text-align:center; padding:24px;">${tKr("my_login_req")}</p>`;
     return;
+  }
+
+  if (typeof claimPendingGuestAttempts === "function") {
+    await claimPendingGuestAttempts(false);
   }
 
   const res = await fetch("/api/v1/modules/korean_reading/my-attempts", {

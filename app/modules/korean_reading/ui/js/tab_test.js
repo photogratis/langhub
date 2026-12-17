@@ -1,6 +1,6 @@
 /* =========================================================
  * korean_reading/ui/js/tab_test.js
- * 메뉴 1: 읽기 테스트 (지문 필터·페이지네이션, TTS 배속조절, VAD 음성녹음, 채점 리포트, 지문별 응시자 목록)
+ * 메뉴 1: 읽기 테스트 (공유 링크 복사, TTS 배속조절, VAD 녹음, 비회원 귀속 안내, 지문별 응시자 목록)
  * ========================================================= */
 
 async function loadReadingPassages(page = 1) {
@@ -12,6 +12,9 @@ async function loadReadingPassages(page = 1) {
 
   const resetBtn = document.getElementById("kr-btn-reset-group");
   if (resetBtn) resetBtn.classList.toggle("hidden", !groupId);
+
+  const copyGrpBtn = document.getElementById("kr-btn-copy-group-link");
+  if (copyGrpBtn) copyGrpBtn.classList.toggle("hidden", !groupId || groupId === "UNGROUPED");
 
   const params = new URLSearchParams();
   if (groupId) params.append("group_id", groupId);
@@ -69,6 +72,27 @@ function resetKreadingGroupFilter() {
   loadReadingPassages(1);
 }
 
+function copySelectedKreadingGroupLink() {
+  const groupId = document.getElementById("kr-filter-group")?.value || "";
+  if (!groupId || groupId === "UNGROUPED") return;
+  copyKreadingShareLink({ group_id: groupId });
+}
+
+function copyCurrentPassageShareLink() {
+  if (!selectedReadingPassage) return;
+  copyKreadingShareLink({ passage_id: selectedReadingPassage.id });
+}
+
+function goToAuthToSaveGuestReading() {
+  if (typeof openBaseView === "function") {
+    openBaseView("auth");
+  } else if (typeof showView === "function") {
+    showView("auth");
+  } else {
+    showMsg("상단 메뉴의 [로그인 / 회원가입] 버튼을 눌러 가입 또는 로그인해 주세요.");
+  }
+}
+
 function renderReadingPassagesPage(page = 1) {
   krTestPage = page;
   const pageSize = parseInt(document.getElementById("kr-test-pagesize")?.value || "10", 10);
@@ -113,7 +137,10 @@ function renderReadingPassagesPage(page = 1) {
               ${tKr("meta_fmt")(p.char_count || 0, p.word_count || 0, p.author_name || "선생님")}
             </div>
           </div>
-          <button type="button" onclick="selectReadingPassage('${p.id}')">${tKr("btn_read_this")}</button>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="secondary" style="padding:6px 10px; font-size:12px;" onclick="copyKreadingShareLink({ passage_id: '${p.id}' })">${tKr("btn_copy_link")}</button>
+            <button type="button" onclick="selectReadingPassage('${p.id}')">${tKr("btn_read_this")}</button>
+          </div>
         </div>
       `;
     })
@@ -167,6 +194,7 @@ function selectReadingPassage(passageId) {
   document.getElementById("kr-volume-bar").style.width = "0%";
   document.getElementById("kr-live-transcript").textContent = "";
   document.getElementById("kr-result-box").classList.add("hidden");
+  document.getElementById("kr-guest-claim-banner").classList.add("hidden");
   document.getElementById("kr-btn-start").classList.remove("hidden");
   document.getElementById("kr-btn-stop").classList.add("hidden");
   document.getElementById("kr-btn-cancel").classList.add("hidden");
@@ -549,17 +577,31 @@ async function stopAndSubmitReading() {
   statusEl.style.color = "#4ade80";
 
   const visBadge = document.getElementById("kr-res-visibility-badge");
+  const guestBanner = document.getElementById("kr-guest-claim-banner");
+
   if (!data.user_id) {
+    // 비회원 임시 기록 저장(1시간 이내 회원가입·로그인 시 내 계정에 자동 귀속)
+    saveGuestAttemptForClaim(data.id);
+
     visBadge.textContent =
       getKrLang() === "id"
         ? "Tamu (Otomatis dihapus setelah 1 jam)"
         : "비회원 임시 기록 (1시간 후 자동 삭제)";
     visBadge.style.background = "#fef3c7";
     visBadge.style.color = "#92400e";
+
+    if (guestBanner) {
+      guestBanner.classList.remove("hidden");
+      guestBanner.style.display = "flex";
+    }
   } else {
     visBadge.textContent = data.is_public ? tKr("badge_public") : tKr("badge_private");
     visBadge.style.background = data.is_public ? "#dcfce7" : "#f1f5f9";
     visBadge.style.color = data.is_public ? "#166534" : "#475569";
+
+    if (guestBanner) {
+      guestBanner.classList.add("hidden");
+    }
   }
 
   document.getElementById("kr-res-accuracy").textContent = `${data.accuracy_score}%`;
