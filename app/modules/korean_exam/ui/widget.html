@@ -110,15 +110,15 @@
         </div>
       </div>
 
-      <!-- 시험 문항 목록 -->
+      <!-- 문제 영역 -->
       <div id="ke-sections-container"></div>
 
       <!-- 하단 제출 버튼 영역 -->
-      <div style="margin-top:18px; padding:16px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <span style="font-size:13px; color:#475569;">모든 문항의 답안을 확인한 후 아래 버튼을 눌러 제출해 주세요.</span>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div style="margin-top:20px; padding:16px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <span style="font-size:13.5px; color:#475569;">모든 문항의 답안을 확인한 후 아래 버튼을 눌러 제출해 주세요.</span>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <button type="button" class="secondary" style="padding:10px 14px;" onclick="window.scrollTo({ top: 0, behavior: 'smooth' })">↑ 맨 위로</button>
-          <button type="button" style="background:#16a34a; padding:11px 22px; font-size:15px; font-weight:700;" onclick="submitKoreanExam(false)">✅ 답안 제출 및 채점</button>
+          <button type="button" style="background:#16a34a; padding:11px 22px; font-size:15px; font-weight:700;" onclick="submitKoreanExam(false)">답안 제출 및 채점</button>
         </div>
       </div>
     </div>
@@ -277,6 +277,7 @@
         <div><label>TTS 읽어주기 텍스트 (선택)</label><input type="text" id="kq-tts" placeholder="한국어 음성 합성 텍스트" /></div>
       </div>
 
+      <!-- 객관식 보기 영역 -->
       <div id="kq-mcq-area" style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px; margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <strong style="font-size:13px;">객관식 보기 설정 (정답 라디오 버튼 선택)</strong>
@@ -287,6 +288,7 @@
         <div id="kq-choices-list"></div>
       </div>
 
+      <!-- 주관식 정답 영역 -->
       <div id="kq-short-area" class="hidden" style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px; margin-bottom:10px;">
         <label>주관식 인정 정답 (복수 정답 시 쉼표로 구분)</label>
         <input type="text" id="kq-short-answers" placeholder="예: 안녕하세요, 안녕하십니까" />
@@ -303,15 +305,15 @@
       </div>
     </form>
 
-    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-      <input type="text" id="kq-search-q" placeholder="발문 또는 지문 검색..." oninput="loadBankQuestionsList(1)" style="flex:2; min-width:160px;" />
-      <select id="kq-filter-level" onchange="loadBankQuestionsList(1)" style="flex:1; min-width:120px;">
+    <div class="filter-bar">
+      <input type="text" id="kq-search-q" placeholder="발문 또는 지문 검색..." oninput="loadBankQuestionsList(1)" />
+      <select id="kq-filter-level" onchange="loadBankQuestionsList(1)">
         <option value="">전체 난이도</option>
         <option value="초급">초급</option>
         <option value="중급">중급</option>
         <option value="고급">고급</option>
       </select>
-      <select id="kq-filter-category" onchange="loadBankQuestionsList(1)" style="flex:1; min-width:120px;">
+      <select id="kq-filter-category" onchange="loadBankQuestionsList(1)">
         <option value="">전체 영역</option>
         <option value="듣기">듣기</option>
         <option value="읽기">읽기</option>
