@@ -9,7 +9,7 @@ function buildQuestionDetailPreview(item) {
   if (!item) return "";
   const grpTitle = item.exam_question_groups?.title;
   const grpHtml = grpTitle
-    ? `<div style="font-size:11px; color:#6b21a8; font-weight:700; margin-bottom:3px;">📁 그룹: ${escapeHtmlAttr(grpTitle)}</div>`
+    ? `<div style="font-size:11px; color:#6b21a8; font-weight:700; margin-bottom:3px;">📁 그룹: ${formatExamRichText(grpTitle)}</div>`
     : "";
 
   const tagsHtml =
@@ -23,7 +23,7 @@ function buildQuestionDetailPreview(item) {
       : "";
 
   const passageHtml = item.passage_text
-    ? `<div style="margin-top:4px; padding:5px 7px; background:#f8fafc; border-left:2px solid #94a3b8; font-size:11.5px; color:#334155; white-space:pre-line; max-height:90px; overflow-y:auto;">${escapeHtmlAttr(item.passage_text)}</div>`
+    ? `<div style="margin-top:4px; padding:5px 7px; background:#f8fafc; border-left:2px solid #94a3b8; font-size:11.5px; color:#334155; white-space:pre-line; max-height:90px; overflow-y:auto;">${formatExamRichText(item.passage_text)}</div>`
     : "";
 
   let answerHtml = "";
@@ -32,17 +32,19 @@ function buildQuestionDetailPreview(item) {
       ${item.choices
         .map((c, i) => {
           const isAns = String(c.id) === String(item.correct_choice_id);
-          const label =
-            c.text ||
-            (c.image_url
-              ? "[이미지 보기]"
-              : c.audio_url
-              ? "[오디오 보기]"
-              : c.tts_text
-              ? `[TTS] ${c.tts_text}`
-              : "");
+          const labelHtml = c.text
+            ? formatExamRichText(c.text)
+            : escapeHtmlAttr(
+                c.image_url
+                  ? "[이미지 보기]"
+                  : c.audio_url
+                  ? "[오디오 보기]"
+                  : c.tts_text
+                  ? `[TTS] ${c.tts_text}`
+                  : ""
+              );
           return `<div style="${isAns ? "color:#15803d; font-weight:700;" : ""}">
-            ${isAns ? "✔" : "•"} (${i + 1}) ${escapeHtmlAttr(label)}
+            ${isAns ? "✔" : "•"} (${i + 1}) ${labelHtml}
           </div>`;
         })
         .join("")}
@@ -100,9 +102,9 @@ async function loadPaperPickerQuestions(page = 1) {
             <div>
               <span class="pos-badge" style="font-size:10.5px;">${item.level} · ${item.category}</span>
               <span class="tag" style="font-size:10.5px;">기본 ${item.points || 10}점</span>
-              ${grp ? `<span style="color:#6b21a8; font-weight:700; font-size:11px;">[${escapeHtmlAttr(grp)}]</span>` : ""}
+              ${grp ? `<span style="color:#6b21a8; font-weight:700; font-size:11px;">[${formatExamRichText(grp)}]</span>` : ""}
             </div>
-            <div style="font-weight:600; color:#0f172a; margin-top:3px;">${escapeHtmlAttr(item.prompt_text)}</div>
+            <div style="font-weight:600; color:#0f172a; margin-top:3px;">${formatExamRichText(item.prompt_text)}</div>
             ${buildQuestionDetailPreview(item)}
           </div>
           <button
@@ -186,7 +188,6 @@ function updatePaperTotalBadge() {
   if (el) el.textContent = `총 ${paperSelectedItems.length}문항 · ${totalPts}점`;
 }
 
-/* 드래그 앤 드롭 순서 변경 */
 function handlePaperItemDragStart(e, idx) {
   draggingPaperItemIdx = idx;
   hidePaperItemHoverPreview();
@@ -225,7 +226,6 @@ function handlePaperItemDragEnd(e) {
   e.currentTarget.style.opacity = "1";
 }
 
-/* 제목 마우스 호버 시 플로팅 상세 미리보기 (세로 배치에 맞춰 제목 위/아래 표시) */
 function showPaperItemHoverPreview(e, idx) {
   const item = paperSelectedItems[idx];
   const popover = document.getElementById("kp-hover-preview-popover");
@@ -238,7 +238,7 @@ function showPaperItemHoverPreview(e, idx) {
       <span class="pos-badge" style="font-size:10.5px;">${q.question_type === "MCQ" ? "객관식" : "주관식"} · ${q.level} · ${q.category}</span>
       <span style="font-size:11px; color:#64748b;">클릭하여 고정 펼치기</span>
     </div>
-    <div style="font-weight:700; font-size:13px; color:#0f172a; margin-bottom:4px;">${idx + 1}번. ${escapeHtmlAttr(q.prompt_text || "")}</div>
+    <div style="font-weight:700; font-size:13px; color:#0f172a; margin-bottom:4px;">${idx + 1}번. ${formatExamRichText(q.prompt_text || "")}</div>
     ${buildQuestionDetailPreview(q)}
   `;
 
@@ -288,7 +288,6 @@ function renderPaperSelectedItems() {
           ondragend="handlePaperItemDragEnd(event)"
           style="border:1px solid ${isExpanded ? "#93c5fd" : "#e2e8f0"}; background:${isExpanded ? "#f8fafc" : "#fff"}; border-radius:7px; padding:8px 10px; margin-bottom:6px; transition:0.15s;"
         >
-          <!-- 상단 한 줄 컴팩트 헤더 (제목 중심) -->
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
             <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:0;">
               <span title="드래그하여 순서 변경" style="cursor:grab; color:#94a3b8; font-size:14px; user-select:none; padding:0 2px;">☰</span>
@@ -319,7 +318,7 @@ function renderPaperSelectedItems() {
                 style="font-size:13px; font-weight:600; color:#0f172a; cursor:pointer; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:${isExpanded ? "normal" : "nowrap"};"
               >
                 <span style="color:#2563eb; font-size:11px; margin-right:4px;">${isExpanded ? "▾" : "▸"}</span>
-                ${escapeHtmlAttr(q.prompt_text || "(발문 없음)")}
+                ${formatExamRichText(q.prompt_text || "(발문 없음)")}
               </div>
             </div>
 
@@ -343,7 +342,6 @@ function renderPaperSelectedItems() {
             </div>
           </div>
 
-          <!-- 아코디언 상세 영역 (클릭 시 펼침) -->
           ${
             isExpanded
               ? `<div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">

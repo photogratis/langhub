@@ -1,6 +1,6 @@
 /* =========================================================
  * korean_exam/ui/widget.js
- * 공통 상태, 유틸리티 헬퍼, 오디오/TTS 재생 엔진, 권한 판별 및 탭 컨트롤러
+ * 공통 상태, 유틸리티 헬퍼(밑줄 포맷터 포함), 오디오/TTS 재생 엔진, 권한 및 탭 컨트롤러
  * ========================================================= */
 
 var kexamGroups = [];
@@ -25,11 +25,12 @@ var lastExamGradeResult = null;
 var currentAudioPlayer = null;
 var audioQueueCancelled = false;
 var examPointPolicyCache = null;
+var lastFocusedExamInput = null;
 
 var GUEST_PENDING_RESULT_KEY = "kexam_guest_pending_result";
 
 /* =========================================================
- * 공통 유틸리티 헬퍼
+ * 공통 유틸리티 헬퍼 및 밑줄([u]...[/u]) 포맷터
  * ========================================================= */
 function escapeHtmlAttr(str) {
   return String(str || "")
@@ -39,6 +40,67 @@ function escapeHtmlAttr(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 }
+
+function formatExamRichText(str) {
+  const escaped = escapeHtmlAttr(str);
+  return escaped
+    .replace(
+      /\[u\]([\s\S]*?)\[\/u\]/gi,
+      '<u style="text-underline-offset:3px; text-decoration-thickness:1.5px;">$1</u>'
+    )
+    .replace(
+      /&lt;u&gt;([\s\S]*?)&lt;\/u&gt;/gi,
+      '<u style="text-underline-offset:3px; text-decoration-thickness:1.5px;">$1</u>'
+    );
+}
+
+function stripExamMarkupTags(str) {
+  return String(str || "")
+    .replace(/\[\/?u\]/gi, "")
+    .replace(/<\/?u>/gi, "");
+}
+
+function wrapSelectionWithUnderlineTag(scopeSelector) {
+  const scope = scopeSelector ? document.querySelector(scopeSelector) : document;
+  let el = document.activeElement;
+
+  if (
+    !el ||
+    (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") ||
+    (scope && !scope.contains(el))
+  ) {
+    el = lastFocusedExamInput;
+  }
+
+  if (!el || (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA")) {
+    showMsg("밑줄을 적용할 발문·지문·보기 입력칸을 먼저 클릭하거나 글자를 드래그해 주세요.", true);
+    return;
+  }
+
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? el.value.length;
+  const selected = el.value.slice(start, end);
+  const replacement = selected ? `[u]${selected}[/u]` : `[u][/u]`;
+
+  el.value = el.value.slice(0, start) + replacement + el.value.slice(end);
+  el.focus();
+
+  const cursorPos = selected ? start + replacement.length : start + 3;
+  el.setSelectionRange(cursorPos, cursorPos);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+document.addEventListener("focusin", e => {
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) {
+    if (
+      t.id?.startsWith("kq-") ||
+      t.id?.startsWith("kg-")
+    ) {
+      lastFocusedExamInput = t;
+    }
+  }
+});
 
 function getAttemptModeLabel(mode) {
   if (mode === "RETRY_WRONG") return "틀린 문항 다시보기";
@@ -77,7 +139,7 @@ function playSingleMediaOrTTS(audioUrl, ttsText) {
     if (audioQueueCancelled) return resolve();
 
     const cleanAudio = String(audioUrl || "").trim();
-    const cleanTts = String(ttsText || "").trim();
+    const cleanTts = stripExamMarkupTags(ttsText).trim();
 
     if (cleanAudio) {
       const audio = new Audio(cleanAudio);

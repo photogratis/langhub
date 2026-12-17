@@ -1,6 +1,6 @@
 /* =========================================================
  * korean_exam/ui/js/admin_questions.js
- * 메뉴 4: 문제은행 개별 문항 관리 (kq-*) & 객관식 보기 에디터
+ * 메뉴 5: 문제은행 개별 문항 관리 (kq-*) & 객관식 보기 에디터
  * ========================================================= */
 
 var currentChoicesDraft = [];
@@ -47,7 +47,7 @@ function renderChoicesEditor(choices = [], correctChoiceId = "1") {
             <input type="radio" name="kq-correct-choice" value="${ch.id}" ${ch.id === selectedCorrect ? "checked" : ""} style="width:auto;" />
             정답 ${idx + 1}번
           </label>
-          <input type="text" id="kq-ch-text-${idx}" value="${escapeHtmlAttr(ch.text)}" placeholder="보기 ${idx + 1} 텍스트..." style="flex:1;" />
+          <input type="text" id="kq-ch-text-${idx}" value="${escapeHtmlAttr(ch.text)}" placeholder="보기 ${idx + 1} 텍스트 (밑줄: [u]단어[/u])..." style="flex:1;" />
           ${
             currentChoicesDraft.length > 2
               ? `<button type="button" class="danger" style="padding:3px 7px; font-size:11px;" onclick="removeChoiceRow(${idx})">삭제</button>`
@@ -63,7 +63,10 @@ function renderChoicesEditor(choices = [], correctChoiceId = "1") {
     `
       )
       .join("") +
-    `<button type="button" class="secondary" style="padding:4px 10px; font-size:12px;" onclick="addChoiceRow()">+ 보기 추가</button>`;
+    `<div style="display:flex; gap:6px; flex-wrap:wrap;">
+      <button type="button" class="secondary" style="padding:4px 10px; font-size:12px;" onclick="addChoiceRow()">+ 보기 추가</button>
+      <button type="button" class="secondary" style="padding:4px 10px; font-size:12px;" onmousedown="event.preventDefault()" onclick="wrapSelectionWithUnderlineTag('#kexam-sec-questions')"><u>U</u> 선택 글자 밑줄 태그([u])</button>
+    </div>`;
 }
 
 function syncChoicesDraftFromDom() {
@@ -137,8 +140,8 @@ async function loadBankQuestionsList(page = 1) {
             <div>
               <span class="pos-badge">${item.question_type === "MCQ" ? "객관식" : "주관식"} · ${item.level} · ${item.category}</span>
               <span class="tag">기본 ${item.points || 10}점</span>
-              ${grpTitle ? `<span class="tag" style="background:#f3e8ff; color:#6b21a8;">그룹: ${escapeHtmlAttr(grpTitle)}</span>` : ""}
-              <strong style="margin-left:6px;">${escapeHtmlAttr(item.prompt_text)}</strong>
+              ${grpTitle ? `<span class="tag" style="background:#f3e8ff; color:#6b21a8;">그룹: ${formatExamRichText(grpTitle)}</span>` : ""}
+              <strong style="margin-left:6px;">${formatExamRichText(item.prompt_text)}</strong>
             </div>
             <div style="display:flex; gap:6px; flex-shrink:0;">
               <button type="button" style="padding:4px 9px; font-size:12px;" onclick="startEditExamQuestion('${item.id}')">수정</button>

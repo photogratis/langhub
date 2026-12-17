@@ -149,10 +149,10 @@ function viewAttemptDetailById(attemptId) {
         r => `
         <div class="word-card" style="background:${r.is_correct ? "#f0fdf4" : "#fef2f2"}; border-color:${r.is_correct ? "#bbf7d0" : "#fecaca"};">
           <span class="tag" style="background:${r.is_correct ? "#16a34a" : "#dc2626"}; color:#fff;">${r.display_no}번 · ${r.is_correct ? "정답" : "오답"} (${r.earned_points}/${r.max_points}점)</span>
-          <strong style="margin-left:6px;">${escapeHtmlAttr(r.prompt_text)}</strong>
+          <strong style="margin-left:6px;">${formatExamRichText(r.prompt_text)}</strong>
           <div style="font-size:13px; margin-top:6px;">
-            제출: <b>${escapeHtmlAttr(r.user_answer)}</b> | 정답: <b style="color:#15803d;">${escapeHtmlAttr(r.correct_answer)}</b>
-            ${r.explanation ? `<br/><small style="color:#475569;">해설: ${escapeHtmlAttr(r.explanation)}</small>` : ""}
+            제출: <b>${formatExamRichText(r.user_answer)}</b> | 정답: <b style="color:#15803d;">${formatExamRichText(r.correct_answer)}</b>
+            ${r.explanation ? `<br/><small style="color:#475569;">해설: ${formatExamRichText(r.explanation)}</small>` : ""}
           </div>
         </div>
       `

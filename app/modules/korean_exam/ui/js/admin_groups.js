@@ -1,6 +1,6 @@
 /* =========================================================
  * korean_exam/ui/js/admin_groups.js
- * 메뉴 5: 공통 지문 그룹 관리 (kg-*)
+ * 메뉴 6: 공통 지문 그룹 관리 (kg-*)
  * ========================================================= */
 
 async function loadExamGroupsForSelect() {
@@ -14,7 +14,7 @@ async function loadExamGroupsForSelect() {
     sel.innerHTML =
       `<option value="">단독 문항 (그룹 없음)</option>` +
       kexamGroups
-        .map(g => `<option value="${g.id}">[${g.level}/${g.category}] ${escapeHtmlAttr(g.title)}</option>`)
+        .map(g => `<option value="${g.id}">[${g.level}/${g.category}] ${escapeHtmlAttr(stripExamMarkupTags(g.title))}</option>`)
         .join("");
   }
 }
@@ -36,7 +36,7 @@ async function loadExamGroupsList() {
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
             <span class="pos-badge">${g.level} · ${g.category}</span>
-            <strong style="margin-left:6px;">${escapeHtmlAttr(g.title)}</strong>
+            <strong style="margin-left:6px;">${formatExamRichText(g.title)}</strong>
             <span class="tag" style="margin-left:6px;">
               ${g.sample_count > 0 ? `그룹 내 ${g.sample_count}문항 랜덤 추출` : "그룹 전체 출제"}
             </span>
@@ -46,10 +46,10 @@ async function loadExamGroupsList() {
             <button type="button" class="danger" style="padding:4px 9px; font-size:12px;" onclick="deleteExamGroup('${g.id}')">삭제</button>
           </div>
         </div>
-        <div style="font-size:13px; color:#475569; margin-top:6px;">지시문: ${escapeHtmlAttr(g.instruction)}</div>
+        <div style="font-size:13px; color:#475569; margin-top:6px;">지시문: ${formatExamRichText(g.instruction)}</div>
         ${
           g.passage_text
-            ? `<div style="font-size:12.5px; color:#334155; background:#fff; border:1px solid #e9d5ff; border-radius:6px; padding:8px; margin-top:6px; white-space:pre-line;">${escapeHtmlAttr(g.passage_text)}</div>`
+            ? `<div style="font-size:12.5px; color:#334155; background:#fff; border:1px solid #e9d5ff; border-radius:6px; padding:8px; margin-top:6px; white-space:pre-line;">${formatExamRichText(g.passage_text)}</div>`
             : ""
         }
       </div>

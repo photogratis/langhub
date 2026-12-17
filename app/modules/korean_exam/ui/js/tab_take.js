@@ -351,7 +351,7 @@ async function retryExamFromAttempt(attemptId, retryMode) {
 }
 
 /* =========================================================
- * 3. 시험지 렌더링 (그룹 문항 1개 이상일 때 그룹 제목·지시문·지문 노출)
+ * 3. 시험지 렌더링 (그룹 문항 1개 이상일 때 그룹 제목·지시문·지문 노출 + 밑줄 지원)
  * ========================================================= */
 function stopExamTimer() {
   if (examTimerInterval) {
@@ -422,7 +422,7 @@ function _launchLoadedExamPaper(data) {
 }
 
 function _normalizeExamTitleCompare(str) {
-  return String(str || "")
+  return stripExamMarkupTags(str)
     .replace(/\s+/g, "")
     .replace(/[.?!~]+$/g, "")
     .trim();
@@ -447,10 +447,10 @@ function renderExamPaper() {
               <div>
                 ${
                   showGroupTitle
-                    ? `<div style="font-size:12.5px; font-weight:700; color:#6d28d9; margin-bottom:3px;">📁 ${escapeHtmlAttr(grp.title)}</div>`
+                    ? `<div style="font-size:12.5px; font-weight:700; color:#6d28d9; margin-bottom:3px;">📁 ${formatExamRichText(grp.title)}</div>`
                     : ""
                 }
-                <strong style="color:#5b21b6; font-size:15px;">[${sec.range_label}] ${escapeHtmlAttr(grp.instruction)}</strong>
+                <strong style="color:#5b21b6; font-size:15px;">[${sec.range_label}] ${formatExamRichText(grp.instruction)}</strong>
               </div>
               ${
                 grp.audio_url || grp.tts_text
@@ -462,7 +462,7 @@ function renderExamPaper() {
             </div>
             ${
               grp.passage_text
-                ? `<div style="margin-top:8px; padding:10px; background:#fff; border-radius:6px; font-size:14px; line-height:1.6; white-space:pre-line;">${escapeHtmlAttr(grp.passage_text)}</div>`
+                ? `<div style="margin-top:8px; padding:10px; background:#fff; border-radius:6px; font-size:14px; line-height:1.7; white-space:pre-line;">${formatExamRichText(grp.passage_text)}</div>`
                 : ""
             }
             ${
@@ -511,13 +511,13 @@ function renderExamPaper() {
 
               ${
                 showPromptTitle
-                  ? `<div style="font-size:16px; font-weight:700; color:#0f172a; margin-bottom:8px;">${escapeHtmlAttr(q.prompt_text)}</div>`
+                  ? `<div style="font-size:16px; font-weight:700; color:#0f172a; margin-bottom:8px; line-height:1.5;">${formatExamRichText(q.prompt_text)}</div>`
                   : ""
               }
 
               ${
                 q.passage_text
-                  ? `<div style="padding:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; font-size:14px; margin-bottom:10px; white-space:pre-line;">${escapeHtmlAttr(q.passage_text)}</div>`
+                  ? `<div style="padding:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; font-size:14px; line-height:1.7; margin-bottom:10px; white-space:pre-line;">${formatExamRichText(q.passage_text)}</div>`
                   : ""
               }
               ${
@@ -539,7 +539,7 @@ function renderExamPaper() {
                             style="border:1px solid #cbd5e1; background:#f8fafc; border-radius:6px; padding:10px; cursor:pointer; transition:0.15s;"
                           >
                             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-                              <span style="font-weight:700; font-size:14px;">${cIdx + 1}. ${escapeHtmlAttr(ch.text || "")}</span>
+                              <span style="font-weight:700; font-size:14px;">${cIdx + 1}. ${formatExamRichText(ch.text || "")}</span>
                               ${
                                 ch.audio_url || ch.tts_text
                                   ? `<button type="button" style="padding:3px 7px; font-size:11px; background:#475569;" onclick='event.stopPropagation(); stopAllExamAudio(); audioQueueCancelled=false; playSingleMediaOrTTS("${ch.audio_url || ""}", ${JSON.stringify(ch.tts_text || "")})'>
@@ -770,24 +770,24 @@ function renderExamResultDetails(filterMode) {
             </span>
           </div>
         </div>
-        <div style="font-weight:700; font-size:15px; color:#0f172a; margin-bottom:6px;">${escapeHtmlAttr(d.prompt_text || "")}</div>
+        <div style="font-weight:700; font-size:15px; color:#0f172a; margin-bottom:6px;">${formatExamRichText(d.prompt_text || "")}</div>
         ${
           d.passage_text
-            ? `<div style="padding:8px; background:#f8fafc; border-radius:6px; font-size:13px; margin-bottom:6px; white-space:pre-line;">${escapeHtmlAttr(d.passage_text)}</div>`
+            ? `<div style="padding:8px; background:#f8fafc; border-radius:6px; font-size:13px; margin-bottom:6px; white-space:pre-line;">${formatExamRichText(d.passage_text)}</div>`
             : ""
         }
         <div style="font-size:13.5px; margin-top:4px;">
-          내 답안: <b style="color:${d.is_correct ? "#16a34a" : "#dc2626"};">${escapeHtmlAttr(d.user_answer)}</b>
+          내 답안: <b style="color:${d.is_correct ? "#16a34a" : "#dc2626"};">${formatExamRichText(d.user_answer)}</b>
           ${
             !d.is_correct
-              ? `&nbsp;|&nbsp; 정답: <b style="color:#16a34a;">${escapeHtmlAttr(d.correct_answer)}</b>`
+              ? `&nbsp;|&nbsp; 정답: <b style="color:#16a34a;">${formatExamRichText(d.correct_answer)}</b>`
               : ""
           }
         </div>
         ${
           d.explanation
             ? `<div style="margin-top:8px; padding:8px 10px; background:#eff6ff; border-radius:6px; font-size:13px; color:#1e40af;">
-                💡 <b>해설:</b> ${escapeHtmlAttr(d.explanation)}
+                💡 <b>해설:</b> ${formatExamRichText(d.explanation)}
               </div>`
             : ""
         }
