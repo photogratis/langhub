@@ -57,7 +57,7 @@ async function loadPaperPickerQuestions(page = 1) {
   if (!listEl) return;
 
   if (!res.ok) {
-    listEl.innerHTML = `<p style="color:#b91c1c; font-size:12px;">문항을 불러오지 못했습니다.</p>`;
+    listEl.innerHTML = `<p style="color:#b91c1c; font-size:12px;">문항을 불러오지 못했습니다. (HTTP ${res.status})</p>`;
     return;
   }
 
@@ -218,7 +218,15 @@ async function saveExamPaper(e) {
       headers: getAuthHeaders(),
       body: JSON.stringify(body),
     });
-    const data = await res.json().catch(() => ({}));
+
+    const rawText = await res.text();
+    let data = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch (_) {
+      data = { detail: rawText };
+    }
+
     if (!res.ok) {
       const errMsg = Array.isArray(data.detail)
         ? data.detail.map(d => d.msg).join(", ")

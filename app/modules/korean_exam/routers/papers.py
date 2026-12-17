@@ -20,7 +20,9 @@ def list_exam_papers(
     user: Optional[dict] = Depends(require_module_access("korean_exam")),
 ):
     query = supabase.table("exam_papers").select("*").order("created_at", desc=True)
-    is_staff = bool(user and str(user.get("grade") or "").strip().upper() in ("ADMIN", "TEACHER"))
+    is_staff = bool(
+        user and str(user.get("grade") or "").strip().upper() in ("ADMIN", "TEACHER", "GURU")
+    )
     if not (include_unpublished and is_staff):
         query = query.eq("is_published", True)
     res = query.execute()
@@ -44,6 +46,11 @@ def create_exam_paper(
 ):
     items_data = [it.model_dump() for it in req.items]
     total_pts = sum(int(it.get("points", 10)) for it in items_data)
+    creator_name = (
+        str(staff.get("nickname") or "").strip()
+        or str(staff.get("email") or "").strip()
+        or "선생님"
+    )
     payload = {
         "title": req.title.strip(),
         "description": req.description.strip(),
@@ -54,9 +61,13 @@ def create_exam_paper(
         "items": items_data,
         "total_points": total_pts,
         "creator_id": str(staff["id"]),
-        "creator_name": staff.get("nickname", "선생님"),
+        "creator_name": creator_name,
     }
-    res = supabase.table("exam_papers").insert(payload).execute()
+    try:
+        res = supabase.table("exam_papers").insert(payload).execute()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"시험지 DB 저장 오류: {str(e)}")
+
     if not res.data:
         raise HTTPException(status_code=500, detail="시험지 DB 저장에 실패했습니다.")
     return res.data[0]
@@ -80,7 +91,11 @@ def update_exam_paper(
         "items": items_data,
         "total_points": total_pts,
     }
-    res = supabase.table("exam_papers").update(payload).eq("id", paper_id).execute()
+    try:
+        res = supabase.table("exam_papers").update(payload).eq("id", paper_id).execute()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"시험지 DB 수정 오류: {str(e)}")
+
     if not res.data:
         raise HTTPException(status_code=404, detail="시험지를 찾을 수 없습니다.")
     return res.data[0]

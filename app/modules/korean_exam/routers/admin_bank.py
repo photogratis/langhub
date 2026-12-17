@@ -14,7 +14,7 @@ router = APIRouter()
 
 def require_teacher_or_admin(current_user: dict = Depends(get_current_user)) -> dict:
     grade = str(current_user.get("grade") or "").strip().upper()
-    if grade not in ("ADMIN", "TEACHER"):
+    if grade not in ("ADMIN", "TEACHER", "GURU"):
         raise HTTPException(
             status_code=403,
             detail="선생님(TEACHER) 또는 관리자(ADMIN) 등급만 접근할 수 있습니다.",

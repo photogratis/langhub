@@ -31,7 +31,7 @@ var GUEST_PENDING_RESULT_KEY = "kexam_guest_pending_result";
 function isExamStaffUser() {
   if (!currentUser) return false;
   const userGrade = String(currentUser.grade || currentUser.role || "").trim().toUpperCase();
-  return userGrade === "ADMIN" || userGrade === "TEACHER";
+  return userGrade === "ADMIN" || userGrade === "TEACHER" || userGrade === "GURU";
 }
 
 function escapeHtmlAttr(str) {
