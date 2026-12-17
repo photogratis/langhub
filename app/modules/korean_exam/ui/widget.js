@@ -1,6 +1,6 @@
 /* =========================================================
- * korean_exam/ui/widget.js — 공통 상태, 권한 판별 및 탭 컨트롤러
- * (js/tab_take.js, js/tab_history.js, js/admin_*.js 로드 후 실행)
+ * korean_exam/ui/widget.js
+ * 공통 상태, 유틸리티 헬퍼, 오디오/TTS 재생 엔진, 권한 판별 및 탭 컨트롤러
  * ========================================================= */
 
 var kexamGroups = [];
@@ -24,9 +24,141 @@ var lastExamGradeResult = null;
 
 var currentAudioPlayer = null;
 var audioQueueCancelled = false;
+var examPointPolicyCache = null;
 
 var GUEST_PENDING_RESULT_KEY = "kexam_guest_pending_result";
 
+/* =========================================================
+ * 공통 유틸리티 헬퍼
+ * ========================================================= */
+function escapeHtmlAttr(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function getAttemptModeLabel(mode) {
+  if (mode === "RETRY_WRONG") return "틀린 문항 다시보기";
+  if (mode === "RETRY_ALL") return "전체 다시보기";
+  return "본시험";
+}
+
+function formatMMSS(sec) {
+  const sTotal = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(sTotal / 60);
+  const s = sTotal % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+/* =========================================================
+ * 오디오 파일 + TTS 읽어주기 순차 재생 엔진
+ * ========================================================= */
+function stopAllExamAudio() {
+  audioQueueCancelled = true;
+  if (currentAudioPlayer) {
+    try {
+      currentAudioPlayer.pause();
+      currentAudioPlayer.currentTime = 0;
+    } catch (e) {}
+    currentAudioPlayer = null;
+  }
+  if ("speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch (e) {}
+  }
+}
+
+function playSingleMediaOrTTS(audioUrl, ttsText) {
+  return new Promise(resolve => {
+    if (audioQueueCancelled) return resolve();
+
+    const cleanAudio = String(audioUrl || "").trim();
+    const cleanTts = String(ttsText || "").trim();
+
+    if (cleanAudio) {
+      const audio = new Audio(cleanAudio);
+      currentAudioPlayer = audio;
+      audio.onended = () => {
+        currentAudioPlayer = null;
+        resolve();
+      };
+      audio.onerror = () => {
+        currentAudioPlayer = null;
+        if (cleanTts && !audioQueueCancelled) {
+          playSingleMediaOrTTS("", cleanTts).then(resolve);
+        } else {
+          resolve();
+        }
+      };
+      audio.play().catch(() => {
+        currentAudioPlayer = null;
+        resolve();
+      });
+      return;
+    }
+
+    if (cleanTts && "speechSynthesis" in window) {
+      const utter = new SpeechSynthesisUtterance(cleanTts);
+      utter.lang = "ko-KR";
+      utter.rate = 0.95;
+      utter.onend = () => resolve();
+      utter.onerror = () => resolve();
+      window.speechSynthesis.speak(utter);
+      return;
+    }
+
+    resolve();
+  });
+}
+
+async function playQuestionSequence(sectionIdx, qIdx) {
+  stopAllExamAudio();
+  audioQueueCancelled = false;
+
+  if (!currentExamPaper || !Array.isArray(currentExamPaper.sections)) return;
+  const section = currentExamPaper.sections[sectionIdx];
+  if (!section || !Array.isArray(section.questions)) return;
+  const q = section.questions[qIdx];
+  if (!q) return;
+
+  const queue = [];
+  if (section.group_info && (section.group_info.audio_url || section.group_info.tts_text)) {
+    queue.push({
+      audio: section.group_info.audio_url,
+      tts: section.group_info.tts_text,
+    });
+  }
+  if (q.audio_url || q.tts_text) {
+    queue.push({
+      audio: q.audio_url,
+      tts: q.tts_text,
+    });
+  }
+  (q.choices || []).forEach((ch, idx) => {
+    if (ch.audio_url || ch.tts_text) {
+      const prefixTts = ch.tts_text ? `${idx + 1}번. ${ch.tts_text}` : "";
+      queue.push({
+        audio: ch.audio_url,
+        tts: prefixTts,
+      });
+    }
+  });
+
+  for (const item of queue) {
+    if (audioQueueCancelled) break;
+    await playSingleMediaOrTTS(item.audio, item.tts);
+    if (audioQueueCancelled) break;
+    await new Promise(r => setTimeout(r, 350));
+  }
+}
+
+/* =========================================================
+ * 권한 판별 및 모듈 초기화 · 탭 컨트롤러
+ * ========================================================= */
 function isExamStaffUser() {
   if (!currentUser) return false;
   const userGrade = String(currentUser.grade || currentUser.role || "").trim().toUpperCase();
@@ -53,9 +185,7 @@ function checkMissingKexamScripts() {
 async function initKoreanExamModule() {
   checkMissingKexamScripts();
 
-  if (typeof stopAllExamAudio === "function") {
-    stopAllExamAudio();
-  }
+  stopAllExamAudio();
   if (typeof stopExamTimer === "function") {
     stopExamTimer();
   }
@@ -105,7 +235,7 @@ async function initKoreanExamModule() {
 
 function switchKexamTab(tabName) {
   if (typeof clearMsg === "function") clearMsg();
-  if (typeof stopAllExamAudio === "function") stopAllExamAudio();
+  stopAllExamAudio();
   if (typeof hidePaperItemHoverPreview === "function") hidePaperItemHoverPreview();
 
   ["take", "history", "papers", "paper-editor", "questions", "groups"].forEach(t => {
