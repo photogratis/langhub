@@ -203,7 +203,6 @@ function retryCurrentReading() {
 
 /* =========================================================
    상세페이지 내 해당 지문 응시자 데이터 조회 및 삭제
-   (관리자: 공개+비공개 전체 조회 및 전체 삭제 / 나머지: 공개만 조회 및 본인 기록 삭제)
    ========================================================= */
 async function loadPassageDetailAttempts() {
   const container = document.getElementById("kr-passage-attempts-list");
@@ -550,9 +549,18 @@ async function stopAndSubmitReading() {
   statusEl.style.color = "#4ade80";
 
   const visBadge = document.getElementById("kr-res-visibility-badge");
-  visBadge.textContent = data.is_public ? tKr("badge_public") : tKr("badge_private");
-  visBadge.style.background = data.is_public ? "#dcfce7" : "#f1f5f9";
-  visBadge.style.color = data.is_public ? "#166534" : "#475569";
+  if (!data.user_id) {
+    visBadge.textContent =
+      getKrLang() === "id"
+        ? "Tamu (Otomatis dihapus setelah 1 jam)"
+        : "비회원 임시 기록 (1시간 후 자동 삭제)";
+    visBadge.style.background = "#fef3c7";
+    visBadge.style.color = "#92400e";
+  } else {
+    visBadge.textContent = data.is_public ? tKr("badge_public") : tKr("badge_private");
+    visBadge.style.background = data.is_public ? "#dcfce7" : "#f1f5f9";
+    visBadge.style.color = data.is_public ? "#166534" : "#475569";
+  }
 
   document.getElementById("kr-res-accuracy").textContent = `${data.accuracy_score}%`;
   document.getElementById("kr-res-speed").textContent = `${data.cpm} CPM`;
@@ -572,6 +580,5 @@ async function stopAndSubmitReading() {
   resBox.classList.remove("hidden");
   resBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
-  // 상세페이지 하단 응시자 목록도 즉시 최신화
   loadPassageDetailAttempts();
 }

@@ -1,5 +1,8 @@
+import asyncio
 import os
+import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import unquote
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
@@ -12,6 +15,81 @@ from app.modules.korean_reading.service import evaluate_reading_accuracy
 from app.modules.korean_reading.routers.passages import require_teacher_or_admin
 
 router = APIRouter()
+
+GUEST_RETENTION_HOURS = 1
+_CLEANUP_THROTTLE_SECONDS = 180  # API 요청 시 최소 3분 간격으로 중복 실행 방지
+_last_guest_cleanup_ts = 0.0
+_bg_cleanup_started = False
+
+
+def _extract_storage_path(audio_url: str) -> Optional[str]:
+    marker = "/reading-audio/"
+    if not audio_url or marker not in audio_url:
+        return None
+    return unquote(audio_url.split(marker, 1)[1].split("?", 1)[0])
+
+
+def cleanup_expired_guest_attempts(force: bool = False) -> int:
+    """등록된 지 1시간이 지난 비회원(user_id IS NULL) 녹음 파일과 DB 기록을 삭제합니다."""
+    global _last_guest_cleanup_ts
+    now_mono = time.monotonic()
+    if not force and (now_mono - _last_guest_cleanup_ts) < _CLEANUP_THROTTLE_SECONDS:
+        return 0
+    _last_guest_cleanup_ts = now_mono
+
+    cutoff_iso = (
+        datetime.now(timezone.utc) - timedelta(hours=GUEST_RETENTION_HOURS)
+    ).isoformat()
+
+    try:
+        expired_res = (
+            supabase.table("reading_attempts")
+            .select("id, audio_url")
+            .is_("user_id", "null")
+            .lt("created_at", cutoff_iso)
+            .limit(200)
+            .execute()
+        )
+        rows = expired_res.data or []
+        if not rows:
+            return 0
+
+        storage_paths = []
+        attempt_ids = []
+        for r in rows:
+            attempt_ids.append(r["id"])
+            sp = _extract_storage_path(r.get("audio_url") or "")
+            if sp:
+                storage_paths.append(sp)
+
+        if storage_paths:
+            try:
+                supabase.storage.from_("reading-audio").remove(storage_paths)
+            except Exception:
+                pass
+
+        supabase.table("reading_attempts").delete().in_("id", attempt_ids).execute()
+        return len(attempt_ids)
+    except Exception:
+        return 0
+
+
+async def _guest_cleanup_loop():
+    """백그라운드에서 10분마다 만료된 비회원 녹음을 정리합니다."""
+    while True:
+        try:
+            await asyncio.to_thread(cleanup_expired_guest_attempts, True)
+        except Exception:
+            pass
+        await asyncio.sleep(600)
+
+
+@router.on_event("startup")
+async def start_guest_cleanup_scheduler():
+    global _bg_cleanup_started
+    if not _bg_cleanup_started:
+        _bg_cleanup_started = True
+        asyncio.create_task(_guest_cleanup_loop())
 
 
 ### =========================================================
@@ -26,6 +104,8 @@ async def submit_reading_attempt(
     audio_file: UploadFile = File(...),
     user: Optional[dict] = Depends(get_optional_user),
 ):
+    cleanup_expired_guest_attempts(force=False)
+
     p_res = supabase.table("reading_passages").select("*").eq("id", passage_id).execute()
     if not p_res.data:
         raise HTTPException(status_code=404, detail="대상 지문을 찾을 수 없습니다.")
@@ -93,6 +173,7 @@ def list_passage_attempts_for_detail(
     sort: str = Query("recent"),
     user: Optional[dict] = Depends(require_module_access("korean_reading")),
 ):
+    cleanup_expired_guest_attempts(force=False)
     is_admin = bool(user and str(user.get("grade") or "").strip().upper() == "ADMIN")
 
     query = (
@@ -124,6 +205,7 @@ def list_public_reading_attempts(
     sort: str = Query("recent"),
     user: Optional[dict] = Depends(require_module_access("korean_reading")),
 ):
+    cleanup_expired_guest_attempts(force=False)
     query = (
         supabase.table("reading_attempts")
         .select("*, reading_passages(title, level)")
@@ -154,6 +236,8 @@ def list_all_reading_attempts_for_staff(
     q: Optional[str] = Query(None),
     staff: dict = Depends(require_teacher_or_admin),
 ):
+    cleanup_expired_guest_attempts(force=False)
+
     def _build_query(select_expr: str):
         qry = (
             supabase.table("reading_attempts")
@@ -179,6 +263,20 @@ def list_all_reading_attempts_for_staff(
             return res.data or []
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"전체 녹음 조회 오류: {str(e)}")
+
+
+### =========================================================
+### 4-1. 교사·관리자 전용: 만료된 비회원 녹음 수동 즉시 정리
+### =========================================================
+@router.post("/staff/cleanup-guests")
+def trigger_guest_cleanup_manually(
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    deleted_count = cleanup_expired_guest_attempts(force=True)
+    return {
+        "deleted_count": deleted_count,
+        "message": f"1시간이 경과한 비회원 녹음 {deleted_count}건이 삭제되었습니다.",
+    }
 
 
 ### =========================================================
@@ -250,10 +348,8 @@ def delete_reading_attempt(
             detail="본인의 녹음 또는 관리자만 삭제할 수 있습니다.",
         )
 
-    audio_url = row.get("audio_url") or ""
-    marker = "/reading-audio/"
-    if marker in audio_url:
-        storage_path = unquote(audio_url.split(marker, 1)[1].split("?", 1)[0])
+    storage_path = _extract_storage_path(row.get("audio_url") or "")
+    if storage_path:
         try:
             supabase.storage.from_("reading-audio").remove([storage_path])
         except Exception:
