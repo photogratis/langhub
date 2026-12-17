@@ -1,7 +1,6 @@
 /* =========================================================
- * korean_exam/ui/widget.js
- * 공통 상태 관리, 권한 판별, 오디오/TTS 엔진 및 탭 전환 컨트롤러
- * (manifest.json의 ui.js 배열 순서대로 하위 스크립트 로드 후 마지막 실행)
+ * korean_exam/ui/widget.js — 공통 상태, 권한 판별 및 탭 컨트롤러
+ * (js/tab_take.js, js/tab_history.js, js/admin_*.js 로드 후 실행)
  * ========================================================= */
 
 var kexamGroups = [];
@@ -31,132 +30,21 @@ var GUEST_PENDING_RESULT_KEY = "kexam_guest_pending_result";
 function isExamStaffUser() {
   if (!currentUser) return false;
   const userGrade = String(currentUser.grade || currentUser.role || "").trim().toUpperCase();
-  return userGrade === "ADMIN" || userGrade === "TEACHER" || userGrade === "GURU";
+  return userGrade === "ADMIN" || userGrade === "TEACHER";
 }
 
-function escapeHtmlAttr(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function formatMMSS(sec) {
-  const s = Math.max(0, Math.floor(sec || 0));
-  const mm = String(Math.floor(s / 60)).padStart(2, "0");
-  const ss = String(s % 60).padStart(2, "0");
-  return `${mm}:${ss}`;
-}
-
-function getAttemptModeLabel(mode) {
-  if (mode === "RETRY_WRONG") return "오답 재시험";
-  if (mode === "RETRY_ALL") return "전체 재시험";
-  return "본시험";
-}
-
-/* =========================================================
- * 공통 오디오 & 한국어 TTS 순차 재생 엔진
- * ========================================================= */
-function stopAllExamAudio() {
-  audioQueueCancelled = true;
-  if (currentAudioPlayer) {
-    try {
-      currentAudioPlayer.pause();
-      currentAudioPlayer.currentTime = 0;
-    } catch (e) {}
-    currentAudioPlayer = null;
-  }
-  if ("speechSynthesis" in window) {
-    try {
-      window.speechSynthesis.cancel();
-    } catch (e) {}
-  }
-}
-
-function playSingleMediaOrTTS(audioUrl, ttsText) {
-  return new Promise(resolve => {
-    if (audioQueueCancelled) return resolve();
-
-    if (audioUrl && audioUrl.trim()) {
-      const audio = new Audio(audioUrl.trim());
-      currentAudioPlayer = audio;
-      audio.onended = () => {
-        currentAudioPlayer = null;
-        resolve();
-      };
-      audio.onerror = () => {
-        currentAudioPlayer = null;
-        resolve();
-      };
-      audio.play().catch(() => {
-        currentAudioPlayer = null;
-        resolve();
-      });
-      return;
-    }
-
-    if (ttsText && ttsText.trim() && "speechSynthesis" in window) {
-      const utter = new SpeechSynthesisUtterance(ttsText.trim());
-      utter.lang = "ko-KR";
-      utter.rate = 0.95;
-      utter.onend = () => resolve();
-      utter.onerror = () => resolve();
-      window.speechSynthesis.speak(utter);
-      return;
-    }
-
-    resolve();
-  });
-}
-
-async function playQuestionSequence(sectionIdx, qIdx) {
-  stopAllExamAudio();
-  audioQueueCancelled = false;
-
-  if (!currentExamPaper) return;
-  const section = currentExamPaper.sections[sectionIdx];
-  if (!section) return;
-  const q = section.questions[qIdx];
-  if (!q) return;
-
-  const queue = [];
-  if (section.group_info && (section.group_info.audio_url || section.group_info.tts_text)) {
-    queue.push({ audio: section.group_info.audio_url, tts: section.group_info.tts_text });
-  }
-  if (q.audio_url || q.tts_text) {
-    queue.push({ audio: q.audio_url, tts: q.tts_text });
-  }
-  (q.choices || []).forEach((ch, idx) => {
-    if (ch.audio_url || ch.tts_text) {
-      const prefixTts = ch.tts_text ? `${idx + 1}번. ${ch.tts_text}` : "";
-      queue.push({ audio: ch.audio_url, tts: prefixTts });
-    }
-  });
-
-  for (const item of queue) {
-    if (audioQueueCancelled) break;
-    await playSingleMediaOrTTS(item.audio, item.tts);
-    if (audioQueueCancelled) break;
-    await new Promise(r => setTimeout(r, 350));
-  }
-}
-
-/* =========================================================
- * 하위 스크립트 점검 및 모듈 초기화 · 탭 전환
- * ========================================================= */
 function checkMissingKexamScripts() {
   const missing = [];
   if (typeof loadPublishedExamPapersForStudent !== "function") missing.push("js/tab_take.js");
   if (typeof loadMyExamHistory !== "function") missing.push("js/tab_history.js");
   if (typeof loadExamGroupsList !== "function") missing.push("js/admin_groups.js");
   if (typeof loadBankQuestionsList !== "function") missing.push("js/admin_questions.js");
-  if (typeof saveExamPaper !== "function") missing.push("js/admin_papers.js");
-
-  if (missing.length > 0 && typeof showMsg === "function") {
+  if (typeof saveExamPaper !== "function" || typeof loadManagedExamPapers !== "function") {
+    missing.push("js/admin_papers.js");
+  }
+  if (missing.length > 0) {
     showMsg(
-      `시험 모듈 하위 스크립트 일부가 로드되지 않았습니다: ${missing.join(", ")} (manifest.json 및 ui/js 경로 확인 필요)`,
+      `시험 모듈 하위 스크립트가 로드되지 않았습니다: ${missing.join(", ")} (manifest.json 및 ui 경로 확인 필요)`,
       true
     );
   }
@@ -164,7 +52,10 @@ function checkMissingKexamScripts() {
 
 async function initKoreanExamModule() {
   checkMissingKexamScripts();
-  stopAllExamAudio();
+
+  if (typeof stopAllExamAudio === "function") {
+    stopAllExamAudio();
+  }
   if (typeof stopExamTimer === "function") {
     stopExamTimer();
   }
@@ -199,8 +90,9 @@ async function initKoreanExamModule() {
     await claimPendingGuestResult();
   }
 
-  if (typeof toggleQuestionTypeFields === "function") toggleQuestionTypeFields();
-  if (typeof renderChoicesEditor === "function") renderChoicesEditor([], "1");
+  if (typeof renderChoicesEditor === "function") {
+    renderChoicesEditor([], "1");
+  }
 
   switchKexamTab("take");
 
@@ -213,16 +105,14 @@ async function initKoreanExamModule() {
 
 function switchKexamTab(tabName) {
   if (typeof clearMsg === "function") clearMsg();
-  stopAllExamAudio();
+  if (typeof stopAllExamAudio === "function") stopAllExamAudio();
+  if (typeof hidePaperItemHoverPreview === "function") hidePaperItemHoverPreview();
 
-  ["take", "history", "papers", "questions", "groups"].forEach(t => {
+  ["take", "history", "papers", "paper-editor", "questions", "groups"].forEach(t => {
     const sec = document.getElementById(`kexam-sec-${t}`);
     const btn = document.getElementById(`kexam-tab-${t}`);
     if (sec) sec.classList.toggle("hidden", t !== tabName);
-    if (btn) {
-      btn.classList.toggle("active", t === tabName);
-      btn.classList.toggle("primary-nav", t === tabName);
-    }
+    if (btn) btn.classList.toggle("active", t === tabName);
   });
 
   if (tabName === "take" && typeof loadPublishedExamPapersForStudent === "function") {
@@ -230,25 +120,30 @@ function switchKexamTab(tabName) {
   } else if (tabName === "history" && typeof loadMyExamHistory === "function") {
     loadMyExamHistory();
   } else if (tabName === "papers") {
-    if (typeof loadPaperPickerQuestions === "function") {
-      loadPaperPickerQuestions(1);
-      renderPaperSelectedItems();
+    if (typeof loadManagedExamPapers === "function") {
       loadManagedExamPapers();
     } else {
-      showMsg("js/admin_papers.js가 로드되지 않았습니다.", true);
+      showMsg("js/admin_papers.js가 로드되지 않아 시험지 목록을 불러올 수 없습니다.", true);
+    }
+  } else if (tabName === "paper-editor") {
+    if (typeof loadPaperPickerQuestions === "function") {
+      loadPaperPickerQuestions(paperPickerPage || 1);
+      renderPaperSelectedItems();
+    } else {
+      showMsg("js/admin_papers.js가 로드되지 않아 시험지 제작 기능을 실행할 수 없습니다.", true);
     }
   } else if (tabName === "questions") {
     if (typeof loadBankQuestionsList === "function") {
       loadExamGroupsForSelect();
       loadBankQuestionsList(1);
     } else {
-      showMsg("js/admin_questions.js가 로드되지 않았습니다.", true);
+      showMsg("js/admin_questions.js가 로드되지 않아 문제은행 기능을 실행할 수 없습니다.", true);
     }
   } else if (tabName === "groups") {
     if (typeof loadExamGroupsList === "function") {
       loadExamGroupsList();
     } else {
-      showMsg("js/admin_groups.js가 로드되지 않았습니다.", true);
+      showMsg("js/admin_groups.js가 로드되지 않아 지문 그룹 기능을 실행할 수 없습니다.", true);
     }
   }
 }

@@ -1,0 +1,3504 @@
+================================================================================
+SOURCE CODE COLLECTION
+================================================================================
+수집 일시 : 2026-12-17 21:09:11.096562
+프로젝트 경로 : C:\dev\langhub\app\modules\korean_exam
+전체 파일 수 : 9
+================================================================================
+
+
+################################################################################
+[1/9] FILE NAME : manifest.json
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\manifest.json
+RELATIVE PATH : manifest.json
+EXTENSION : .json
+################################################################################
+
+{
+  "module_id": "korean_exam",
+  "name": "한국어 시험 (모의고사)",
+  "description": "그룹 지문 샘플링, 이미지·음성 듣기평가(자동/순차 재생 및 TTS), 객관식·주관식 혼합 출제 및 오답 이력 관리",
+  "version": "1.0.0",
+  "type": "feature",
+  "dependencies": [],
+  "ui": {
+    "asset_module": "korean_exam",
+    "html": "widget.html",
+    "js": "widget.js",
+    "init_fn": "initKoreanExamModule"
+  },
+  "point_actions": [
+    {
+      "action_key": "PAPER_START",
+      "label": "공식 시험지 응시 시작",
+      "description": "선생님/관리자가 출제한 공식 시험지를 시작할 때 1회 차감됩니다."
+    },
+    {
+      "action_key": "RANDOM_START",
+      "label": "조건별 랜덤 모의고사 시작",
+      "description": "난이도·영역별 랜덤 모의고사를 생성하여 시작할 때 1회 차감됩니다."
+    },
+    {
+      "action_key": "RETRY_EXAM",
+      "label": "오답·전체 다시보기(재시험) 시작",
+      "description": "이전 응시 기록에서 틀린 문제 또는 전체 문제를 다시 풀 때 차감됩니다."
+    },
+    {
+      "action_key": "EXAM_PASS",
+      "label": "신규 본시험 합격 보상 (60점 이상)",
+      "description": "신규 본시험(NEW)을 60점 이상으로 합격 제출 시 완료 보상 무료 포인트(FREE)를 지급합니다."
+    }
+  ]
+}
+
+
+################################################################################
+[2/9] FILE NAME : router.py
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\router.py
+RELATIVE PATH : router.py
+EXTENSION : .py
+################################################################################
+
+import uuid
+import os
+import math
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
+from app.core.database import supabase
+from app.core.module_guard import require_module_access
+from app.core.points import (
+    charge_module_usage,
+    resolve_module_point_policy,
+    get_or_create_wallet,
+)
+from app.base.auth.dependencies import get_current_user
+from app.modules.korean_exam.schemas import (
+    QuestionGroupCreate,
+    ExamQuestionCreate,
+    ExamPaperCreate,
+    ExamGenerateRequest,
+    ExamRetryRequest,
+    ExamSubmitRequest,
+    ClaimGuestAttemptRequest,
+)
+from app.modules.korean_exam.service import (
+    generate_exam_paper,
+    generate_exam_from_paper,
+    generate_retry_exam_paper,
+    grade_and_save_exam,
+)
+
+router = APIRouter()
+
+
+def require_teacher_or_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    if current_user.get("grade") not in ("ADMIN", "TEACHER"):
+        raise HTTPException(
+            status_code=403,
+            detail="선생님(TEACHER) 또는 관리자(ADMIN) 등급만 접근할 수 있습니다.",
+        )
+    return current_user
+
+
+@router.get("/point-policies")
+def get_exam_point_policies_for_user(
+    user: Optional[dict] = Depends(require_module_access("korean_exam")),
+):
+    actions = ["PAPER_START", "RANDOM_START", "RETRY_EXAM", "EXAM_PASS"]
+    policies = {
+        act: resolve_module_point_policy("korean_exam", action_key=act, user=user)
+        for act in actions
+    }
+    wallet = None
+    if user:
+        w = get_or_create_wallet(str(user["id"]))
+        f_pt = int(w.get("free_point") or 0)
+        c_pt = int(w.get("cash_point") or 0)
+        wallet = {"free_point": f_pt, "cash_point": c_pt, "total_point": f_pt + c_pt}
+
+    return {
+        "user_grade": (user or {}).get("grade", "GUEST"),
+        "wallet": wallet,
+        "policies": policies,
+    }
+
+
+@router.post("/upload-media")
+async def upload_exam_media(
+    file: UploadFile = File(...),
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    allowed_exts = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp3", ".wav", ".ogg", ".m4a"}
+    if ext not in allowed_exts:
+        raise HTTPException(status_code=400, detail=f"지원하지 않는 파일 형식입니다: {ext}")
+
+    content = await file.read()
+    if len(content) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="파일 크기는 15MB 이하여야 합니다.")
+
+    file_path = f"exam_media/{uuid.uuid4().hex}{ext}"
+    content_type = file.content_type or "application/octet-stream"
+
+    try:
+        supabase.storage.from_("exam-assets").upload(
+            file_path,
+            content,
+            {"content-type": content_type},
+        )
+        public_url = supabase.storage.from_("exam-assets").get_public_url(file_path)
+        return {"url": public_url, "filename": file.filename}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"미디어 업로드 실패: {str(e)}")
+
+
+# =========================================================
+# 1. 문제 그룹 CRUD
+# =========================================================
+@router.get("/groups")
+def list_question_groups(
+    user: Optional[dict] = Depends(require_module_access("korean_exam")),
+):
+    res = supabase.table("exam_question_groups").select("*").order("created_at", desc=True).execute()
+    return res.data or []
+
+
+@router.post("/groups")
+def create_question_group(
+    req: QuestionGroupCreate,
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    payload = req.model_dump()
+    payload["tags"] = [t.strip() for t in req.tags if t.strip()]
+    res = supabase.table("exam_question_groups").insert(payload).execute()
+    return res.data[0]
+
+
+@router.put("/groups/{group_id}")
+def update_question_group(
+    group_id: str,
+    req: QuestionGroupCreate,
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    payload = req.model_dump()
+    payload["tags"] = [t.strip() for t in req.tags if t.strip()]
+    res = supabase.table("exam_question_groups").update(payload).eq("id", group_id).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail="문제 그룹을 찾을 수 없습니다.")
+    return res.data[0]
+
+
+@router.delete("/groups/{group_id}")
+def delete_question_group(group_id: str, staff: dict = Depends(require_teacher_or_admin)):
+    supabase.table("exam_question_groups").delete().eq("id", group_id).execute()
+    return {"message": "문제 그룹이 삭제되었습니다."}
+
+
+# =========================================================
+# 2. 문제은행 문항 조회 · 등록 · 수정 · 삭제
+# =========================================================
+@router.get("/questions")
+def list_bank_questions(
+    level: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    question_type: Optional[str] = Query(None),
+    group_id: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    tag: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=200),
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    query = (
+        supabase.table("exam_questions")
+        .select("*, exam_question_groups(id, title, level, category)", count="exact")
+        .order("created_at", desc=True)
+    )
+    if level:
+        query = query.eq("level", level)
+    if category:
+        query = query.eq("category", category)
+    if question_type:
+        query = query.eq("question_type", question_type)
+    if group_id:
+        query = query.eq("group_id", group_id)
+    if tag and tag.strip():
+        query = query.contains("tags", [tag.strip()])
+    if q and q.strip():
+        kw = q.strip()
+        query = query.or_(f"prompt_text.ilike.%{kw}%,passage_text.ilike.%{kw}%")
+
+    offset = (page - 1) * page_size
+    res = query.range(offset, offset + page_size - 1).execute()
+    total = res.count or 0
+    total_pages = max(1, math.ceil(total / page_size))
+
+    return {
+        "items": res.data or [],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
+@router.post("/questions")
+def create_bank_question(
+    req: ExamQuestionCreate,
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    payload = req.model_dump()
+    payload["choices"] = [c.model_dump() for c in req.choices]
+    payload["tags"] = [t.strip() for t in req.tags if t.strip()]
+    payload["correct_answers"] = [a.strip() for a in req.correct_answers if a.strip()]
+    res = supabase.table("exam_questions").insert(payload).execute()
+    return res.data[0]
+
+
+@router.put("/questions/{question_id}")
+def update_bank_question(
+    question_id: str,
+    req: ExamQuestionCreate,
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    payload = req.model_dump()
+    payload["choices"] = [c.model_dump() for c in req.choices]
+    payload["tags"] = [t.strip() for t in req.tags if t.strip()]
+    payload["correct_answers"] = [a.strip() for a in req.correct_answers if a.strip()]
+    res = supabase.table("exam_questions").update(payload).eq("id", question_id).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail="문항을 찾을 수 없습니다.")
+    return res.data[0]
+
+
+@router.delete("/questions/{question_id}")
+def delete_bank_question(question_id: str, staff: dict = Depends(require_teacher_or_admin)):
+    supabase.table("exam_questions").delete().eq("id", question_id).execute()
+    return {"message": "문항이 삭제되었습니다."}
+
+
+# =========================================================
+# 3. 선생님/관리자 제작 시험지(exam_papers) CRUD
+# =========================================================
+@router.get("/papers")
+def list_exam_papers(
+    include_unpublished: bool = Query(False),
+    user: Optional[dict] = Depends(require_module_access("korean_exam")),
+):
+    query = supabase.table("exam_papers").select("*").order("created_at", desc=True)
+    is_staff = bool(user and user.get("grade") in ("ADMIN", "TEACHER"))
+    if not (include_unpublished and is_staff):
+        query = query.eq("is_published", True)
+    res = query.execute()
+    return res.data or []
+
+
+@router.get("/papers/{paper_id}/info")
+def get_exam_paper_public_info(paper_id: str):
+    res = supabase.table("exam_papers").select("*").eq("id", paper_id).execute()
+    if not res.data or not res.data[0].get("is_published", False):
+        raise HTTPException(status_code=404, detail="유효하지 않거나 비공개된 시험지입니다.")
+    return res.data[0]
+
+
+@router.post("/papers")
+def create_exam_paper(
+    req: ExamPaperCreate,
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    items_data = [it.model_dump() for it in req.items]
+    total_pts = sum(int(it.get("points", 10)) for it in items_data)
+    payload = {
+        "title": req.title.strip(),
+        "description": req.description.strip(),
+        "level": req.level,
+        "category": req.category,
+        "time_limit_seconds": req.time_limit_seconds,
+        "is_published": req.is_published,
+        "items": items_data,
+        "total_points": total_pts,
+        "creator_id": str(staff["id"]),
+        "creator_name": staff.get("nickname", "선생님"),
+    }
+    res = supabase.table("exam_papers").insert(payload).execute()
+    return res.data[0]
+
+
+@router.put("/papers/{paper_id}")
+def update_exam_paper(
+    paper_id: str,
+    req: ExamPaperCreate,
+    staff: dict = Depends(require_teacher_or_admin),
+):
+    items_data = [it.model_dump() for it in req.items]
+    total_pts = sum(int(it.get("points", 10)) for it in items_data)
+    payload = {
+        "title": req.title.strip(),
+        "description": req.description.strip(),
+        "level": req.level,
+        "category": req.category,
+        "time_limit_seconds": req.time_limit_seconds,
+        "is_published": req.is_published,
+        "items": items_data,
+        "total_points": total_pts,
+    }
+    res = supabase.table("exam_papers").update(payload).eq("id", paper_id).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail="시험지를 찾을 수 없습니다.")
+    return res.data[0]
+
+
+@router.delete("/papers/{paper_id}")
+def delete_exam_paper(paper_id: str, staff: dict = Depends(require_teacher_or_admin)):
+    supabase.table("exam_papers").delete().eq("id", paper_id).execute()
+    return {"message": "시험지가 삭제되었습니다."}
+
+
+@router.post("/papers/{paper_id}/start")
+def start_published_exam_paper(
+    paper_id: str,
+    user: Optional[dict] = Depends(require_module_access("korean_exam")),
+):
+    paper_data = generate_exam_from_paper(paper_id)
+    wallet_info = charge_module_usage(
+        user=user,
+        module_id="korean_exam",
+        description=f"한국어 시험 응시: {paper_data.get('exam_title', paper_id)}",
+        action_key="PAPER_START",
+        ref_id=paper_id,
+    )
+    if wallet_info:
+        paper_data["point_transaction"] = wallet_info
+    return paper_data
+
+
+# =========================================================
+# 4. 랜덤 시험지 추출 / 다시보기 시험지 추출 / 채점 및 회차 저장
+# =========================================================
+@router.post("/generate")
+def api_generate_exam(
+    req: ExamGenerateRequest,
+    user: Optional[dict] = Depends(require_module_access("korean_exam")),
+):
+    paper_data = generate_exam_paper(req)
+    wallet_info = charge_module_usage(
+        user=user,
+        module_id="korean_exam",
+        description=f"랜덤 모의고사 응시: {req.exam_title}",
+        action_key="RANDOM_START",
+    )
+    if wallet_info:
+        paper_data["point_transaction"] = wallet_info
+    return paper_data
+
+
+@router.post("/retry")
+def api_retry_exam(
+    req: ExamRetryRequest,
+    user: Optional[dict] = Depends(require_module_access("korean_exam")),
+):
+    paper_data = generate_retry_exam_paper(req, user)
+    wallet_info = charge_module_usage(
+        user=user,
+        module_id="korean_exam",
+        description=f"재시험 응시 ({req.retry_mode}): {paper_data.get('exam_title', '')}",
+        action_key="RETRY_EXAM",
+        ref_id=req.attempt_id,
+    )
+    if wallet_info:
+        paper_data["point_transaction"] = wallet_info
+    return paper_data
+
+
+@router.post("/submit")
+def api_submit_exam(
+    req: ExamSubmitRequest,
+    user: Optional[dict] = Depends(require_module_access("korean_exam")),
+):
+    return grade_and_save_exam(req, user)
+
+
+# =========================================================
+# 5. 내 시험 응시 이력 조회 및 삭제
+# =========================================================
+@router.get("/my-attempts")
+def get_my_exam_attempts(current_user: dict = Depends(get_current_user)):
+    res = (
+        supabase.table("exam_attempts")
+        .select("*")
+        .eq("user_id", str(current_user["id"]))
+        .order("created_at", desc=True)
+        .limit(100)
+        .execute()
+    )
+    return res.data or []
+
+
+@router.delete("/my-attempts/{attempt_id}")
+def delete_my_exam_attempt(attempt_id: str, current_user: dict = Depends(get_current_user)):
+    supabase.table("exam_attempts").delete().eq("id", attempt_id).eq("user_id", str(current_user["id"])).execute()
+    return {"message": "시험 회차 기록이 삭제되었습니다."}
+
+
+@router.delete("/my-series/{series_id}")
+def delete_my_exam_series(series_id: str, current_user: dict = Depends(get_current_user)):
+    supabase.table("exam_attempts").delete().eq("series_id", series_id).eq("user_id", str(current_user["id"])).execute()
+    return {"message": "시험 시리즈 전체 기록이 삭제되었습니다."}
+
+
+@router.post("/claim-guest-attempt")
+def claim_guest_exam_attempt(
+    req: ClaimGuestAttemptRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    payload = {
+        "user_id": str(current_user["id"]),
+        "exam_title": req.exam_title,
+        "series_id": None,
+        "round_no": 1,
+        "attempt_mode": "NEW",
+        "time_limit_seconds": req.time_limit_seconds,
+        "total_questions": req.total_questions,
+        "correct_count": req.correct_count,
+        "wrong_count": req.wrong_count,
+        "earned_points": req.earned_points,
+        "total_points": req.total_points,
+        "score": req.score,
+        "elapsed_seconds": req.elapsed_seconds,
+        "detail_results": req.detail_results,
+    }
+    ins_res = supabase.table("exam_attempts").insert(payload).execute()
+    if not ins_res.data:
+        raise HTTPException(status_code=500, detail="시험 기록 이관 저장에 실패했습니다.")
+    return {"message": "비회원 시험 결과가 내 계정에 저장되었습니다.", "attempt": ins_res.data[0]}
+
+
+################################################################################
+[3/9] FILE NAME : schemas.py
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\schemas.py
+RELATIVE PATH : schemas.py
+EXTENSION : .py
+################################################################################
+
+from pydantic import BaseModel, Field
+from typing import List, Optional
+
+
+class ChoiceItem(BaseModel):
+    id: str
+    text: str = ""
+    image_url: str = ""
+    audio_url: str = ""
+    tts_text: str = ""
+
+
+class QuestionGroupCreate(BaseModel):
+    title: str = Field(..., min_length=1)
+    instruction: str = Field(..., min_length=1)
+    passage_text: str = ""
+    image_url: str = ""
+    audio_url: str = ""
+    tts_text: str = ""
+    level: str = "초급"
+    category: str = "읽기"
+    sample_count: int = Field(0, ge=0, description="0이면 그룹 전체 출제, N이면 N개만 랜덤 추출")
+    tags: List[str] = Field(default_factory=list)
+
+
+class ExamQuestionCreate(BaseModel):
+    group_id: Optional[str] = None
+    order_in_group: int = 1
+    question_type: str = Field("MCQ", description="MCQ | SHORT")
+    level: str = "초급"
+    category: str = "읽기"
+    points: int = Field(10, ge=1)
+    prompt_text: str = Field(..., min_length=1)
+    passage_text: str = ""
+    image_url: str = ""
+    audio_url: str = ""
+    tts_text: str = ""
+    shuffle_choices: bool = True
+    choices: List[ChoiceItem] = Field(default_factory=list)
+    correct_choice_id: str = ""
+    correct_answers: List[str] = Field(default_factory=list)
+    explanation: str = ""
+    tags: List[str] = Field(default_factory=list)
+
+
+class ExamPaperItemSpec(BaseModel):
+    question_id: str
+    points: int = Field(10, ge=1, description="해당 시험지에서의 문항별 개별 배점")
+    order_no: int = Field(1, ge=1)
+
+
+class ExamPaperCreate(BaseModel):
+    title: str = Field(..., min_length=1)
+    description: str = ""
+    level: str = "혼합"
+    category: str = "종합"
+    time_limit_seconds: int = Field(600, ge=10, le=7200)
+    is_published: bool = True
+    items: List[ExamPaperItemSpec] = Field(..., min_length=1)
+
+
+class ExamGenerateRequest(BaseModel):
+    exam_title: str = "한국어 실력 평가 모의고사"
+    level: Optional[str] = None
+    category: Optional[str] = None
+    question_type: Optional[str] = None
+    max_questions: int = Field(10, ge=1, le=100)
+    time_limit_seconds: int = Field(600, ge=10, le=7200)
+    tag: Optional[str] = None
+
+
+class ExamRetryRequest(BaseModel):
+    attempt_id: str = Field(..., description="기준이 되는 이전 시험 기록 ID")
+    retry_mode: str = Field("RETRY_WRONG", description="RETRY_ALL | RETRY_WRONG")
+    time_limit_seconds: Optional[int] = Field(None, ge=10, le=7200)
+
+
+class UserSubmittedAnswer(BaseModel):
+    question_id: str
+    display_no: int
+    points: Optional[int] = None           # 시험지 지정 배점이 있을 경우 전달
+    selected_choice_id: Optional[str] = None
+    short_answer_text: Optional[str] = None
+
+
+class ExamSubmitRequest(BaseModel):
+    exam_title: str = "한국어 실력 평가 모의고사"
+    elapsed_seconds: int = 0
+    time_limit_seconds: int = 600
+    series_id: Optional[str] = None
+    attempt_mode: str = "NEW"
+    answers: List[UserSubmittedAnswer]
+
+class ClaimGuestAttemptRequest(BaseModel):
+    exam_title: str
+    elapsed_seconds: int = 0
+    time_limit_seconds: int = 600
+    total_questions: int
+    correct_count: int
+    wrong_count: int
+    earned_points: int
+    total_points: int
+    score: int
+    detail_results: List[dict]
+
+
+################################################################################
+[4/9] FILE NAME : service.py
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\service.py
+RELATIVE PATH : service.py
+EXTENSION : .py
+################################################################################
+
+import random
+import re
+import uuid
+from typing import List, Dict, Optional
+from fastapi import HTTPException
+from app.core.database import supabase
+from app.core.points import reward_module_completion
+from app.modules.korean_exam.schemas import (
+    ExamGenerateRequest,
+    ExamRetryRequest,
+    ExamSubmitRequest,
+)
+
+
+def _norm_answer(text: str) -> str:
+    cleaned = re.sub(r"[.?!~]+$", "", (text or "").strip())
+    return re.sub(r"\s+", "", cleaned).lower()
+
+
+def _build_exam_sections_from_questions(
+    questions: List[dict],
+    group_map: Dict[str, dict],
+    points_override_map: Optional[Dict[str, int]] = None,
+    preserve_exact_order: bool = False,
+) -> list:
+    """
+    문항 리스트를 그룹 단위로 묶되, 같은 그룹 문항이 2개 이상 함께 출제될 때만 GROUP 섹션으로 묶고
+    1문항만 단독으로 출제될 경우(예: 오답 재시험 등)에는 SINGLE 섹션으로 처리합니다.
+    """
+    group_counts: Dict[str, int] = {}
+    for q in questions:
+        gid = str(q.get("group_id") or "").strip()
+        if gid and gid in group_map:
+            group_counts[gid] = group_counts.get(gid, 0) + 1
+
+    units: List[dict] = []
+    seen_groups: Dict[str, dict] = {}
+
+    for q in questions:
+        qid = str(q["id"])
+        gid = str(q.get("group_id") or "").strip()
+        pts = (
+            points_override_map.get(qid, int(q.get("points") or 10))
+            if points_override_map
+            else int(q.get("points") or 10)
+        )
+
+        choices = list(q.get("choices") or [])
+        if q.get("question_type") == "MCQ" and q.get("shuffle_choices", True) and len(choices) > 1:
+            random.shuffle(choices)
+
+        q_payload = {
+            "question_id": qid,
+            "question_type": q.get("question_type", "MCQ"),
+            "level": q.get("level", ""),
+            "category": q.get("category", ""),
+            "points": pts,
+            "prompt_text": q.get("prompt_text", ""),
+            "passage_text": q.get("passage_text", ""),
+            "image_url": q.get("image_url", ""),
+            "audio_url": q.get("audio_url", ""),
+            "tts_text": q.get("tts_text", ""),
+            "choices": choices,
+            "group_order": int(q.get("group_order") or 1),
+        }
+
+        if gid and gid in group_map and group_counts.get(gid, 0) >= 2:
+            if gid not in seen_groups:
+                grp = group_map[gid]
+                unit = {
+                    "section_type": "GROUP",
+                    "group_info": {
+                        "id": gid,
+                        "title": grp.get("title", ""),
+                        "instruction": grp.get("instruction", ""),
+                        "passage_text": grp.get("passage_text", ""),
+                        "image_url": grp.get("image_url", ""),
+                        "audio_url": grp.get("audio_url", ""),
+                        "tts_text": grp.get("tts_text", ""),
+                    },
+                    "questions": [q_payload],
+                }
+                seen_groups[gid] = unit
+                units.append(unit)
+            else:
+                seen_groups[gid]["questions"].append(q_payload)
+        else:
+            # 단독 출제 시 그룹의 오디오/TTS/지문이 개별 문항에 없으면 보조 상속
+            if gid and gid in group_map:
+                grp = group_map[gid]
+                if not q_payload["passage_text"] and grp.get("passage_text"):
+                    q_payload["passage_text"] = grp["passage_text"]
+                if not q_payload["image_url"] and grp.get("image_url"):
+                    q_payload["image_url"] = grp["image_url"]
+                if not q_payload["audio_url"] and grp.get("audio_url"):
+                    q_payload["audio_url"] = grp["audio_url"]
+                if not q_payload["tts_text"] and grp.get("tts_text"):
+                    q_payload["tts_text"] = grp["tts_text"]
+
+            units.append({
+                "section_type": "SINGLE",
+                "group_info": None,
+                "questions": [q_payload],
+            })
+
+    if not preserve_exact_order:
+        for u in units:
+            if u["section_type"] == "GROUP":
+                u["questions"].sort(key=lambda x: x.get("group_order", 1))
+
+    display_no = 1
+    for u in units:
+        start_no = display_no
+        for q_item in u["questions"]:
+            q_item["display_no"] = display_no
+            display_no += 1
+        end_no = display_no - 1
+        if u["section_type"] == "GROUP" and u["group_info"]:
+            u["group_info"]["start_no"] = start_no
+            u["group_info"]["end_no"] = end_no
+
+    return units
+
+
+def generate_exam_from_paper(paper_id: str) -> dict:
+    p_res = supabase.table("exam_papers").select("*").eq("id", paper_id).execute()
+    if not p_res.data:
+        raise HTTPException(status_code=404, detail="해당 시험지를 찾을 수 없습니다.")
+
+    paper = p_res.data[0]
+    items = sorted(paper.get("items") or [], key=lambda x: x.get("order_no", 1))
+    if not items:
+        raise HTTPException(status_code=400, detail="시험지에 포함된 문항이 없습니다.")
+
+    q_ids = [item["question_id"] for item in items]
+    points_map = {str(item["question_id"]): int(item.get("points", 10)) for item in items}
+
+    q_res = supabase.table("exam_questions").select("*").in_("id", q_ids).execute()
+    q_map = {str(q["id"]): q for q in (q_res.data or [])}
+
+    ordered_questions = [q_map[qid] for qid in q_ids if qid in q_map]
+    if not ordered_questions:
+        raise HTTPException(status_code=404, detail="시험지 문항들이 문제은행에서 삭제되어 응시할 수 없습니다.")
+
+    g_res = supabase.table("exam_question_groups").select("*").execute()
+    group_map = {str(g["id"]): g for g in (g_res.data or [])}
+
+    exam_sections = _build_exam_sections_from_questions(
+        ordered_questions,
+        group_map,
+        points_override_map=points_map,
+        preserve_exact_order=True,
+    )
+    total_q = sum(len(s["questions"]) for s in exam_sections)
+
+    return {
+        "exam_title": paper["title"],
+        "total_questions": total_q,
+        "time_limit_seconds": paper.get("time_limit_seconds", 600),
+        "series_id": None,
+        "attempt_mode": "NEW",
+        "next_round_no": 1,
+        "sections": exam_sections,
+    }
+
+
+def generate_exam_paper(req: ExamGenerateRequest) -> dict:
+    query = supabase.table("exam_questions").select("*")
+    if req.level:
+        query = query.eq("level", req.level)
+    if req.category:
+        query = query.eq("category", req.category)
+    if req.question_type:
+        query = query.eq("question_type", req.question_type)
+    if req.tag and req.tag.strip():
+        query = query.contains("tags", [req.tag.strip()])
+
+    all_q = query.execute().data or []
+    if not all_q:
+        raise HTTPException(status_code=404, detail="조건에 맞는 시험 문항이 없습니다.")
+
+    g_res = supabase.table("exam_question_groups").select("*").execute()
+    group_map = {str(g["id"]): g for g in (g_res.data or [])}
+
+    by_group: Dict[str, List[dict]] = {}
+    singles: List[dict] = []
+    for q in all_q:
+        gid = str(q.get("group_id") or "").strip()
+        if gid and gid in group_map:
+            by_group.setdefault(gid, []).append(q)
+        else:
+            singles.append(q)
+
+    candidate_blocks: List[List[dict]] = []
+    for gid, g_questions in by_group.items():
+        grp = group_map[gid]
+        sample_cnt = int(grp.get("sample_count") or 0)
+        sorted_gq = sorted(g_questions, key=lambda x: int(x.get("group_order") or 1))
+        if sample_cnt > 0 and len(sorted_gq) > sample_cnt:
+            picked = random.sample(sorted_gq, sample_cnt)
+            picked.sort(key=lambda x: int(x.get("group_order") or 1))
+            candidate_blocks.append(picked)
+        else:
+            candidate_blocks.append(sorted_gq)
+
+    for s in singles:
+        candidate_blocks.append([s])
+
+    random.shuffle(candidate_blocks)
+
+    chosen_questions: List[dict] = []
+    for blk in candidate_blocks:
+        if len(chosen_questions) + len(blk) <= req.max_questions:
+            chosen_questions.extend(blk)
+        elif not chosen_questions:
+            chosen_questions.extend(blk[: req.max_questions])
+            break
+
+    exam_sections = _build_exam_sections_from_questions(chosen_questions, group_map)
+    total_q = sum(len(s["questions"]) for s in exam_sections)
+
+    return {
+        "exam_title": req.exam_title,
+        "total_questions": total_q,
+        "time_limit_seconds": req.time_limit_seconds,
+        "series_id": None,
+        "attempt_mode": "NEW",
+        "next_round_no": 1,
+        "sections": exam_sections,
+    }
+
+
+def generate_retry_exam_paper(req: ExamRetryRequest, user: Optional[dict]) -> dict:
+    if not user:
+        raise HTTPException(status_code=401, detail="재시험 기능은 로그인 회원만 이용할 수 있습니다.")
+
+    att_res = (
+        supabase.table("exam_attempts")
+        .select("*")
+        .eq("id", req.attempt_id)
+        .eq("user_id", str(user["id"]))
+        .execute()
+    )
+    if not att_res.data:
+        raise HTTPException(status_code=404, detail="이전 시험 기록을 찾을 수 없습니다.")
+
+    att = att_res.data[0]
+    details = att.get("detail_results") or []
+    if req.retry_mode == "RETRY_WRONG":
+        target_details = [d for d in details if not d.get("is_correct")]
+    else:
+        target_details = list(details)
+
+    if not target_details:
+        raise HTTPException(status_code=400, detail="다시 풀 문항이 없습니다.")
+
+    q_ids = [str(d["question_id"]) for d in target_details]
+    points_map = {str(d["question_id"]): int(d.get("points") or 10) for d in target_details}
+
+    q_res = supabase.table("exam_questions").select("*").in_("id", q_ids).execute()
+    q_map = {str(q["id"]): q for q in (q_res.data or [])}
+    ordered_q = [q_map[qid] for qid in q_ids if qid in q_map]
+    if not ordered_q:
+        raise HTTPException(status_code=404, detail="해당 문항들이 문제은행에서 삭제되어 재시험을 볼 수 없습니다.")
+
+    g_res = supabase.table("exam_question_groups").select("*").execute()
+    group_map = {str(g["id"]): g for g in (g_res.data or [])}
+
+    series_id = att.get("series_id") or str(att["id"])
+    prev_rounds = (
+        supabase.table("exam_attempts")
+        .select("round_no")
+        .eq("series_id", series_id)
+        .eq("user_id", str(user["id"]))
+        .execute()
+        .data
+        or []
+    )
+    max_round = max([int(r.get("round_no") or 1) for r in prev_rounds] + [int(att.get("round_no") or 1)])
+
+    exam_sections = _build_exam_sections_from_questions(
+        ordered_q,
+        group_map,
+        points_override_map=points_map,
+        preserve_exact_order=True,
+    )
+    total_q = sum(len(s["questions"]) for s in exam_sections)
+
+    return {
+        "exam_title": att.get("exam_title", "한국어 재시험"),
+        "total_questions": total_q,
+        "time_limit_seconds": req.time_limit_seconds or att.get("time_limit_seconds") or 600,
+        "series_id": series_id,
+        "attempt_mode": req.retry_mode,
+        "next_round_no": max_round + 1,
+        "sections": exam_sections,
+    }
+
+
+def grade_and_save_exam(req: ExamSubmitRequest, user: Optional[dict]) -> dict:
+    q_ids = [ans.question_id for ans in req.answers]
+    if not q_ids:
+        raise HTTPException(status_code=400, detail="제출된 답안이 없습니다.")
+
+    q_res = supabase.table("exam_questions").select("*").in_("id", q_ids).execute()
+    q_map = {str(q["id"]): q for q in (q_res.data or [])}
+
+    total_questions = len(req.answers)
+    correct_count = 0
+    wrong_count = 0
+    earned_points = 0
+    total_points = 0
+    detail_results = []
+
+    for ans in sorted(req.answers, key=lambda x: x.display_no):
+        q = q_map.get(str(ans.question_id))
+        if not q:
+            continue
+
+        pts = int(ans.points) if ans.points is not None else int(q.get("points") or 10)
+        total_points += pts
+        q_type = q.get("question_type", "MCQ")
+        is_correct = False
+        user_answer_display = ""
+        correct_answer_display = ""
+
+        if q_type == "MCQ":
+            choices = q.get("choices") or []
+            choice_map = {str(c.get("id")): c.get("text", "") for c in choices}
+            correct_cid = str(q.get("correct_choice_id") or "")
+            picked_cid = str(ans.selected_choice_id or "")
+
+            is_correct = bool(picked_cid and picked_cid == correct_cid)
+            user_answer_display = choice_map.get(picked_cid, "(미응답)")
+            correct_answer_display = choice_map.get(correct_cid, correct_cid)
+        else:
+            valid_answers = q.get("correct_answers") or []
+            norm_valids = {_norm_answer(v) for v in valid_answers if v.strip()}
+            user_text = (ans.short_answer_text or "").strip()
+            is_correct = bool(user_text and _norm_answer(user_text) in norm_valids)
+            user_answer_display = user_text or "(미응답)"
+            correct_answer_display = ", ".join(valid_answers)
+
+        if is_correct:
+            correct_count += 1
+            earned_points += pts
+        else:
+            wrong_count += 1
+
+        detail_results.append({
+            "display_no": ans.display_no,
+            "question_id": str(ans.question_id),
+            "question_type": q_type,
+            "prompt_text": q.get("prompt_text", ""),
+            "passage_text": q.get("passage_text", ""),
+            "points": pts,
+            "is_correct": is_correct,
+            "user_answer": user_answer_display,
+            "correct_answer": correct_answer_display,
+            "explanation": q.get("explanation", ""),
+        })
+
+    score = round((earned_points / total_points) * 100) if total_points > 0 else 0
+
+    is_saved = False
+    attempt_id = None
+    series_id = req.series_id
+    round_no = 1
+    reward_result = None
+
+    if user:
+        if series_id:
+            prev_rows = (
+                supabase.table("exam_attempts")
+                .select("round_no")
+                .eq("series_id", series_id)
+                .eq("user_id", str(user["id"]))
+                .execute()
+                .data
+                or []
+            )
+            round_no = max([int(r.get("round_no") or 1) for r in prev_rows] + [0]) + 1
+        else:
+            series_id = str(uuid.uuid4())
+            round_no = 1
+
+        insert_payload = {
+            "user_id": str(user["id"]),
+            "exam_title": req.exam_title,
+            "series_id": series_id,
+            "round_no": round_no,
+            "attempt_mode": req.attempt_mode or "NEW",
+            "time_limit_seconds": req.time_limit_seconds,
+            "total_questions": total_questions,
+            "correct_count": correct_count,
+            "wrong_count": wrong_count,
+            "earned_points": earned_points,
+            "total_points": total_points,
+            "score": score,
+            "elapsed_seconds": req.elapsed_seconds,
+            "detail_results": detail_results,
+        }
+        ins = supabase.table("exam_attempts").insert(insert_payload).execute()
+        if ins.data:
+            is_saved = True
+            attempt_id = str(ins.data[0]["id"])
+
+        # 신규 본시험(NEW)에서 60점 이상 합격 시 완료 보상 포인트 자동 지급
+        if (req.attempt_mode or "NEW") == "NEW" and score >= 60:
+            reward_result = reward_module_completion(
+                user=user,
+                module_id="korean_exam",
+                description=f"한국어 시험 합격 보상 ({req.exam_title} · {score}점)",
+                action_key="EXAM_PASS",
+                ref_id=attempt_id,
+            )
+
+    return {
+        "exam_title": req.exam_title,
+        "attempt_id": attempt_id,
+        "series_id": series_id,
+        "round_no": round_no,
+        "attempt_mode": req.attempt_mode or "NEW",
+        "total_questions": total_questions,
+        "correct_count": correct_count,
+        "wrong_count": wrong_count,
+        "earned_points": earned_points,
+        "total_points": total_points,
+        "score": score,
+        "elapsed_seconds": req.elapsed_seconds,
+        "time_limit_seconds": req.time_limit_seconds,
+        "is_saved": is_saved,
+        "reward_transaction": reward_result,
+        "detail_results": detail_results,
+    }
+
+
+################################################################################
+[5/9] FILE NAME : exam_admin.js
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\ui\exam_admin.js
+RELATIVE PATH : ui\exam_admin.js
+EXTENSION : .js
+################################################################################
+
+/* =========================================================
+   korean_exam/ui/exam_admin.js
+   - 시험지 제작(kp-*), 문제은행 문항(kq-*), 그룹 지문(kg-*) 관리
+   - widget.html의 실제 DOM ID와 100% 동기화
+========================================================= */
+
+var currentChoicesDraft = [];
+
+/* =========================================================
+   1. 공통 지문 그룹 관리 (kg-*)
+========================================================= */
+async function loadExamGroupsForSelect() {
+  const res = await fetch("/api/v1/modules/korean_exam/groups", {
+    headers: getAuthHeaders(false),
+  });
+  kexamGroups = res.ok ? await res.json() : [];
+
+  const sel = document.getElementById("kq-group-id");
+  if (sel) {
+    sel.innerHTML =
+      `<option value="">단독 문항 (그룹 없음)</option>` +
+      kexamGroups
+        .map(g => `<option value="${g.id}">[${g.level}/${g.category}] ${escapeHtmlAttr(g.title)}</option>`)
+        .join("");
+  }
+}
+
+async function loadExamGroupsList() {
+  await loadExamGroupsForSelect();
+  const container = document.getElementById("ke-groups-list");
+  if (!container) return;
+
+  if (!kexamGroups.length) {
+    container.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">등록된 공통 지문 그룹이 없습니다.</p>`;
+    return;
+  }
+
+  container.innerHTML = kexamGroups
+    .map(
+      g => `
+      <div class="word-card" style="background:#faf5ff; margin-bottom:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <span class="pos-badge">${g.level} · ${g.category}</span>
+            <strong style="margin-left:6px;">${escapeHtmlAttr(g.title)}</strong>
+            <span class="tag" style="margin-left:6px;">
+              ${g.sample_count > 0 ? `그룹 내 ${g.sample_count}문항 랜덤 추출` : "그룹 전체 출제"}
+            </span>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" style="padding:4px 9px; font-size:12px;" onclick="startEditExamGroup('${g.id}')">수정</button>
+            <button type="button" class="danger" style="padding:4px 9px; font-size:12px;" onclick="deleteExamGroup('${g.id}')">삭제</button>
+          </div>
+        </div>
+        <div style="font-size:13px; color:#475569; margin-top:6px;">지시문: ${escapeHtmlAttr(g.instruction)}</div>
+        ${
+          g.passage_text
+            ? `<div style="font-size:12.5px; color:#334155; background:#fff; border:1px solid #e9d5ff; border-radius:6px; padding:8px; margin-top:6px; white-space:pre-line;">${escapeHtmlAttr(g.passage_text)}</div>`
+            : ""
+        }
+      </div>
+    `
+    )
+    .join("");
+}
+
+function startEditExamGroup(gid) {
+  const g = kexamGroups.find(item => String(item.id) === String(gid));
+  if (!g) return;
+
+  editingGroupId = g.id;
+  document.getElementById("kg-title").value = g.title || "";
+  document.getElementById("kg-level").value = g.level || "초급";
+  document.getElementById("kg-category").value = g.category || "읽기";
+  document.getElementById("kg-sample").value = g.sample_count || 0;
+  document.getElementById("kg-instruction").value = g.instruction || "";
+  document.getElementById("kg-passage").value = g.passage_text || "";
+  document.getElementById("kg-image").value = g.image_url || "";
+  document.getElementById("kg-audio").value = g.audio_url || "";
+  document.getElementById("kg-tts").value = g.tts_text || "";
+  const tagsEl = document.getElementById("kg-tags");
+  if (tagsEl) tagsEl.value = (g.tags || []).join(", ");
+
+  document.getElementById("ke-grp-form-title").textContent = "공통 지문 그룹 수정 중";
+  document.getElementById("kg-submit-btn").textContent = "그룹 수정 저장";
+  document.getElementById("kg-cancel-btn").classList.remove("hidden");
+}
+
+function cancelEditExamGroup() {
+  editingGroupId = null;
+  const submitBtn = document.getElementById("kg-submit-btn");
+  if (submitBtn && submitBtn.form) submitBtn.form.reset();
+
+  document.getElementById("ke-grp-form-title").textContent = "새 공통 지문 그룹 등록";
+  if (submitBtn) submitBtn.textContent = "그룹 저장하기";
+  document.getElementById("kg-cancel-btn").classList.add("hidden");
+}
+
+async function saveExamGroup(e) {
+  e.preventDefault();
+  clearMsg();
+
+  const tagsRaw = document.getElementById("kg-tags")?.value || "";
+  const body = {
+    title: document.getElementById("kg-title").value.trim(),
+    level: document.getElementById("kg-level").value,
+    category: document.getElementById("kg-category").value,
+    sample_count: parseInt(document.getElementById("kg-sample").value, 10) || 0,
+    instruction: document.getElementById("kg-instruction").value.trim(),
+    passage_text: document.getElementById("kg-passage").value.trim(),
+    image_url: document.getElementById("kg-image").value.trim(),
+    audio_url: document.getElementById("kg-audio").value.trim(),
+    tts_text: document.getElementById("kg-tts").value.trim(),
+    tags: tagsRaw
+      .split(",")
+      .map(t => t.trim())
+      .filter(Boolean),
+  };
+
+  const url = editingGroupId
+    ? `/api/v1/modules/korean_exam/groups/${editingGroupId}`
+    : "/api/v1/modules/korean_exam/groups";
+
+  const res = await fetch(url, {
+    method: editingGroupId ? "PUT" : "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return showMsg(data.detail || "문제 그룹 저장에 실패했습니다.", true);
+  }
+
+  cancelEditExamGroup();
+  showMsg("문제 그룹이 저장되었습니다.");
+  await loadExamGroupsList();
+}
+
+async function deleteExamGroup(gid) {
+  if (!confirm("그룹을 삭제하면 소속된 문항도 함께 삭제될 수 있습니다. 계속할까요?")) return;
+  const res = await fetch(`/api/v1/modules/korean_exam/groups/${gid}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) return showMsg("그룹 삭제 실패", true);
+  showMsg("문제 그룹이 삭제되었습니다.");
+  await loadExamGroupsList();
+}
+
+/* =========================================================
+   2. 문제은행 개별 문항 관리 (kq-*) & 객관식 보기 에디터
+========================================================= */
+function toggleQuestionTypeFields() {
+  const qType = document.getElementById("kq-type")?.value || "MCQ";
+  const mcqArea = document.getElementById("kq-mcq-area");
+  const shortArea = document.getElementById("kq-short-area");
+  if (mcqArea) mcqArea.classList.toggle("hidden", qType !== "MCQ");
+  if (shortArea) shortArea.classList.toggle("hidden", qType !== "SHORT");
+}
+
+function renderChoicesEditor(choices = [], correctChoiceId = "1") {
+  const container = document.getElementById("kq-choices-list");
+  if (!container) return;
+
+  const list =
+    Array.isArray(choices) && choices.length > 0
+      ? choices
+      : [
+          { id: "1", text: "", image_url: "", audio_url: "", tts_text: "" },
+          { id: "2", text: "", image_url: "", audio_url: "", tts_text: "" },
+          { id: "3", text: "", image_url: "", audio_url: "", tts_text: "" },
+          { id: "4", text: "", image_url: "", audio_url: "", tts_text: "" },
+        ];
+
+  currentChoicesDraft = list.map((c, idx) => ({
+    id: String(c.id || idx + 1),
+    text: c.text || "",
+    image_url: c.image_url || "",
+    audio_url: c.audio_url || "",
+    tts_text: c.tts_text || "",
+  }));
+
+  container.innerHTML =
+    currentChoicesDraft
+      .map((c, idx) => {
+        const isChecked = String(c.id) === String(correctChoiceId || "1");
+        return `
+          <div style="border:1px solid #e2e8f0; border-radius:6px; padding:8px; margin-bottom:8px; background:#f8fafc;">
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
+              <label style="display:inline-flex; align-items:center; gap:4px; margin:0; font-weight:700; color:#1d4ed8; cursor:pointer; white-space:nowrap;">
+                <input type="radio" name="kq-correct-choice" value="${c.id}" ${isChecked ? "checked" : ""} style="width:auto;" />
+                보기 ${idx + 1} (정답)
+              </label>
+              <input type="text" id="kq-choice-text-${idx}" value="${escapeHtmlAttr(c.text)}" placeholder="보기 ${idx + 1} 텍스트 내용..." style="flex:1;" />
+              ${
+                currentChoicesDraft.length > 2
+                  ? `<button type="button" class="danger" style="padding:4px 8px; font-size:11px;" onclick="removeChoiceRow(${idx})">삭제</button>`
+                  : ""
+              }
+            </div>
+            <div class="row" style="gap:6px;">
+              <input type="text" id="kq-choice-img-${idx}" value="${escapeHtmlAttr(c.image_url)}" placeholder="보기 이미지 URL (선택)" style="font-size:12px;" />
+              <input type="text" id="kq-choice-audio-${idx}" value="${escapeHtmlAttr(c.audio_url)}" placeholder="보기 오디오 URL (선택)" style="font-size:12px;" />
+              <input type="text" id="kq-choice-tts-${idx}" value="${escapeHtmlAttr(c.tts_text)}" placeholder="보기 TTS 텍스트 (선택)" style="font-size:12px;" />
+            </div>
+          </div>
+        `;
+      })
+      .join("") +
+    `<button type="button" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="addChoiceRow()">+ 보기 항목 추가</button>`;
+}
+
+function escapeHtmlAttr(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function syncChoicesDraftFromDom() {
+  const checkedRadio = document.querySelector('input[name="kq-correct-choice"]:checked');
+  const checkedId = checkedRadio ? checkedRadio.value : "1";
+
+  currentChoicesDraft = currentChoicesDraft.map((c, idx) => ({
+    id: String(c.id || idx + 1),
+    text: document.getElementById(`kq-choice-text-${idx}`)?.value || "",
+    image_url: document.getElementById(`kq-choice-img-${idx}`)?.value.trim() || "",
+    audio_url: document.getElementById(`kq-choice-audio-${idx}`)?.value.trim() || "",
+    tts_text: document.getElementById(`kq-choice-tts-${idx}`)?.value.trim() || "",
+  }));
+
+  return checkedId;
+}
+
+function addChoiceRow() {
+  const checkedId = syncChoicesDraftFromDom();
+  const nextId = String(currentChoicesDraft.length + 1);
+  currentChoicesDraft.push({ id: nextId, text: "", image_url: "", audio_url: "", tts_text: "" });
+  renderChoicesEditor(currentChoicesDraft, checkedId);
+}
+
+function removeChoiceRow(idx) {
+  const checkedId = syncChoicesDraftFromDom();
+  currentChoicesDraft.splice(idx, 1);
+  currentChoicesDraft = currentChoicesDraft.map((c, i) => ({ ...c, id: String(i + 1) }));
+  renderChoicesEditor(currentChoicesDraft, checkedId);
+}
+
+async function loadBankQuestionsList(page = 1) {
+  currentBankPage = page;
+  const q = document.getElementById("kq-search-q")?.value.trim() || "";
+  const level = document.getElementById("kq-filter-level")?.value || "";
+  const category = document.getElementById("kq-filter-category")?.value || "";
+
+  const params = new URLSearchParams({ page: String(page), page_size: "15" });
+  if (q) params.append("q", q);
+  if (level) params.append("level", level);
+  if (category) params.append("category", category);
+
+  const res = await fetch(`/api/v1/modules/korean_exam/questions?${params.toString()}`, {
+    headers: getAuthHeaders(false),
+  });
+  const container = document.getElementById("ke-bank-list");
+  const pagContainer = document.getElementById("ke-bank-pagination");
+  if (!container) return;
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    container.innerHTML = `<p style="color:#b91c1c;">${err.detail || "문제은행 문항 조회 실패"}</p>`;
+    return;
+  }
+
+  const data = await res.json();
+  kexamBankQuestions = data.items || [];
+
+  if (!kexamBankQuestions.length) {
+    if (pagContainer) pagContainer.innerHTML = "";
+    container.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">등록된 시험 문항이 없습니다.</p>`;
+    return;
+  }
+
+  container.innerHTML = kexamBankQuestions
+    .map(item => {
+      const grpTitle = item.exam_question_groups?.title;
+      return `
+        <div class="word-card" style="background:#fff; margin-bottom:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div>
+              <span class="pos-badge">${item.question_type === "MCQ" ? "객관식" : "주관식"} · ${item.level} · ${item.category}</span>
+              <span class="tag">기본 ${item.points || 10}점</span>
+              ${grpTitle ? `<span class="tag" style="background:#f3e8ff; color:#6b21a8;">그룹: ${escapeHtmlAttr(grpTitle)}</span>` : ""}
+              <strong style="margin-left:6px;">${escapeHtmlAttr(item.prompt_text)}</strong>
+            </div>
+            <div style="display:flex; gap:6px; flex-shrink:0;">
+              <button type="button" style="padding:4px 9px; font-size:12px;" onclick="startEditExamQuestion('${item.id}')">수정</button>
+              <button type="button" class="danger" style="padding:4px 9px; font-size:12px;" onclick="deleteExamQuestion('${item.id}')">삭제</button>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  if (pagContainer && typeof renderPaginationBar === "function") {
+    pagContainer.innerHTML = renderPaginationBar(
+      data.page || 1,
+      data.total_pages || 1,
+      "loadBankQuestionsList"
+    );
+  }
+}
+
+function startEditExamQuestion(qid) {
+  const q = kexamBankQuestions.find(item => String(item.id) === String(qid));
+  if (!q) return;
+
+  editingQuestionId = q.id;
+  document.getElementById("kq-group-id").value = q.group_id || "";
+  document.getElementById("kq-group-order").value = q.group_order || 1;
+  document.getElementById("kq-type").value = q.question_type || "MCQ";
+  document.getElementById("kq-level").value = q.level || "초급";
+  document.getElementById("kq-category").value = q.category || "읽기";
+  document.getElementById("kq-points").value = q.points || 10;
+  document.getElementById("kq-tags").value = (q.tags || []).join(", ");
+  document.getElementById("kq-prompt").value = q.prompt_text || "";
+  document.getElementById("kq-passage").value = q.passage_text || "";
+  document.getElementById("kq-image").value = q.image_url || "";
+  document.getElementById("kq-audio").value = q.audio_url || "";
+  document.getElementById("kq-tts").value = q.tts_text || "";
+  document.getElementById("kq-explanation").value = q.explanation || "";
+
+  const shuffleEl = document.getElementById("kq-shuffle");
+  if (shuffleEl) shuffleEl.checked = q.shuffle_choices !== false;
+
+  toggleQuestionTypeFields();
+  if ((q.question_type || "MCQ") === "MCQ") {
+    renderChoicesEditor(q.choices || [], q.correct_choice_id || "1");
+  } else {
+    document.getElementById("kq-short-answers").value = (q.correct_short_answers || []).join(", ");
+  }
+
+  document.getElementById("ke-q-form-title").textContent = "시험 문항 수정 중";
+  document.getElementById("kq-submit-btn").textContent = "문항 수정 저장";
+  document.getElementById("kq-cancel-btn").classList.remove("hidden");
+  document.getElementById("ke-q-form-title").scrollIntoView({ behavior: "smooth" });
+}
+
+function cancelEditExamQuestion() {
+  editingQuestionId = null;
+  const submitBtn = document.getElementById("kq-submit-btn");
+  if (submitBtn && submitBtn.form) submitBtn.form.reset();
+
+  document.getElementById("kq-type").value = "MCQ";
+  toggleQuestionTypeFields();
+  renderChoicesEditor([], "1");
+
+  document.getElementById("ke-q-form-title").textContent = "새 시험 문항 등록";
+  if (submitBtn) submitBtn.textContent = "문항 저장하기";
+  document.getElementById("kq-cancel-btn").classList.add("hidden");
+}
+
+async function saveExamQuestion(e) {
+  e.preventDefault();
+  clearMsg();
+
+  const qType = document.getElementById("kq-type").value;
+  const groupId = document.getElementById("kq-group-id").value || null;
+  const checkedChoiceId = syncChoicesDraftFromDom();
+
+  const validChoices = currentChoicesDraft.filter(
+    c => c.text.trim() || c.image_url.trim() || c.audio_url.trim() || c.tts_text.trim()
+  );
+
+  if (qType === "MCQ" && validChoices.length < 2) {
+    return showMsg("객관식 문항은 최소 2개 이상의 보기를 입력해야 합니다.", true);
+  }
+
+  const shortAnswers = (document.getElementById("kq-short-answers")?.value || "")
+    .split(",")
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  if (qType === "SHORT" && !shortAnswers.length) {
+    return showMsg("주관식 정답을 최소 1개 이상 입력해 주세요.", true);
+  }
+
+  const body = {
+    group_id: groupId,
+    group_order: parseInt(document.getElementById("kq-group-order").value, 10) || 1,
+    question_type: qType,
+    level: document.getElementById("kq-level").value,
+    category: document.getElementById("kq-category").value,
+    points: parseInt(document.getElementById("kq-points").value, 10) || 10,
+    tags: (document.getElementById("kq-tags").value || "")
+      .split(",")
+      .map(t => t.trim())
+      .filter(Boolean),
+    prompt_text: document.getElementById("kq-prompt").value.trim(),
+    passage_text: document.getElementById("kq-passage").value.trim(),
+    image_url: document.getElementById("kq-image").value.trim(),
+    audio_url: document.getElementById("kq-audio").value.trim(),
+    tts_text: document.getElementById("kq-tts").value.trim(),
+    choices: qType === "MCQ" ? validChoices : [],
+    correct_choice_id: qType === "MCQ" ? checkedChoiceId : null,
+    shuffle_choices: Boolean(document.getElementById("kq-shuffle")?.checked),
+    correct_short_answers: qType === "SHORT" ? shortAnswers : [],
+    explanation: document.getElementById("kq-explanation").value.trim(),
+  };
+
+  const url = editingQuestionId
+    ? `/api/v1/modules/korean_exam/questions/${editingQuestionId}`
+    : "/api/v1/modules/korean_exam/questions";
+
+  const res = await fetch(url, {
+    method: editingQuestionId ? "PUT" : "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return showMsg(data.detail || "시험 문항 저장 실패", true);
+  }
+
+  cancelEditExamQuestion();
+  showMsg("시험 문항이 저장되었습니다.");
+  await loadBankQuestionsList(currentBankPage);
+}
+
+async function deleteExamQuestion(qid) {
+  if (!confirm("이 문항을 문제은행에서 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/korean_exam/questions/${qid}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) return showMsg("문항 삭제 실패", true);
+  showMsg("문항이 삭제되었습니다.");
+  await loadBankQuestionsList(currentBankPage);
+}
+
+/* =========================================================
+   3. 공식 시험지 제작 · 문항 담기 · 배포 관리 (kp-*)
+========================================================= */
+function buildQuestionDetailPreview(item) {
+  const tagsHtml =
+    Array.isArray(item.tags) && item.tags.length
+      ? `<div style="margin-top:3px;">${item.tags
+          .map(
+            t =>
+              `<span class="tag" style="font-size:10.5px; background:#eff6ff; color:#1d4ed8;">#${escapeHtmlAttr(t)}</span>`
+          )
+          .join(" ")}</div>`
+      : "";
+
+  const passageHtml = item.passage_text
+    ? `<div style="margin-top:4px; padding:5px 7px; background:#f8fafc; border-left:2px solid #94a3b8; font-size:11.5px; color:#334155; white-space:pre-line; max-height:72px; overflow-y:auto;">${escapeHtmlAttr(item.passage_text)}</div>`
+    : "";
+
+  let answerHtml = "";
+  if ((item.question_type || "MCQ") === "MCQ" && Array.isArray(item.choices) && item.choices.length) {
+    answerHtml = `<div style="margin-top:4px; font-size:11.5px; color:#475569; display:flex; flex-direction:column; gap:2px;">
+      ${item.choices
+        .map((c, i) => {
+          const isAns = String(c.id) === String(item.correct_choice_id);
+          const label =
+            c.text ||
+            (c.image_url
+              ? "[이미지 보기]"
+              : c.audio_url
+              ? "[오디오 보기]"
+              : c.tts_text
+              ? `[TTS] ${c.tts_text}`
+              : "");
+          return `<div style="${isAns ? "color:#15803d; font-weight:700;" : ""}">
+            ${isAns ? "✔" : "•"} (${i + 1}) ${escapeHtmlAttr(label)}
+          </div>`;
+        })
+        .join("")}
+    </div>`;
+  } else if (item.question_type === "SHORT" && Array.isArray(item.correct_short_answers)) {
+    answerHtml = `<div style="margin-top:4px; font-size:11.5px; color:#15803d; font-weight:700;">
+      ✔ 주관식 정답: ${escapeHtmlAttr(item.correct_short_answers.join(", "))}
+    </div>`;
+  }
+
+  return `${tagsHtml}${passageHtml}${answerHtml}`;
+}
+
+async function loadPaperPickerQuestions(page = 1) {
+  paperPickerPage = page;
+  const q = document.getElementById("kp-picker-q")?.value.trim() || "";
+  const level = document.getElementById("kp-picker-level")?.value || "";
+
+  const params = new URLSearchParams({ page: String(page), page_size: "15" });
+  if (q) params.append("q", q);
+  if (level) params.append("level", level);
+
+  const res = await fetch(`/api/v1/modules/korean_exam/questions?${params.toString()}`, {
+    headers: getAuthHeaders(false),
+  });
+  const listEl = document.getElementById("kp-picker-list");
+  const pagEl = document.getElementById("kp-picker-pagination");
+  if (!listEl) return;
+
+  if (!res.ok) {
+    listEl.innerHTML = `<p style="color:#b91c1c; font-size:12px;">문항을 불러오지 못했습니다.</p>`;
+    return;
+  }
+
+  const data = await res.json();
+  paperPickerQuestions = data.items || [];
+  const selectedIds = new Set(paperSelectedItems.map(item => String(item.question_id)));
+
+  if (!paperPickerQuestions.length) {
+    if (pagEl) pagEl.innerHTML = "";
+    listEl.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center; padding:16px;">검색된 문항이 없습니다.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = paperPickerQuestions
+    .map(item => {
+      const isAdded = selectedIds.has(String(item.id));
+      const grp = item.exam_question_groups?.title;
+      return `
+        <div style="border-bottom:1px solid #e2e8f0; padding:8px 4px; display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+          <div style="font-size:12.5px; line-height:1.4; flex:1; min-width:0;">
+            <div>
+              <span class="pos-badge" style="font-size:10.5px;">${item.level} · ${item.category}</span>
+              ${grp ? `<span style="color:#6b21a8; font-weight:700; font-size:11px;">[${escapeHtmlAttr(grp)}]</span>` : ""}
+            </div>
+            <div style="font-weight:600; color:#0f172a; margin-top:2px;">${escapeHtmlAttr(item.prompt_text)}</div>
+            ${buildQuestionDetailPreview(item)}
+          </div>
+          <button type="button"
+            class="${isAdded ? "secondary" : ""}"
+            style="padding:4px 8px; font-size:11.5px; white-space:nowrap; flex-shrink:0;"
+            onclick="addQuestionToPaper('${item.id}')">
+            ${isAdded ? "✓ 담김" : "+ 담기"}
+          </button>
+        </div>
+      `;
+    })
+    .join("");
+
+  if (pagEl && typeof renderPaginationBar === "function") {
+    pagEl.innerHTML = renderPaginationBar(
+      data.page || 1,
+      data.total_pages || 1,
+      "loadPaperPickerQuestions"
+    );
+  }
+}
+
+function addQuestionToPaper(qid) {
+  if (paperSelectedItems.some(it => String(it.question_id) === String(qid))) return;
+  const found =
+    paperPickerQuestions.find(q => String(q.id) === String(qid)) ||
+    kexamBankQuestions.find(q => String(q.id) === String(qid));
+  if (!found) return;
+
+  paperSelectedItems.push({
+    question_id: String(found.id),
+    raw_question: found,
+    points: found.points || 10,
+  });
+  renderPaperSelectedItems();
+  loadPaperPickerQuestions(paperPickerPage);
+}
+
+function removeQuestionFromPaper(idx) {
+  paperSelectedItems.splice(idx, 1);
+  renderPaperSelectedItems();
+  loadPaperPickerQuestions(paperPickerPage);
+}
+
+function updatePaperItemPoints(idx, val) {
+  const pts = Math.max(1, parseInt(val, 10) || 1);
+  if (paperSelectedItems[idx]) {
+    paperSelectedItems[idx].points = pts;
+  }
+  updatePaperTotalBadge();
+}
+
+function updatePaperTotalBadge() {
+  const totalPts = paperSelectedItems.reduce(
+    (acc, cur) => acc + (parseInt(cur.points, 10) || 0),
+    0
+  );
+  const el = document.getElementById("kp-selected-summary");
+  if (el) el.textContent = `총 ${paperSelectedItems.length}문항 · ${totalPts}점`;
+}
+
+function renderPaperSelectedItems() {
+  updatePaperTotalBadge();
+  const container = document.getElementById("kp-selected-list");
+  if (!container) return;
+
+  if (!paperSelectedItems.length) {
+    container.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center; padding:30px 10px;">좌측 문제은행에서 <b>[+ 담기]</b> 버튼을 눌러 출제할 문항을 추가하세요.</p>`;
+    return;
+  }
+
+  container.innerHTML = paperSelectedItems
+    .map(
+      (item, idx) => `
+      <div style="border-bottom:1px solid #e2e8f0; padding:8px 4px; display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+        <div style="font-size:12.5px; flex:1; min-width:0;">
+          <div><b>${idx + 1}번.</b> ${escapeHtmlAttr(item.raw_question?.prompt_text || "")}</div>
+          ${item.raw_question ? buildQuestionDetailPreview(item.raw_question) : ""}
+        </div>
+        <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+          <input type="number" min="1" value="${item.points}" style="width:54px; padding:3px 5px; font-size:12px;" onchange="updatePaperItemPoints(${idx}, this.value)" />
+          <span style="font-size:11px;">점</span>
+          <button type="button" class="danger" style="padding:3px 7px; font-size:11px;" onclick="removeQuestionFromPaper(${idx})">✕</button>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+}
+
+async function saveExamPaper(e) {
+  e.preventDefault();
+  clearMsg();
+
+  if (!paperSelectedItems.length) {
+    return showMsg("시험지에 최소 1문항 이상 담아주세요.", true);
+  }
+
+  const body = {
+    title: document.getElementById("kp-title").value.trim(),
+    description: document.getElementById("kp-desc").value.trim(),
+    level: document.getElementById("kp-level").value,
+    category: document.getElementById("kp-category").value,
+    time_limit_seconds: (parseInt(document.getElementById("kp-mins").value, 10) || 10) * 60,
+    is_published: document.getElementById("kp-published").value === "true",
+    items: paperSelectedItems.map((it, idx) => ({
+      question_id: String(it.question_id),
+      points: parseInt(it.points, 10) || 10,
+      order_no: idx + 1,
+    })),
+  };
+
+  const url = editingPaperId
+    ? `/api/v1/modules/korean_exam/papers/${editingPaperId}`
+    : "/api/v1/modules/korean_exam/papers";
+
+  const res = await fetch(url, {
+    method: editingPaperId ? "PUT" : "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const errMsg = Array.isArray(data.detail)
+      ? data.detail.map(d => d.msg).join(", ")
+      : data.detail || `시험지 저장 실패 (HTTP ${res.status})`;
+    return showMsg(errMsg, true);
+  }
+
+  cancelEditExamPaper();
+  showMsg("시험지가 저장되었습니다!");
+  await loadManagedExamPapers();
+}
+
+async function loadManagedExamPapers() {
+  const res = await fetch("/api/v1/modules/korean_exam/papers?include_unpublished=true", {
+    headers: getAuthHeaders(false),
+  });
+  managedPapersCache = res.ok ? await res.json() : [];
+  const container = document.getElementById("ke-managed-papers-list");
+  if (!container) return;
+
+  if (!managedPapersCache.length) {
+    container.innerHTML = `<p style="color:#64748b;">아직 제작된 시험지가 없습니다.</p>`;
+    return;
+  }
+
+  container.innerHTML = managedPapersCache
+    .map(
+      p => `
+      <div class="word-card" style="margin-bottom:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <span class="tag" style="background:${p.is_published ? "#dcfce7; color:#166534" : "#f1f5f9; color:#475569"};">
+              ${p.is_published ? "공개 중" : "비공개"}
+            </span>
+            <span class="pos-badge">${p.level} · ${p.category}</span>
+            <strong style="margin-left:6px; font-size:16px;">${escapeHtmlAttr(p.title)}</strong>
+            <div style="font-size:12px; color:#64748b; margin-top:4px;">
+              구성: ${(p.items || []).length}문항 · 총점: ${p.total_points}점 · 시간: ${Math.round((p.time_limit_seconds || 600) / 60)}분 · 출제자: ${escapeHtmlAttr(p.creator_name || "-")}
+            </div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" style="padding:4px 9px; font-size:12px; background:#0284c7;" onclick='openExamShareModal("${p.id}", ${JSON.stringify(p.title)})'>🔗 링크·QR 배포</button>
+            <button type="button" style="padding:4px 9px; font-size:12px;" onclick="startEditExamPaper('${p.id}')">수정</button>
+            <button type="button" class="danger" style="padding:4px 9px; font-size:12px;" onclick="deleteExamPaperRecord('${p.id}')">삭제</button>
+          </div>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+}
+
+async function startEditExamPaper(paperId) {
+  const p = managedPapersCache.find(item => String(item.id) === String(paperId));
+  if (!p) return;
+
+  editingPaperId = p.id;
+  document.getElementById("kp-title").value = p.title || "";
+  document.getElementById("kp-desc").value = p.description || "";
+  document.getElementById("kp-level").value = p.level || "혼합";
+  document.getElementById("kp-category").value = p.category || "종합";
+  document.getElementById("kp-mins").value = Math.round((p.time_limit_seconds || 600) / 60);
+  document.getElementById("kp-published").value = p.is_published ? "true" : "false";
+
+  const res = await fetch("/api/v1/modules/korean_exam/questions?page=1&page_size=200", {
+    headers: getAuthHeaders(false),
+  });
+  const qData = res.ok ? await res.json() : { items: [] };
+  const qMap = new Map((qData.items || []).map(q => [String(q.id), q]));
+
+  paperSelectedItems = (p.items || [])
+    .sort((a, b) => (a.order_no || 1) - (b.order_no || 1))
+    .map(it => {
+      const found = qMap.get(String(it.question_id)) || {
+        id: String(it.question_id),
+        prompt_text: "(삭제된 문항)",
+        level: "-",
+        category: "-",
+        question_type: "MCQ",
+      };
+      return {
+        question_id: String(it.question_id),
+        raw_question: found,
+        points: it.points || 10,
+      };
+    });
+
+  renderPaperSelectedItems();
+  loadPaperPickerQuestions(paperPickerPage);
+
+  document.getElementById("ke-paper-form-title").textContent = "공식 시험지 수정 중";
+  document.getElementById("kp-submit-btn").textContent = "시험지 수정 저장";
+  document.getElementById("kp-cancel-btn").classList.remove("hidden");
+  document.getElementById("ke-paper-form-title").scrollIntoView({ behavior: "smooth" });
+}
+
+function cancelEditExamPaper() {
+  editingPaperId = null;
+  paperSelectedItems = [];
+  const submitBtn = document.getElementById("kp-submit-btn");
+  if (submitBtn && submitBtn.form) submitBtn.form.reset();
+
+  renderPaperSelectedItems();
+  loadPaperPickerQuestions(1);
+
+  document.getElementById("ke-paper-form-title").textContent = "새 공식 시험지 만들기";
+  if (submitBtn) submitBtn.textContent = "시험지 저장 및 배포";
+  document.getElementById("kp-cancel-btn").classList.add("hidden");
+}
+
+async function deleteExamPaperRecord(paperId) {
+  if (!confirm("이 시험지를 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/korean_exam/papers/${paperId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) return showMsg("시험지 삭제 실패", true);
+  showMsg("시험지가 삭제되었습니다.");
+  await loadManagedExamPapers();
+}
+
+/* =========================================================
+   관리자 탭 초기 진입 시 일괄 초기화 헬퍼
+========================================================= */
+async function initKoreanExamAdminPanels() {
+  toggleQuestionTypeFields();
+  renderChoicesEditor([], "1");
+  renderPaperSelectedItems();
+  await Promise.all([
+    loadExamGroupsList(),
+    loadBankQuestionsList(1),
+    loadPaperPickerQuestions(1),
+    loadManagedExamPapers(),
+  ]);
+}
+
+
+################################################################################
+[6/9] FILE NAME : exam_history.js
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\ui\exam_history.js
+RELATIVE PATH : ui\exam_history.js
+EXTENSION : .js
+################################################################################
+
+/* =========================================================
+   korean_exam/ui/exam_history.js — 회차별 응시 기록 조회 및 삭제
+   ========================================================= */
+
+async function loadMyExamHistory() {
+  const container = document.getElementById("ke-history-list");
+  const detailBox = document.getElementById("ke-history-detail");
+  detailBox.classList.add("hidden");
+
+  if (!currentUser) {
+    container.innerHTML = `
+      <div style="text-align:center; padding:24px; background:#fffbeb; border:1px solid #fcd34d; border-radius:8px;">
+        <p style="color:#92400e; font-weight:700; margin:0 0 8px 0;">로그인한 회원만 응시 기록 및 오답 반복 재시험 기능을 이용할 수 있습니다.</p>
+        <button type="button" style="background:#d97706;" onclick="openAuthModalForExam()">로그인 / 회원가입하기</button>
+      </div>
+    `;
+    return;
+  }
+
+  if (typeof fetchExamPointPolicies === "function" && !examPointPolicyCache) {
+    await fetchExamPointPolicies();
+  }
+
+  const res = await fetch("/api/v1/modules/korean_exam/my-attempts", { headers: getAuthHeaders(false) });
+  if (!res.ok) {
+    container.innerHTML = `<p style="color:#b91c1c;">시험 기록을 불러오지 못했습니다.</p>`;
+    return;
+  }
+  const attempts = await res.json();
+  if (!attempts.length) {
+    container.innerHTML = `<p style="color:#64748b; text-align:center; padding:20px;">아직 응시한 시험 기록이 없습니다.</p>`;
+    return;
+  }
+
+  window._cachedExamAttempts = attempts;
+
+  const retryCost = typeof getExamActionCost === "function" ? getExamActionCost("RETRY_EXAM") : 0;
+  const retryCostTag = retryCost > 0 ? ` (-${retryCost.toLocaleString()}P)` : "";
+
+  const seriesMap = new Map();
+  attempts.forEach(att => {
+    const sid = att.series_id || att.id;
+    if (!seriesMap.has(sid)) {
+      seriesMap.set(sid, {
+        series_id: sid,
+        title: att.exam_title,
+        rounds: []
+      });
+    }
+    const group = seriesMap.get(sid);
+    if (att.round_no === 1) group.title = att.exam_title;
+    group.rounds.push(att);
+  });
+
+  const seriesList = Array.from(seriesMap.values());
+  seriesList.forEach(s => s.rounds.sort((a, b) => (a.round_no || 1) - (b.round_no || 1)));
+
+  container.innerHTML = seriesList.map(series => {
+    const firstRound = series.rounds[0];
+    const latestRound = series.rounds[series.rounds.length - 1];
+
+    return `
+      <div class="word-card" style="background:#fff; border:2px solid #cbd5e1; margin-bottom:16px; padding:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-bottom:10px; border-bottom:1px solid #e2e8f0; margin-bottom:10px;">
+          <div>
+            <span class="tag" style="background:#1e293b; color:#fff;">총 ${series.rounds.length}회 응시</span>
+            <strong style="font-size:17px; color:#0f172a; margin-left:6px;">${series.title}</strong>
+            <small style="color:#64748b; margin-left:8px;">최초 응시: ${new Date(firstRound.created_at).toLocaleDateString()}</small>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${latestRound.wrong_count > 0 ? `
+              <button type="button" style="background:#d97706; padding:5px 10px; font-size:12px;" onclick="retryExamFromAttempt('${latestRound.id}', 'RETRY_WRONG')">
+                최근 오답 다시보기 (${latestRound.wrong_count}문항${retryCostTag})
+              </button>` : ""}
+            <button type="button" style="background:#7c3aed; padding:5px 10px; font-size:12px;" onclick="retryExamFromAttempt('${firstRound.id}', 'RETRY_ALL')">
+              전체 시험 다시보기${retryCostTag}
+            </button>
+            <button type="button" class="danger" style="padding:5px 10px; font-size:12px;" onclick="deleteExamSeriesRecord('${series.series_id}')">
+              시리즈 전체 삭제
+            </button>
+          </div>
+        </div>
+
+        <table style="margin-top:4px;">
+          <thead>
+            <tr>
+              <th style="width:80px;">회차</th>
+              <th style="width:130px;">응시 유형</th>
+              <th>응시 일시</th>
+              <th>점수</th>
+              <th>정답 / 오답</th>
+              <th>소요시간</th>
+              <th>관리 및 재응시</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${series.rounds.map(r => {
+              const modeText = getAttemptModeLabel(r.attempt_mode);
+              const modeColor = r.attempt_mode === "RETRY_WRONG" ? "#fef3c7; color:#92400e" : (r.attempt_mode === "RETRY_ALL" ? "#f3e8ff; color:#6b21a8" : "#dbeafe; color:#1e40af");
+              return `
+                <tr>
+                  <td><strong>${r.round_no || 1}회차</strong></td>
+                  <td><span class="tag" style="background:${modeColor};">${modeText}</span></td>
+                  <td><small>${new Date(r.created_at).toLocaleString()}</small></td>
+                  <td><strong style="color:#1d4ed8;">${r.score}점</strong> <small style="color:#64748b;">(${r.earned_points}/${r.total_points})</small></td>
+                  <td>
+                    <span style="color:#16a34a; font-weight:700;">O: ${r.correct_count}</span> /
+                    <span style="color:#dc2626; font-weight:700;">X: ${r.wrong_count}</span>
+                  </td>
+                  <td>${formatMMSS(r.elapsed_seconds)}</td>
+                  <td>
+                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                      <button type="button" style="padding:4px 8px; font-size:11px;" onclick="viewAttemptDetailById('${r.id}')">정오답</button>
+                      ${r.wrong_count > 0 ? `
+                        <button type="button" style="padding:4px 8px; font-size:11px; background:#d97706;" onclick="retryExamFromAttempt('${r.id}', 'RETRY_WRONG')">오답 재시험${retryCostTag}</button>` : ""}
+                      <button type="button" style="padding:4px 8px; font-size:11px; background:#7c3aed;" onclick="retryExamFromAttempt('${r.id}', 'RETRY_ALL')">전체 재시험${retryCostTag}</button>
+                      <button type="button" class="danger" style="padding:4px 8px; font-size:11px;" onclick="deleteSingleAttemptRecord('${r.id}')">삭제</button>
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }).join("");
+}
+
+function viewAttemptDetailById(attemptId) {
+  const attempt = (window._cachedExamAttempts || []).find(a => a.id === attemptId);
+  if (!attempt) return;
+
+  const detailBox = document.getElementById("ke-history-detail");
+  detailBox.classList.remove("hidden");
+
+  const retryCost = typeof getExamActionCost === "function" ? getExamActionCost("RETRY_EXAM") : 0;
+  const retryCostTag = retryCost > 0 ? ` (-${retryCost.toLocaleString()}P)` : "";
+
+  const roundTitle = `${attempt.round_no || 1}회차 · ${getAttemptModeLabel(attempt.attempt_mode)}`;
+  detailBox.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+      <h4 style="margin:0;">[${attempt.exam_title} - ${roundTitle}] 상세 정오답 내역 (${attempt.score}점)</h4>
+      <div style="display:flex; gap:6px;">
+        ${attempt.wrong_count > 0 ? `
+          <button type="button" style="background:#d97706; padding:5px 10px; font-size:12px;" onclick="retryExamFromAttempt('${attempt.id}', 'RETRY_WRONG')">
+            이 회차 틀린 문항만 다시보기 (${attempt.wrong_count}문항${retryCostTag})
+          </button>` : ""}
+        <button type="button" style="background:#7c3aed; padding:5px 10px; font-size:12px;" onclick="retryExamFromAttempt('${attempt.id}', 'RETRY_ALL')">
+          이 회차 전체 다시보기${retryCostTag}
+        </button>
+      </div>
+    </div>
+    ${(attempt.detail_results || []).map(r => `
+      <div class="word-card" style="background:${r.is_correct ? "#f0fdf4" : "#fef2f2"}; border-color:${r.is_correct ? "#bbf7d0" : "#fecaca"};">
+        <span class="tag" style="background:${r.is_correct ? "#16a34a" : "#dc2626"}; color:#fff;">${r.display_no}번 · ${r.is_correct ? "정답" : "오답"} (${r.earned_points}/${r.max_points}점)</span>
+        <strong style="margin-left:6px;">${r.prompt_text}</strong>
+        <div style="font-size:13px; margin-top:6px;">
+          제출: <b>${r.user_answer}</b> | 정답: <b style="color:#15803d;">${r.correct_answer}</b>
+          ${r.explanation ? `<br/><small style="color:#475569;">해설: ${r.explanation}</small>` : ""}
+        </div>
+      </div>
+    `).join("")}
+  `;
+  detailBox.scrollIntoView({ behavior: "smooth" });
+}
+
+async function deleteSingleAttemptRecord(attemptId) {
+  if (!confirm("이 회차의 시험 기록을 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/korean_exam/my-attempts/${attemptId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false)
+  });
+  if (!res.ok) return showMsg("기록 삭제 실패", true);
+  showMsg("선택한 회차 기록이 삭제되었습니다.");
+  loadMyExamHistory();
+}
+
+async function deleteExamSeriesRecord(seriesId) {
+  if (!confirm("이 시험과 연결된 모든 회차 기록을 한꺼번에 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/korean_exam/my-series/${seriesId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false)
+  });
+  if (!res.ok) return showMsg("시리즈 삭제 실패", true);
+  showMsg("연관된 전체 회차 기록이 삭제되었습니다.");
+  loadMyExamHistory();
+}
+
+
+################################################################################
+[7/9] FILE NAME : exam_take.js
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\ui\exam_take.js
+RELATIVE PATH : ui\exam_take.js
+EXTENSION : .js
+################################################################################
+
+/* =========================================================
+   korean_exam/ui/exam_take.js — 시험 응시, 공유 링크·QR코드, 비회원 결과 저장, 포인트 안내·결제 표시
+   ========================================================= */
+
+var isClaimingGuestResult = false;
+var examPointPolicyCache = null;
+
+async function fetchExamPointPolicies() {
+  try {
+    const res = await fetch("/api/v1/modules/korean_exam/point-policies", {
+      headers: getAuthHeaders(false),
+    });
+    if (res.ok) {
+      examPointPolicyCache = await res.json();
+    }
+  } catch (e) {
+    console.warn("시험 포인트 정책 조회 실패:", e);
+  }
+  renderExamPointPolicyBanner();
+  return examPointPolicyCache;
+}
+
+function getExamActionCost(actionKey) {
+  return Number(examPointPolicyCache?.policies?.[actionKey]?.cost_points || 0);
+}
+
+function getExamActionReward(actionKey) {
+  return Number(examPointPolicyCache?.policies?.[actionKey]?.reward_points || 0);
+}
+
+function renderExamPointPolicyBanner() {
+  const setupBox = document.getElementById("kexam-setup-box");
+  if (!setupBox || !examPointPolicyCache) return;
+
+  let banner = document.getElementById("ke-point-policy-banner");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "ke-point-policy-banner";
+    banner.style.cssText =
+      "background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px;";
+    setupBox.insertBefore(banner, setupBox.firstChild);
+  }
+
+  const p = examPointPolicyCache.policies || {};
+  const w = examPointPolicyCache.wallet;
+
+  const paperCost = Number(p.PAPER_START?.cost_points || 0);
+  const randCost = Number(p.RANDOM_START?.cost_points || 0);
+  const retryCost = Number(p.RETRY_EXAM?.cost_points || 0);
+  const passReward = Number(p.EXAM_PASS?.reward_points || 0);
+
+  const walletHtml = w
+    ? `<span>💰 내 잔액: <b style="color:#0f172a;">${Number(w.total_point || 0).toLocaleString()}P</b> <span style="font-size:12px; color:#64748b;">(무료 ${Number(w.free_point || 0).toLocaleString()}P / 캐시 ${Number(w.cash_point || 0).toLocaleString()}P)</span></span>`
+    : `<span style="color:#64748b;">비회원 모드 (로그인 시 포인트 적립·사용 가능)</span>`;
+
+  banner.innerHTML = `
+    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+      <span style="font-weight:700; color:#1e3a8a;">🎯 시험 포인트 안내:</span>
+      <span>공식 시험지 <b>${paperCost > 0 ? `-${paperCost.toLocaleString()}P` : "무료"}</b></span>
+      <span>·</span>
+      <span>랜덤 출제 <b>${randCost > 0 ? `-${randCost.toLocaleString()}P` : "무료"}</b></span>
+      <span>·</span>
+      <span>재시험 <b>${retryCost > 0 ? `-${retryCost.toLocaleString()}P` : "무료"}</b></span>
+      <span>·</span>
+      <span style="color:#15803d; font-weight:700;">60점↑ 합격 보상 ${passReward > 0 ? `+${passReward.toLocaleString()}P` : "없음"}</span>
+    </div>
+    <div>${walletHtml}</div>
+  `;
+
+  const randSubmitBtn = document.querySelector('#kexam-random-setup-box button[type="submit"]');
+  if (randSubmitBtn) {
+    if (!randSubmitBtn.dataset.origLabel) {
+      randSubmitBtn.dataset.origLabel = randSubmitBtn.textContent.trim();
+    }
+    randSubmitBtn.textContent =
+      randCost > 0
+        ? `${randSubmitBtn.dataset.origLabel} (-${randCost.toLocaleString()}P)`
+        : `${randSubmitBtn.dataset.origLabel} (무료)`;
+  }
+}
+
+function switchExamSetupMode(mode) {
+  const isPaper = mode === "PAPER";
+  document.getElementById("ke-mode-btn-paper").className = isPaper ? "" : "secondary";
+  document.getElementById("ke-mode-btn-random").className = !isPaper ? "" : "secondary";
+  document.getElementById("kexam-paper-select-box").classList.toggle("hidden", !isPaper);
+  document.getElementById("kexam-random-setup-box").classList.toggle("hidden", isPaper);
+}
+
+async function loadSharedPaperLanding(paperId) {
+  await fetchExamPointPolicies();
+  const res = await fetch(`/api/v1/modules/korean_exam/papers/${paperId}/info`);
+  if (!res.ok) return showMsg("유효하지 않거나 비공개된 시험 링크입니다.", true);
+
+  const info = await res.json();
+  const landingEl = document.getElementById("ke-shared-paper-landing");
+  if (!landingEl) return;
+
+  const paperCost = getExamActionCost("PAPER_START");
+  const passReward = getExamActionReward("EXAM_PASS");
+
+  landingEl.classList.remove("hidden");
+  landingEl.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+      <div>
+        <span class="tag" style="background:#2563eb; color:#fff;">공유된 공식 시험지</span>
+        <span class="pos-badge">${info.level} · ${info.category}</span>
+        ${paperCost > 0 ? `<span class="tag" style="background:#fee2e2; color:#b91c1c;">응시료 -${paperCost.toLocaleString()}P</span>` : `<span class="tag" style="background:#e0f2fe; color:#0369a1;">무료 응시</span>`}
+        ${passReward > 0 ? `<span class="tag" style="background:#dcfce7; color:#15803d;">합격 보상 +${passReward.toLocaleString()}P</span>` : ""}
+        <h3 style="margin:8px 0 4px 0; color:#0f172a;">${info.title}</h3>
+        ${info.description ? `<p style="margin:0 0 8px 0; font-size:13.5px; color:#334155;">${info.description}</p>` : ""}
+        <div style="font-size:13px; color:#475569;">
+          문항 수: <b>${info.question_count}문항</b> · 총 배점: <b>${info.total_points}점</b> · 제한 시간: <b>${Math.round(info.time_limit_seconds / 60)}분</b> · 출제자: ${info.creator_name}
+        </div>
+      </div>
+      <button type="button" style="background:#16a34a; padding:12px 20px; font-size:14px;" onclick="confirmAndStartSharedPaper('${info.id}')">
+        ▶ 지금 바로 시험 시작하기 ${paperCost > 0 ? `(-${paperCost.toLocaleString()}P)` : ""}
+      </button>
+    </div>
+    ${!currentUser ? `
+      <div style="margin-top:12px; padding:10px 12px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; font-size:12.5px; color:#92400e;">
+        ※ 비회원 상태로 응시하면 채점 결과는 확인할 수 있으나 <b>기록이 저장되지 않습니다.</b> 오답 반복 재시험을 원하시면 먼저 로그인해 주세요.
+      </div>
+    ` : ""}
+  `;
+}
+
+function confirmAndStartSharedPaper(paperId) {
+  if (!currentUser) {
+    const ok = confirm(
+      "현재 비회원 상태입니다.\n" +
+      "비회원은 시험을 봐도 시험 결과가 저장되지 않으며, 틀린 문제를 반복해서 다시 시험 볼 수 없습니다.\n\n" +
+      "[확인]을 누르면 비회원으로 바로 시험을 시작하고,\n" +
+      "[취소]를 누르면 먼저 로그인/회원가입을 진행할 수 있습니다."
+    );
+    if (!ok) {
+      openAuthModalForExam();
+      return;
+    }
+  }
+  const landingEl = document.getElementById("ke-shared-paper-landing");
+  if (landingEl) landingEl.classList.add("hidden");
+  startPublishedPaper(paperId, true);
+}
+
+function openExamShareModal(paperId, paperTitle) {
+  const modal = document.getElementById("ke-share-modal");
+  if (!modal) {
+    return showMsg("공유 모달 UI를 찾을 수 없습니다. 브라우저를 새로고침(Ctrl+Shift+R)해 주세요.", true);
+  }
+
+  const shareUrl = `${window.location.origin}/?module=korean_exam&paper_id=${encodeURIComponent(paperId)}`;
+  const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=10&data=${encodeURIComponent(shareUrl)}`;
+
+  document.getElementById("ke-share-modal-title").textContent = `[${paperTitle}] 배포 링크 & QR코드`;
+  document.getElementById("ke-share-url-input").value = shareUrl;
+  document.getElementById("ke-share-qr-img").src = qrApiUrl;
+  document.getElementById("ke-share-qr-download").href = qrApiUrl;
+
+  modal.classList.remove("hidden");
+  modal.style.display = "flex";
+}
+
+function closeExamShareModal() {
+  const modal = document.getElementById("ke-share-modal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.style.display = "none";
+}
+
+function copyExamShareUrl() {
+  const input = document.getElementById("ke-share-url-input");
+  if (!input) return;
+  input.select();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(input.value).then(() => {
+      showMsg("시험 응시 링크가 클립보드에 복사되었습니다!");
+    }).catch(() => {
+      document.execCommand("copy");
+      showMsg("시험 응시 링크가 복사되었습니다!");
+    });
+  } else {
+    document.execCommand("copy");
+    showMsg("시험 응시 링크가 복사되었습니다!");
+  }
+}
+
+function openAuthModalForExam() {
+  if (typeof openBaseView === "function") {
+    openBaseView("auth");
+  } else if (typeof showShellView === "function") {
+    showShellView("auth");
+  } else {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    showMsg("상단의 로그인 / 회원가입 메뉴를 이용해 로그인하시면 시험 기록과 오답 반복 학습이 자동으로 저장됩니다.");
+  }
+}
+
+function handleGuestResultConversion(gradeData) {
+  sessionStorage.setItem(GUEST_PENDING_RESULT_KEY, JSON.stringify(gradeData));
+  const actionsEl = document.getElementById("ke-result-actions");
+  if (!actionsEl) return;
+
+  actionsEl.innerHTML = `
+    <div style="width:100%; background:#fffbeb; border:2px solid #f59e0b; border-radius:8px; padding:14px; text-align:left;">
+      <div style="font-weight:800; color:#92400e; font-size:14px; margin-bottom:4px;">
+        💡 방금 본 시험 결과를 저장하고 틀린 문제(${gradeData.wrong_count}문항)를 반복 학습하시겠습니까?
+      </div>
+      <div style="font-size:13px; color:#78350f; margin-bottom:10px;">
+        지금 무료 회원가입 및 로그인을 하시면 <b>방금 응시한 시험 성적과 정오답 내역이 자동으로 계정에 저장</b>되며, 틀린 문제만 골라 2회차·3회차 반복 재시험을 볼 수 있습니다.
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" style="background:#d97706; padding:9px 14px;" onclick="openAuthModalForExam()">
+          회원가입 / 로그인하고 방금 시험 결과 저장하기
+        </button>
+        <button type="button" class="secondary" style="padding:9px 14px;" onclick="resetKexamToSetup()">
+          저장하지 않고 다른 시험 보기
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+// 로그인 직후 임시 보관된 비회원 시험 결과를 DB로 1회만 안전하게 이관
+async function claimPendingGuestResult() {
+  if (isClaimingGuestResult) return;
+
+  const raw = sessionStorage.getItem(GUEST_PENDING_RESULT_KEY);
+  if (!raw) return;
+
+  sessionStorage.removeItem(GUEST_PENDING_RESULT_KEY);
+  isClaimingGuestResult = true;
+
+  try {
+    const parsed = JSON.parse(raw);
+    const res = await fetch("/api/v1/modules/korean_exam/claim-guest-attempt", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        exam_title: parsed.exam_title,
+        elapsed_seconds: parsed.elapsed_seconds || 0,
+        time_limit_seconds: parsed.time_limit_seconds || 600,
+        total_questions: parsed.total_questions,
+        correct_count: parsed.correct_count,
+        wrong_count: parsed.wrong_count,
+        earned_points: parsed.earned_points,
+        total_points: parsed.total_points,
+        score: parsed.score,
+        detail_results: parsed.detail_results || []
+      })
+    });
+    if (res.ok) {
+      const claimData = await res.json();
+      showMsg(claimData.message);
+    } else {
+      sessionStorage.setItem(GUEST_PENDING_RESULT_KEY, raw);
+    }
+  } catch (e) {
+    sessionStorage.setItem(GUEST_PENDING_RESULT_KEY, raw);
+    console.error("게스트 시험 기록 이관 오류:", e);
+  } finally {
+    isClaimingGuestResult = false;
+  }
+}
+
+async function loadPublishedExamPapersForStudent() {
+  const container = document.getElementById("ke-published-papers-list");
+  if (!container) return;
+
+  container.innerHTML = `<p style="color:#64748b; font-size:13px; text-align:center; padding:12px;">시험지 목록을 불러오는 중...</p>`;
+
+  await fetchExamPointPolicies();
+
+  const res = await fetch("/api/v1/modules/korean_exam/papers", { headers: getAuthHeaders(false) });
+  if (!res.ok) {
+    container.innerHTML = `<p style="color:#b91c1c; font-size:13px;">배포된 시험지를 불러올 수 없습니다. (HTTP ${res.status})</p>`;
+    return;
+  }
+  const papers = await res.json();
+  if (!Array.isArray(papers) || !papers.length) {
+    container.innerHTML = `
+      <div style="text-align:center; padding:18px; color:#64748b; font-size:13px;">
+        현재 배포된 공식 시험지가 없습니다. 상단의 <b>[조건별 랜덤 출제]</b>를 이용해 바로 시험을 보실 수 있습니다.
+      </div>
+    `;
+    return;
+  }
+
+  const paperCost = getExamActionCost("PAPER_START");
+  const passReward = getExamActionReward("EXAM_PASS");
+
+  container.innerHTML = papers.map(p => {
+    const costTag = paperCost > 0
+      ? `<span class="tag" style="background:#fee2e2; color:#b91c1c; margin-left:4px;">응시료 -${paperCost.toLocaleString()}P</span>`
+      : `<span class="tag" style="background:#e0f2fe; color:#0369a1; margin-left:4px;">무료</span>`;
+    const rewardTag = passReward > 0
+      ? `<span class="tag" style="background:#dcfce7; color:#15803d; margin-left:4px;">합격 +${passReward.toLocaleString()}P</span>`
+      : "";
+
+    return `
+      <div class="word-card" style="background:#fff; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <div>
+            <span class="pos-badge">${p.level} · ${p.category}</span>
+            <strong style="font-size:16px; color:#0f172a; margin-left:6px;">${p.title}</strong>
+            ${costTag}
+            ${rewardTag}
+          </div>
+          ${p.description ? `<div style="font-size:13px; color:#475569; margin-top:4px;">${p.description}</div>` : ""}
+          <div style="font-size:12px; color:#64748b; margin-top:4px;">
+            문항 수: <b>${(p.items || []).length}문항</b> · 총 배점: <b>${p.total_points}점</b> · 제한 시간: <b>${Math.round((p.time_limit_seconds || 600) / 60)}분</b> · 출제자: ${p.creator_name || "선생님"}
+          </div>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button type="button" class="secondary" style="padding:8px 12px; font-size:12px;" onclick='openExamShareModal("${p.id}", ${JSON.stringify(p.title)})'>🔗 링크·QR</button>
+          <button type="button" style="background:#2563eb; padding:9px 16px;" onclick="startPublishedPaper('${p.id}')">
+            이 시험지 응시하기 ${paperCost > 0 ? `(-${paperCost.toLocaleString()}P)` : ""}
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function startPublishedPaper(paperId, skipGuestConfirm = false) {
+  clearMsg();
+  const cost = getExamActionCost("PAPER_START");
+
+  if (cost > 0) {
+    if (!currentUser) {
+      showMsg(`이 시험은 ${cost.toLocaleString()}P가 필요합니다. 로그인 후 이용해 주세요.`, true);
+      openAuthModalForExam();
+      return;
+    }
+    if (!confirm(`이 시험 응시 시 ${cost.toLocaleString()}P가 차감됩니다. 시작하시겠습니까?`)) {
+      return;
+    }
+  } else if (!currentUser && !skipGuestConfirm) {
+    const proceed = confirm(
+      "현재 비회원 상태입니다.\n" +
+      "비회원은 시험을 봐도 시험 결과가 기록되지 않으며, 틀린 문제를 반복해서 다시 시험 볼 수 없습니다.\n\n" +
+      "계속 비회원으로 시험을 시작하시겠습니까?"
+    );
+    if (!proceed) {
+      openAuthModalForExam();
+      return;
+    }
+  }
+
+  const res = await fetch(`/api/v1/modules/korean_exam/papers/${paperId}/start`, {
+    method: "POST",
+    headers: getAuthHeaders()
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "시험지 로드 실패", true);
+
+  if (data.point_transaction) {
+    const tx = data.point_transaction;
+    const spent = Number(tx.spent_free || 0) + Number(tx.spent_cash || 0);
+    showMsg(`응시료 ${spent.toLocaleString()}P가 차감되었습니다. (남은 잔액: ${Number(tx.total_point || 0).toLocaleString()}P)`);
+  }
+
+  _launchLoadedExamPaper(data);
+}
+
+function stopExamTimer() {
+  if (examTimerInterval) {
+    clearInterval(examTimerInterval);
+    examTimerInterval = null;
+  }
+}
+
+function resetKexamToSetup() {
+  stopAllExamAudio();
+  stopExamTimer();
+  currentExamPaper = null;
+  examUserAnswers = {};
+  document.getElementById("kexam-setup-box").classList.remove("hidden");
+  document.getElementById("kexam-play-box").classList.add("hidden");
+  document.getElementById("kexam-result-box").classList.add("hidden");
+  loadPublishedExamPapersForStudent();
+}
+
+function _launchLoadedExamPaper(data) {
+  currentExamPaper = data;
+  examUserAnswers = {};
+  examTotalSeconds = data.time_limit_seconds;
+  examRemainingSeconds = data.time_limit_seconds;
+
+  data.sections.forEach(sec => {
+    sec.questions.forEach(q => {
+      examUserAnswers[q.question_id] = {
+        question_id: q.question_id,
+        display_no: q.display_no,
+        points: q.points,
+        selected_choice_id: null,
+        short_answer_text: ""
+      };
+    });
+  });
+
+  const roundNo = data.next_round_no || 1;
+  const modeLabel = getAttemptModeLabel(data.attempt_mode || "NEW");
+  const badgeEl = document.getElementById("ke-round-badge");
+  badgeEl.textContent = `${roundNo}회차 · ${modeLabel}`;
+  badgeEl.style.background = data.attempt_mode === "RETRY_WRONG" ? "#d97706" : (data.attempt_mode === "RETRY_ALL" ? "#7c3aed" : "#2563eb");
+
+  document.getElementById("ke-play-title").textContent = data.exam_title;
+  document.getElementById("kexam-setup-box").classList.add("hidden");
+  document.getElementById("kexam-result-box").classList.add("hidden");
+  document.getElementById("kexam-play-box").classList.remove("hidden");
+
+  renderExamPaper();
+  updateExamProgress();
+  startExamCountdown();
+
+  const autoPlayBox = document.getElementById("ke-auto-play");
+  if (autoPlayBox && autoPlayBox.checked && data.sections.length > 0) {
+    setTimeout(() => playQuestionSequence(0, 0), 400);
+  }
+}
+
+async function startKoreanExam(e) {
+  e.preventDefault();
+  clearMsg();
+
+  const cost = getExamActionCost("RANDOM_START");
+  if (cost > 0) {
+    if (!currentUser) {
+      showMsg(`랜덤 출제 시험은 ${cost.toLocaleString()}P가 필요합니다. 로그인 후 이용해 주세요.`, true);
+      openAuthModalForExam();
+      return;
+    }
+    if (!confirm(`랜덤 모의고사 시작 시 ${cost.toLocaleString()}P가 차감됩니다. 시작하시겠습니까?`)) {
+      return;
+    }
+  } else if (!currentUser) {
+    const proceed = confirm(
+      "현재 비회원 상태입니다.\n" +
+      "비회원은 시험을 봐도 시험 결과가 기록되지 않으며, 틀린 문제를 반복해서 다시 시험 볼 수 없습니다.\n\n" +
+      "계속 비회원으로 시험을 시작하시겠습니까?"
+    );
+    if (!proceed) {
+      openAuthModalForExam();
+      return;
+    }
+  }
+
+  const body = {
+    exam_title: document.getElementById("ke-title").value.trim(),
+    level: document.getElementById("ke-level").value || null,
+    category: document.getElementById("ke-category").value || null,
+    question_type: document.getElementById("ke-qtype").value || null,
+    max_questions: parseInt(document.getElementById("ke-max-q").value, 10) || 10,
+    time_limit_seconds: (parseInt(document.getElementById("ke-mins").value, 10) || 10) * 60,
+    tag: document.getElementById("ke-tag").value.trim() || null
+  };
+
+  const res = await fetch("/api/v1/modules/korean_exam/generate", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "시험지 생성 실패", true);
+
+  if (data.point_transaction) {
+    const tx = data.point_transaction;
+    const spent = Number(tx.spent_free || 0) + Number(tx.spent_cash || 0);
+    showMsg(`응시료 ${spent.toLocaleString()}P가 차감되었습니다. (남은 잔액: ${Number(tx.total_point || 0).toLocaleString()}P)`);
+  }
+
+  _launchLoadedExamPaper(data);
+}
+
+async function retryExamFromAttempt(attemptId, retryMode) {
+  clearMsg();
+  const cost = getExamActionCost("RETRY_EXAM");
+  if (cost > 0) {
+    if (!currentUser) {
+      showMsg(`재시험은 ${cost.toLocaleString()}P가 필요합니다. 로그인 후 이용해 주세요.`, true);
+      openAuthModalForExam();
+      return;
+    }
+    if (!confirm(`재시험 시작 시 ${cost.toLocaleString()}P가 차감됩니다. 계속하시겠습니까?`)) {
+      return;
+    }
+  }
+
+  stopAllExamAudio();
+
+  const res = await fetch("/api/v1/modules/korean_exam/retry", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
+      attempt_id: attemptId,
+      retry_mode: retryMode
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "재시험 생성 실패", true);
+
+  if (data.point_transaction) {
+    const tx = data.point_transaction;
+    const spent = Number(tx.spent_free || 0) + Number(tx.spent_cash || 0);
+    showMsg(`재시험 응시료 ${spent.toLocaleString()}P가 차감되었습니다. (남은 잔액: ${Number(tx.total_point || 0).toLocaleString()}P)`);
+  }
+
+  switchKexamTab("take");
+  _launchLoadedExamPaper(data);
+}
+
+function _normalizeExamTitleCompare(str) {
+  return String(str || "")
+    .replace(/\s+/g, "")
+    .replace(/[.?!~]+$/g, "")
+    .trim();
+}
+
+function renderExamPaper() {
+  const container = document.getElementById("ke-sections-container");
+  container.innerHTML = currentExamPaper.sections
+    .map((sec, sIdx) => {
+      const isGrouped = sec.section_type === "GROUP" && Boolean(sec.group_info);
+      const grp = isGrouped ? sec.group_info : null;
+
+      const groupHeaderHtml = grp
+        ? `
+          <div style="background:#f5f3ff; border:2px solid #c4b5fd; border-radius:8px; padding:14px; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <strong style="color:#5b21b6; font-size:15px;">[${sec.range_label}] ${grp.instruction}</strong>
+              ${
+                grp.audio_url || grp.tts_text
+                  ? `<button type="button" style="background:#7c3aed; padding:5px 10px; font-size:12px;" onclick='playSingleMediaOrTTS("${grp.audio_url || ""}", ${JSON.stringify(grp.tts_text || "")})'>
+                      ▶ 공통 지문 듣기
+                    </button>`
+                  : ""
+              }
+            </div>
+            ${
+              grp.passage_text
+                ? `<div style="margin-top:8px; padding:10px; background:#fff; border-radius:6px; font-size:14px; line-height:1.6; white-space:pre-line;">${grp.passage_text}</div>`
+                : ""
+            }
+            ${
+              grp.image_url
+                ? `<div style="margin-top:8px;"><img src="${grp.image_url}" style="max-width:100%; max-height:260px; border-radius:6px; border:1px solid #ddd6fe;" /></div>`
+                : ""
+            }
+          </div>
+        `
+        : "";
+
+      const questionsHtml = sec.questions
+        .map((q, qIdx) => {
+          const hasAnyAudio = Boolean(
+            (grp && (grp.audio_url || grp.tts_text)) ||
+              q.audio_url ||
+              q.tts_text ||
+              (q.choices || []).some(c => c.audio_url || c.tts_text)
+          );
+
+          const normPrompt = _normalizeExamTitleCompare(q.prompt_text);
+          const isSameAsGroup =
+            grp &&
+            normPrompt &&
+            (normPrompt === _normalizeExamTitleCompare(grp.title) ||
+              normPrompt === _normalizeExamTitleCompare(grp.instruction));
+
+          const showPromptTitle = !isSameAsGroup && Boolean((q.prompt_text || "").trim());
+
+          return `
+            <div class="word-card" style="background:#fff; margin-bottom:14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                <div>
+                  <span class="tag" style="background:#1e293b; color:#fff;">${q.display_no}번</span>
+                  <span class="pos-badge">${q.level} · ${q.category}</span>
+                  <span class="tag" style="background:#fef3c7; color:#92400e; margin-left:4px;">배점 ${q.points}점</span>
+                </div>
+                ${
+                  hasAnyAudio
+                    ? `<button type="button" style="background:#0284c7; padding:5px 10px; font-size:12px;" onclick="playQuestionSequence(${sIdx}, ${qIdx})">
+                        ▶ 문항·보기 순차 듣기
+                      </button>`
+                    : ""
+                }
+              </div>
+
+              ${
+                showPromptTitle
+                  ? `<div style="font-size:16px; font-weight:700; color:#0f172a; margin-bottom:8px;">${q.prompt_text}</div>`
+                  : ""
+              }
+
+              ${
+                q.passage_text
+                  ? `<div style="padding:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; font-size:14px; margin-bottom:10px; white-space:pre-line;">${q.passage_text}</div>`
+                  : ""
+              }
+              ${
+                q.image_url
+                  ? `<div style="margin-bottom:10px;"><img src="${q.image_url}" style="max-width:100%; max-height:240px; border-radius:6px; border:1px solid #cbd5e1;" /></div>`
+                  : ""
+              }
+
+              ${
+                q.question_type === "MCQ"
+                  ? `
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                      ${(q.choices || [])
+                        .map(
+                          (ch, cIdx) => `
+                          <div
+                            id="ke-choice-${q.question_id}-${ch.id}"
+                            onclick="selectExamChoice('${q.question_id}', '${ch.id}')"
+                            style="border:1px solid #cbd5e1; background:#f8fafc; border-radius:6px; padding:10px; cursor:pointer; transition:0.15s;"
+                          >
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                              <span style="font-weight:700; font-size:14px;">${cIdx + 1}. ${ch.text || ""}</span>
+                              ${
+                                ch.audio_url || ch.tts_text
+                                  ? `<button type="button" style="padding:3px 7px; font-size:11px; background:#475569;" onclick='event.stopPropagation(); stopAllExamAudio(); audioQueueCancelled=false; playSingleMediaOrTTS("${ch.audio_url || ""}", ${JSON.stringify(ch.tts_text || "")})'>
+                                      🔊 듣기
+                                    </button>`
+                                  : ""
+                              }
+                            </div>
+                            ${
+                              ch.image_url
+                                ? `<img src="${ch.image_url}" style="max-width:100%; max-height:130px; margin-top:6px; border-radius:4px;" />`
+                                : ""
+                            }
+                          </div>
+                        `
+                        )
+                        .join("")}
+                    </div>
+                  `
+                  : `
+                    <div>
+                      <label>주관식 답안 입력</label>
+                      <input
+                        type="text"
+                        placeholder="정답을 한국어로 입력하세요..."
+                        oninput="updateExamShortAnswer('${q.question_id}', this.value)"
+                      />
+                    </div>
+                  `
+              }
+            </div>
+          `;
+        })
+        .join("");
+
+      return `<div style="margin-bottom:20px;">${groupHeaderHtml}${questionsHtml}</div>`;
+    })
+    .join("");
+}
+
+function selectExamChoice(questionId, choiceId) {
+  if (examUserAnswers[questionId]) {
+    examUserAnswers[questionId].selected_choice_id = choiceId;
+  }
+
+  currentExamPaper.sections.forEach(sec => {
+    sec.questions.forEach(q => {
+      if (q.question_id === questionId) {
+        (q.choices || []).forEach(ch => {
+          const box = document.getElementById(`ke-choice-${questionId}-${ch.id}`);
+          if (!box) return;
+          if (ch.id === choiceId) {
+            box.style.background = "#dbeafe";
+            box.style.borderColor = "#2563eb";
+            box.style.boxShadow = "0 0 0 2px #93c5fd";
+          } else {
+            box.style.background = "#f8fafc";
+            box.style.borderColor = "#cbd5e1";
+            box.style.boxShadow = "none";
+          }
+        });
+      }
+    });
+  });
+
+  updateExamProgress();
+}
+
+function updateExamShortAnswer(questionId, val) {
+  if (examUserAnswers[questionId]) {
+    examUserAnswers[questionId].short_answer_text = val;
+  }
+  updateExamProgress();
+}
+
+function updateExamProgress() {
+  const all = Object.values(examUserAnswers);
+  const done = all.filter(a => a.selected_choice_id || (a.short_answer_text && a.short_answer_text.trim())).length;
+  document.getElementById("ke-progress-text").textContent = `${done} / ${all.length} 응답 완료`;
+}
+
+function startExamCountdown() {
+  stopExamTimer();
+  const timerEl = document.getElementById("ke-timer");
+  timerEl.textContent = formatMMSS(examRemainingSeconds);
+  timerEl.style.color = "#fbbf24";
+
+  examTimerInterval = setInterval(() => {
+    examRemainingSeconds -= 1;
+    timerEl.textContent = formatMMSS(examRemainingSeconds);
+    if (examRemainingSeconds <= 30) timerEl.style.color = "#f87171";
+
+    if (examRemainingSeconds <= 0) {
+      stopExamTimer();
+      showMsg("제한 시간이 만료되어 답안이 자동 제출됩니다.", true);
+      submitKoreanExam(true);
+    }
+  }, 1000);
+}
+
+async function submitKoreanExam(isTimeout = false) {
+  if (!isTimeout) {
+    const all = Object.values(examUserAnswers);
+    const unanswered = all.filter(a => !a.selected_choice_id && !(a.short_answer_text && a.short_answer_text.trim())).length;
+    if (unanswered > 0 && !confirm(`아직 작성하지 않은 문항이 ${unanswered}개 있습니다. 제출하시겠습니까?`)) {
+      return;
+    }
+  }
+
+  stopAllExamAudio();
+  stopExamTimer();
+
+  const elapsed_seconds = Math.max(0, examTotalSeconds - examRemainingSeconds);
+  const res = await fetch("/api/v1/modules/korean_exam/submit", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
+      exam_title: currentExamPaper.exam_title,
+      elapsed_seconds,
+      time_limit_seconds: examTotalSeconds,
+      series_id: currentExamPaper.series_id || null,
+      attempt_mode: currentExamPaper.attempt_mode || "NEW",
+      answers: Object.values(examUserAnswers)
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "채점 오류", true);
+
+  lastExamGradeResult = data;
+  document.getElementById("kexam-play-box").classList.add("hidden");
+  document.getElementById("kexam-result-box").classList.remove("hidden");
+
+  const rewardTx = data.reward_transaction;
+  const rewardBannerHtml = rewardTx
+    ? `
+      <div style="background:#dcfce7; border:1px solid #86efac; color:#166534; padding:10px 14px; border-radius:8px; margin-bottom:10px; font-size:13.5px;">
+        🎉 <b>합격 보상 포인트가 지급되었습니다!</b> (무료 포인트 적립 완료 · 현재 보유 합계: <b>${Number(rewardTx.total_point || 0).toLocaleString()} P</b>)
+      </div>
+    `
+    : "";
+
+  const roundLabel = `${data.round_no || 1}회차 (${getAttemptModeLabel(data.attempt_mode)})`;
+  document.getElementById("ke-result-summary").innerHTML = `
+    ${rewardBannerHtml}
+    <div style="font-size:13px; font-weight:700; color:#1e40af;">${data.exam_title} · [${roundLabel}] 채점 결과</div>
+    <div style="font-size:38px; font-weight:900; color:#1d4ed8; margin:6px 0;">${data.score}점 <span style="font-size:16px; color:#475569;">(획득 ${data.earned_points} / 만점 ${data.total_points}점)</span></div>
+    <div style="font-size:14px; color:#334155;">
+      총 <b>${data.total_questions}</b>문항 중
+      <span style="color:#16a34a; font-weight:700;">정답 ${data.correct_count}개</span> /
+      <span style="color:#dc2626; font-weight:700;">오답 ${data.wrong_count}개</span>
+      &nbsp;|&nbsp; 소요 시간: <b>${formatMMSS(data.elapsed_seconds)}</b>
+    </div>
+    <div style="margin-top:8px; font-size:12px; color:${data.is_saved ? "#166534" : "#b45309"};">
+      ${data.is_saved ? `✔ [내 시험 기록]에 ${data.round_no}회차 기록으로 자동 저장되었습니다.` : "※ 비로그인 상태이므로 현재 DB에 저장되지 않았습니다."}
+    </div>
+  `;
+
+  const retryCost = getExamActionCost("RETRY_EXAM");
+  const retryCostTag = retryCost > 0 ? ` · -${retryCost.toLocaleString()}P` : "";
+
+  const actionsEl = document.getElementById("ke-result-actions");
+  if (data.attempt_id) {
+    actionsEl.innerHTML = `
+      ${data.wrong_count > 0 ? `
+        <button type="button" style="flex:1; background:#d97706; padding:11px;" onclick="retryExamFromAttempt('${data.attempt_id}', 'RETRY_WRONG')">
+          틀린 문항만 다시 시험보기 (${data.wrong_count}문항 · ${data.round_no + 1}회차${retryCostTag})
+        </button>` : ""}
+      <button type="button" style="flex:1; background:#7c3aed; padding:11px;" onclick="retryExamFromAttempt('${data.attempt_id}', 'RETRY_ALL')">
+        전체 시험 다시보기 (${data.total_questions}문항 · ${data.round_no + 1}회차${retryCostTag})
+      </button>
+      <button type="button" class="secondary" style="padding:11px 16px;" onclick="resetKexamToSetup()">새 시험 응시하기</button>
+    `;
+  } else {
+    handleGuestResultConversion(data);
+  }
+
+  renderExamResultDetails("ALL");
+}
+
+function renderExamResultDetails(mode) {
+  if (!lastExamGradeResult) return;
+  document.getElementById("ke-res-all").className = mode === "ALL" ? "" : "secondary";
+  document.getElementById("ke-res-wrong").className = mode === "WRONG" ? "" : "secondary";
+
+  const items = mode === "WRONG"
+    ? lastExamGradeResult.detail_results.filter(r => !r.is_correct)
+    : lastExamGradeResult.detail_results;
+
+  const container = document.getElementById("ke-result-list");
+  if (!items.length) {
+    container.innerHTML = `<p style="text-align:center; color:#16a34a; font-weight:700; padding:20px;">틀린 문제가 없습니다!</p>`;
+    return;
+  }
+
+  container.innerHTML = items.map(r => `
+    <div class="word-card" style="background:${r.is_correct ? "#f0fdf4" : "#fef2f2"}; border-color:${r.is_correct ? "#bbf7d0" : "#fecaca"};">
+      <div>
+        <span class="tag" style="background:${r.is_correct ? "#16a34a" : "#dc2626"}; color:#fff;">
+          ${r.display_no}번 · ${r.is_correct ? "정답 (O)" : "오답 (X)"} (${r.earned_points}/${r.max_points}점)
+        </span>
+        <span class="pos-badge">${r.question_type === "MCQ" ? "객관식" : "주관식"} · ${r.level}</span>
+      </div>
+      <div style="font-weight:700; font-size:15px; margin:8px 0;">${r.prompt_text}</div>
+      <div style="font-size:13px; line-height:1.7;">
+        <div><b>제출한 답:</b> <span style="color:${r.is_correct ? "#166534" : "#b91c1c"}; font-weight:700;">${r.user_answer}</span></div>
+        ${!r.is_correct ? `<div><b>정답:</b> <span style="color:#15803d; font-weight:800;">${r.correct_answer}</span></div>` : ""}
+        ${r.explanation ? `<div style="margin-top:6px; padding:8px; background:#fff; border-radius:6px; color:#334155;"><b>해설:</b> ${r.explanation}</div>` : ""}
+      </div>
+    </div>
+  `).join("");
+}
+
+
+################################################################################
+[8/9] FILE NAME : widget.html
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\ui\widget.html
+RELATIVE PATH : ui\widget.html
+EXTENSION : .html
+################################################################################
+
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+    <h2 style="margin:0;">한국어 실력 평가 모의고사</h2>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      <button type="button" id="kexam-tab-take" class="subtab-btn active" onclick="switchKexamTab('take')">시험 응시</button>
+      <button type="button" id="kexam-tab-history" class="subtab-btn" onclick="switchKexamTab('history')">내 시험 기록</button>
+      <button type="button" id="kexam-tab-papers" class="subtab-btn kexam-staff-only hidden" onclick="switchKexamTab('papers')">[출제] 시험지 관리</button>
+      <button type="button" id="kexam-tab-questions" class="subtab-btn kexam-staff-only hidden" onclick="switchKexamTab('questions')">[출제] 문제은행</button>
+      <button type="button" id="kexam-tab-groups" class="subtab-btn kexam-staff-only hidden" onclick="switchKexamTab('groups')">[출제] 그룹 지문</button>
+    </div>
+  </div>
+
+  <!-- 비회원 사전 안내 배너 -->
+  <div id="ke-guest-notice-banner" class="hidden" style="background:#fffbeb; border:1px solid #fcd34d; color:#92400e; padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+    <span>※ 현재 <b>비회원</b> 상태입니다. 시험 응시와 채점은 가능하나 <b>시험 결과가 저장되지 않으며 오답 반복 재시험을 이용할 수 없습니다.</b></span>
+    <button type="button" style="background:#d97706; padding:5px 10px; font-size:12px;" onclick="openAuthModalForExam()">로그인 / 회원가입</button>
+  </div>
+
+  <!-- 공유 URL(?paper_id=...)로 접속 시 표시되는 시험지 안내 랜딩 박스 -->
+  <div id="ke-shared-paper-landing" class="hidden" style="background:#eff6ff; border:2px solid #3b82f6; border-radius:10px; padding:16px; margin-bottom:16px;"></div>
+
+  <!-- =========================================================
+       [탭 1] 시험 응시
+       ========================================================= -->
+  <div id="kexam-sec-take">
+    <!-- 1-1. 시험 선택 / 설정 화면 -->
+    <div id="kexam-setup-box">
+      <div style="display:flex; gap:8px; margin-bottom:14px;">
+        <button type="button" id="ke-mode-btn-paper" onclick="switchExamSetupMode('PAPER')">공식 배포 시험지 목록</button>
+        <button type="button" id="ke-mode-btn-random" class="secondary" onclick="switchExamSetupMode('RANDOM')">조건별 랜덤 출제</button>
+      </div>
+
+      <!-- 공식 배포 시험지 목록 영역 -->
+      <div id="kexam-paper-select-box" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <strong style="font-size:15px; color:#0f172a;">응시 가능한 공식 시험지 목록</strong>
+          <button type="button" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="loadPublishedExamPapersForStudent()">↻ 목록 새로고침</button>
+        </div>
+        <div id="ke-published-papers-list"></div>
+      </div>
+
+      <!-- 조건별 랜덤 출제 설정 폼 -->
+      <form id="kexam-random-setup-box" class="hidden" onsubmit="startKoreanExam(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px;">
+        <h4 style="margin:0 0 12px 0;">조건별 랜덤 모의고사 생성</h4>
+        <div class="row" style="margin-bottom:10px;">
+          <div style="flex:2;"><label>시험 제목</label><input type="text" id="ke-title" value="한국어 실력 평가 모의고사" required /></div>
+          <div>
+            <label>난이도</label>
+            <select id="ke-level">
+              <option value="">전체</option>
+              <option value="초급">초급</option>
+              <option value="중급">중급</option>
+              <option value="고급">고급</option>
+            </select>
+          </div>
+          <div>
+            <label>영역</label>
+            <select id="ke-category">
+              <option value="">전체</option>
+              <option value="듣기">듣기</option>
+              <option value="읽기">읽기</option>
+              <option value="쓰기">쓰기</option>
+              <option value="어휘·문법">어휘·문법</option>
+            </select>
+          </div>
+        </div>
+        <div class="row" style="margin-bottom:12px;">
+          <div>
+            <label>문항 유형</label>
+            <select id="ke-qtype">
+              <option value="">전체 (객관식+주관식)</option>
+              <option value="MCQ">객관식만</option>
+              <option value="SHORT">주관식만</option>
+            </select>
+          </div>
+          <div><label>최대 문항 수</label><input type="number" id="ke-max-q" value="10" min="1" max="100" required /></div>
+          <div><label>제한 시간 (분)</label><input type="number" id="ke-mins" value="10" min="1" max="120" required /></div>
+          <div><label>태그 필터 (선택)</label><input type="text" id="ke-tag" placeholder="예: TOPIK1" /></div>
+        </div>
+        <button type="submit" style="width:100%; background:#2563eb; padding:11px;">랜덤 모의고사 시작하기</button>
+      </form>
+    </div>
+
+    <!-- 1-2. 실제 시험 응시 화면 -->
+    <div id="kexam-play-box" class="hidden">
+      <div style="position:sticky; top:0; z-index:20; background:#1e293b; color:#fff; padding:12px 16px; border-radius:8px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <span id="ke-round-badge" class="tag" style="background:#2563eb; color:#fff;">1회차 · 본시험</span>
+          <strong id="ke-play-title" style="font-size:16px; margin-left:6px;"></strong>
+          <div style="font-size:12px; color:#cbd5e1; margin-top:4px;">
+            진행률: <b id="ke-progress-text">0 / 0 응답 완료</b>
+            &nbsp;|&nbsp;
+            <label style="display:inline-flex; align-items:center; gap:4px; color:#cbd5e1; cursor:pointer;">
+              <input type="checkbox" id="ke-auto-play" checked style="width:auto;" /> 첫 문항 자동 듣기
+            </label>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div style="text-align:right;">
+            <div style="font-size:11px; color:#94a3b8;">남은 시간</div>
+            <div id="ke-timer" style="font-size:22px; font-weight:900; color:#fbbf24;">10:00</div>
+          </div>
+          <button type="button" style="background:#16a34a; padding:10px 16px;" onclick="submitKoreanExam(false)">답안 제출 및 채점</button>
+          <button type="button" class="secondary" style="padding:10px 12px;" onclick="resetKexamToSetup()">나가기</button>
+        </div>
+      </div>
+
+      <div id="ke-sections-container"></div>
+    </div>
+
+    <!-- 1-3. 채점 결과 화면 -->
+    <div id="kexam-result-box" class="hidden">
+      <div id="ke-result-summary" style="background:#eff6ff; border:2px solid #93c5fd; border-radius:10px; padding:18px; text-align:center; margin-bottom:14px;"></div>
+      <div id="ke-result-actions" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;"></div>
+
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <button type="button" id="ke-res-all" onclick="renderExamResultDetails('ALL')">전체 문항 해설</button>
+        <button type="button" id="ke-res-wrong" class="secondary" onclick="renderExamResultDetails('WRONG')">틀린 문항만 보기</button>
+      </div>
+      <div id="ke-result-list"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       [탭 2] 내 시험 기록
+       ========================================================= -->
+  <div id="kexam-sec-history" class="hidden">
+    <h3 style="margin-top:0;">내 시험 응시 기록 및 오답 반복 재시험</h3>
+    <div id="ke-history-list"></div>
+    <div id="ke-history-detail" class="hidden" style="margin-top:16px; padding-top:16px; border-top:2px solid #cbd5e1;"></div>
+  </div>
+
+  <!-- =========================================================
+       [탭 3] [출제] 시험지 관리 (선생님/관리자)
+       ========================================================= -->
+  <div id="kexam-sec-papers" class="hidden">
+    <h3 style="margin-top:0;">공식 시험지 제작 및 배포 관리</h3>
+
+    <form onsubmit="saveExamPaper(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin-bottom:18px;">
+      <h4 id="ke-paper-form-title" style="margin:0 0 10px 0;">새 공식 시험지 만들기</h4>
+      <div class="row" style="margin-bottom:8px;">
+        <div style="flex:2;"><label>시험지 제목</label><input type="text" id="kp-title" placeholder="예: 제1회 한국어 초급 모의고사" required /></div>
+        <div>
+          <label>난이도</label>
+          <select id="kp-level">
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+            <option value="혼합" selected>혼합</option>
+          </select>
+        </div>
+        <div>
+          <label>영역</label>
+          <select id="kp-category">
+            <option value="종합" selected>종합</option>
+            <option value="듣기">듣기</option>
+            <option value="읽기">읽기</option>
+            <option value="쓰기">쓰기</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <div style="flex:2;"><label>시험지 설명 (선택)</label><input type="text" id="kp-desc" placeholder="학생들에게 안내할 설명..." /></div>
+        <div><label>제한 시간 (분)</label><input type="number" id="kp-mins" value="10" min="1" max="120" required /></div>
+        <div>
+          <label>공개 여부</label>
+          <select id="kp-published">
+            <option value="true" selected>즉시 배포 (공개)</option>
+            <option value="false">비공개 (임시저장)</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
+        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px;">
+          <div style="font-weight:700; font-size:13px; margin-bottom:6px;">① 문제은행에서 문항 선택</div>
+          <div style="display:flex; gap:6px; margin-bottom:8px;">
+            <input type="text" id="kp-picker-q" placeholder="문항 검색..." oninput="loadPaperPickerQuestions(1)" />
+            <select id="kp-picker-level" style="width:90px;" onchange="loadPaperPickerQuestions(1)">
+              <option value="">난이도</option>
+              <option value="초급">초급</option>
+              <option value="중급">중급</option>
+              <option value="고급">고급</option>
+            </select>
+          </div>
+          <div id="kp-picker-list" style="max-height:260px; overflow-y:auto;"></div>
+          <div id="kp-picker-pagination" style="margin-top:6px;"></div>
+        </div>
+
+        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span style="font-weight:700; font-size:13px;">② 시험지 구성 문항 및 배점</span>
+            <span id="kp-selected-summary" style="font-size:12px; color:#1d4ed8; font-weight:700;">총 0문항 · 0점</span>
+          </div>
+          <div id="kp-selected-list" style="max-height:290px; overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <button type="submit" id="kp-submit-btn" style="background:#2563eb;">시험지 저장 및 배포</button>
+        <button type="button" id="kp-cancel-btn" class="secondary hidden" onclick="cancelEditExamPaper()">수정 취소</button>
+      </div>
+    </form>
+
+    <h4>등록된 시험지 목록 (링크·QR 배포 / 수정 / 삭제)</h4>
+    <div id="ke-managed-papers-list"></div>
+  </div>
+
+  <!-- =========================================================
+       [탭 4] [출제] 문제은행 (선생님/관리자)
+       ========================================================= -->
+  <div id="kexam-sec-questions" class="hidden">
+    <h3 style="margin-top:0;">문제은행 문항 등록 및 관리</h3>
+
+    <form onsubmit="saveExamQuestion(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin-bottom:18px;">
+      <h4 id="ke-q-form-title" style="margin:0 0 10px 0;">새 시험 문항 등록</h4>
+      <div class="row" style="margin-bottom:8px;">
+        <div style="flex:2;">
+          <label>소속 지문 그룹 (선택)</label>
+          <select id="kq-group-id"><option value="">단독 문항 (그룹 없음)</option></select>
+        </div>
+        <div><label>그룹 내 순서</label><input type="number" id="kq-group-order" value="1" min="1" /></div>
+        <div>
+          <label>문항 유형</label>
+          <select id="kq-type" onchange="toggleQuestionTypeFields()">
+            <option value="MCQ">객관식 (MCQ)</option>
+            <option value="SHORT">주관식 (SHORT)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row" style="margin-bottom:8px;">
+        <div>
+          <label>난이도</label>
+          <select id="kq-level">
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+          </select>
+        </div>
+        <div>
+          <label>영역</label>
+          <select id="kq-category">
+            <option value="읽기">읽기</option>
+            <option value="듣기">듣기</option>
+            <option value="쓰기">쓰기</option>
+            <option value="어휘·문법">어휘·문법</option>
+          </select>
+        </div>
+        <div><label>기본 배점</label><input type="number" id="kq-points" value="10" min="1" required /></div>
+        <div><label>태그 (쉼표 구분)</label><input type="text" id="kq-tags" placeholder="예: TOPIK1, 인사" /></div>
+      </div>
+
+      <div style="margin-bottom:8px;">
+        <label>발문 (질문 내용)</label>
+        <input type="text" id="kq-prompt" placeholder="예: 다음을 듣고 알맞은 대답을 고르십시오." required />
+      </div>
+
+      <div style="margin-bottom:8px;">
+        <label>개별 지문 텍스트 (선택)</label>
+        <textarea id="kq-passage" rows="3" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px;" placeholder="문항에 포함될 지문이 있으면 입력..."></textarea>
+      </div>
+
+      <div class="row" style="margin-bottom:10px;">
+        <div><label>이미지 URL (선택)</label><input type="text" id="kq-image" placeholder="https://..." /></div>
+        <div><label>오디오 파일 URL (선택)</label><input type="text" id="kq-audio" placeholder="https://..." /></div>
+        <div><label>TTS 읽어주기 텍스트 (선택)</label><input type="text" id="kq-tts" placeholder="한국어 음성 합성 텍스트" /></div>
+      </div>
+
+      <!-- 객관식 보기 영역 -->
+      <div id="kq-mcq-area" style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px; margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <strong style="font-size:13px;">객관식 보기 설정 (정답 라디오 버튼 선택)</strong>
+          <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px;">
+            <input type="checkbox" id="kq-shuffle" checked style="width:auto;" /> 응시 시 보기 순서 섞기
+          </label>
+        </div>
+        <div id="kq-choices-list"></div>
+      </div>
+
+      <!-- 주관식 정답 영역 -->
+      <div id="kq-short-area" class="hidden" style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px; margin-bottom:10px;">
+        <label>주관식 인정 정답 (복수 정답 시 쉼표로 구분)</label>
+        <input type="text" id="kq-short-answers" placeholder="예: 안녕하세요, 안녕하십니까" />
+      </div>
+
+      <div style="margin-bottom:10px;">
+        <label>정답 해설 (선택)</label>
+        <input type="text" id="kq-explanation" placeholder="채점 후 학생에게 보여줄 해설..." />
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <button type="submit" id="kq-submit-btn">문항 저장하기</button>
+        <button type="button" id="kq-cancel-btn" class="secondary hidden" onclick="cancelEditExamQuestion()">수정 취소</button>
+      </div>
+    </form>
+
+    <div class="filter-bar">
+      <input type="text" id="kq-search-q" placeholder="발문 또는 지문 검색..." oninput="loadBankQuestionsList(1)" />
+      <select id="kq-filter-level" onchange="loadBankQuestionsList(1)">
+        <option value="">전체 난이도</option>
+        <option value="초급">초급</option>
+        <option value="중급">중급</option>
+        <option value="고급">고급</option>
+      </select>
+      <select id="kq-filter-category" onchange="loadBankQuestionsList(1)">
+        <option value="">전체 영역</option>
+        <option value="듣기">듣기</option>
+        <option value="읽기">읽기</option>
+        <option value="쓰기">쓰기</option>
+        <option value="어휘·문법">어휘·문법</option>
+      </select>
+    </div>
+    <div id="ke-bank-list"></div>
+    <div id="ke-bank-pagination" style="margin-top:10px;"></div>
+  </div>
+
+  <!-- =========================================================
+       [탭 5] [출제] 그룹 지문 관리 (선생님/관리자)
+       ========================================================= -->
+  <div id="kexam-sec-groups" class="hidden">
+    <h3 style="margin-top:0;">공통 지문·듣기 그룹 관리 (세트 문항)</h3>
+
+    <form onsubmit="saveExamGroup(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin-bottom:18px;">
+      <h4 id="ke-grp-form-title" style="margin:0 0 10px 0;">새 공통 지문 그룹 등록</h4>
+      <div class="row" style="margin-bottom:8px;">
+        <div style="flex:2;"><label>관리용 그룹 제목</label><input type="text" id="kg-title" placeholder="예: [초급 듣기] 1~2번 대화 지문" required /></div>
+        <div>
+          <label>난이도</label>
+          <select id="kg-level">
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+          </select>
+        </div>
+        <div>
+          <label>영역</label>
+          <select id="kg-category">
+            <option value="듣기">듣기</option>
+            <option value="읽기">읽기</option>
+            <option value="쓰기">쓰기</option>
+          </select>
+        </div>
+        <div><label>랜덤 추출 수 (0=전체)</label><input type="number" id="kg-sample" value="0" min="0" /></div>
+      </div>
+
+      <div style="margin-bottom:8px;">
+        <label>공통 지시문</label>
+        <input type="text" id="kg-instruction" placeholder="예: 다음 대화를 듣고 물음에 답하십시오." required />
+      </div>
+
+      <div style="margin-bottom:8px;">
+        <label>공통 지문 내용 (선택)</label>
+        <textarea id="kg-passage" rows="3" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px;"></textarea>
+      </div>
+
+      <div class="row" style="margin-bottom:10px;">
+        <div><label>공통 이미지 URL (선택)</label><input type="text" id="kg-image" /></div>
+        <div><label>공통 오디오 URL (선택)</label><input type="text" id="kg-audio" /></div>
+        <div><label>공통 TTS 텍스트 (선택)</label><input type="text" id="kg-tts" /></div>
+        <div><label>태그 (쉼표 구분)</label><input type="text" id="kg-tags" /></div>
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <button type="submit" id="kg-submit-btn">그룹 저장하기</button>
+        <button type="button" id="kg-cancel-btn" class="secondary hidden" onclick="cancelEditExamGroup()">수정 취소</button>
+      </div>
+    </form>
+
+    <div id="ke-groups-list"></div>
+  </div>
+</div>
+
+<!-- =========================================================
+     시험지 배포 링크 & QR코드 모달
+     ========================================================= -->
+<div id="ke-share-modal" class="hidden" style="position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px;" onclick="if(event.target===this) closeExamShareModal()">
+  <div class="card" style="max-width:420px; width:100%; text-align:center; position:relative; margin:0;">
+    <button type="button" class="secondary" style="position:absolute; top:12px; right:12px; padding:4px 10px;" onclick="closeExamShareModal()">✕</button>
+    <h3 id="ke-share-modal-title" style="margin-top:4px; font-size:16px; color:#0f172a;">시험지 배포 링크 & QR코드</h3>
+    <p style="font-size:12.5px; color:#64748b; margin-bottom:12px;">학생들에게 아래 QR코드를 보여주거나 응시 링크를 공유하세요.</p>
+
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px; margin-bottom:12px;">
+      <img id="ke-share-qr-img" src="" alt="시험 응시 QR코드" style="width:210px; height:210px; border-radius:6px; border:1px solid #cbd5e1; background:#fff;" />
+      <div style="margin-top:8px;">
+        <a id="ke-share-qr-download" href="" download="exam_qr.png" target="_blank" style="font-size:12px; color:#2563eb; font-weight:700; text-decoration:none;">
+          ⬇ QR코드 이미지 새 창으로 열기 / 저장
+        </a>
+      </div>
+    </div>
+
+    <div style="display:flex; gap:6px; margin-bottom:12px;">
+      <input type="text" id="ke-share-url-input" readonly style="font-size:12px; background:#f1f5f9;" />
+      <button type="button" style="white-space:nowrap; background:#2563eb;" onclick="copyExamShareUrl()">링크 복사</button>
+    </div>
+
+    <button type="button" class="secondary" style="width:100%;" onclick="closeExamShareModal()">닫기</button>
+  </div>
+</div>
+
+
+################################################################################
+[9/9] FILE NAME : widget.js
+FILE PATH : C:\dev\langhub\app\modules\korean_exam\ui\widget.js
+RELATIVE PATH : ui\widget.js
+EXTENSION : .js
+################################################################################
+
+/* =========================================================
+   korean_exam/ui/widget.js — 공통 상태, 권한 판별, 오디오/TTS 및 모듈 로더
+   ========================================================= */
+
+var kexamGroups = [];
+var kexamBankQuestions = [];
+var editingGroupId = null;
+var editingQuestionId = null;
+var currentBankPage = 1;
+
+var editingPaperId = null;
+var paperPickerQuestions = [];
+var paperPickerPage = 1;
+var paperSelectedItems = [];
+var managedPapersCache = [];
+
+var currentExamPaper = null;
+var examUserAnswers = {};
+var examTimerInterval = null;
+var examTotalSeconds = 600;
+var examRemainingSeconds = 600;
+var lastExamGradeResult = null;
+
+var currentAudioPlayer = null;
+var audioQueueCancelled = false;
+
+var GUEST_PENDING_RESULT_KEY = "kexam_guest_pending_result";
+var kexamSubScriptsLoaded = false;
+
+function isExamStaffUser() {
+  if (!currentUser) return false;
+  const userGrade = String(currentUser.grade || currentUser.role || "").trim().toUpperCase();
+  return userGrade === "ADMIN" || userGrade === "TEACHER";
+}
+
+async function ensureKoreanExamSubScripts() {
+  if (kexamSubScriptsLoaded) return;
+  const subFiles = ["exam_take.js", "exam_history.js", "exam_admin.js"];
+  const v = Date.now();
+
+  for (const file of subFiles) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = `/static/modules/korean_exam/${file}?v=${v}`;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(`${file} 로드 실패`));
+      document.body.appendChild(script);
+    });
+  }
+  kexamSubScriptsLoaded = true;
+}
+
+async function initKoreanExamModule() {
+  stopAllExamAudio();
+
+  // 1. 분할된 하위 스크립트(exam_take.js, exam_history.js, exam_admin.js)를 먼저 로드
+  try {
+    await ensureKoreanExamSubScripts();
+  } catch (err) {
+    showMsg(`시험 모듈 스크립트 로드 오류: ${err.message}`, true);
+    return;
+  }
+
+  // 2. 하위 스크립트 로드 완료 후 타이머 초기화 호출
+  if (typeof stopExamTimer === "function") {
+    stopExamTimer();
+  }
+
+  // 3. 전역 currentUser가 아직 비어 있고 토큰이 있다면 직접 내 정보 조회
+  const token = localStorage.getItem("access_token");
+  if (!currentUser && token) {
+    try {
+      const meRes = await fetch("/api/v1/auth/me", { headers: getAuthHeaders(false) });
+      if (meRes.ok) {
+        currentUser = await meRes.json();
+      }
+    } catch (e) {
+      console.error("사용자 권한 확인 실패:", e);
+    }
+  }
+
+  const isStaff = isExamStaffUser();
+  document.querySelectorAll(".kexam-staff-only").forEach(el => {
+    el.classList.toggle("hidden", !isStaff);
+  });
+
+  const guestBanner = document.getElementById("ke-guest-notice-banner");
+  if (guestBanner) {
+    guestBanner.classList.toggle("hidden", Boolean(currentUser));
+  }
+
+  if (currentUser && sessionStorage.getItem(GUEST_PENDING_RESULT_KEY) && typeof claimPendingGuestResult === "function") {
+    await claimPendingGuestResult();
+  }
+
+  if (typeof renderChoicesEditor === "function") {
+    renderChoicesEditor();
+  }
+  switchKexamTab("take");
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const sharedPaperId = urlParams.get("paper_id");
+  if (sharedPaperId && typeof loadSharedPaperLanding === "function") {
+    await loadSharedPaperLanding(sharedPaperId);
+  }
+}
+
+function switchKexamTab(tabName) {
+  if (typeof clearMsg === "function") clearMsg();
+  stopAllExamAudio();
+  ["take", "history", "papers", "questions", "groups"].forEach(t => {
+    const sec = document.getElementById(`kexam-sec-${t}`);
+    const btn = document.getElementById(`kexam-tab-${t}`);
+    if (sec) sec.classList.toggle("hidden", t !== tabName);
+    if (btn) btn.classList.toggle("active", t === tabName);
+  });
+
+  if (tabName === "take" && typeof loadPublishedExamPapersForStudent === "function") {
+    loadPublishedExamPapersForStudent();
+  }
+  if (tabName === "history" && typeof loadMyExamHistory === "function") {
+    loadMyExamHistory();
+  }
+  if (tabName === "papers" && typeof loadPaperPickerQuestions === "function") {
+    loadPaperPickerQuestions(1);
+    renderPaperSelectedItems();
+    loadManagedExamPapers();
+  }
+  if (tabName === "questions" && typeof loadBankQuestionsList === "function") {
+    loadExamGroupsForSelect();
+    loadBankQuestionsList(1);
+  }
+  if (tabName === "groups" && typeof loadExamGroupsList === "function") {
+    loadExamGroupsList();
+  }
+}
+
+function getAttemptModeLabel(mode) {
+  if (mode === "RETRY_WRONG") return "틀린 문항 다시보기";
+  if (mode === "RETRY_ALL") return "전체 다시보기";
+  return "본시험";
+}
+
+function formatMMSS(sec) {
+  const m = Math.floor(Math.max(0, sec) / 60);
+  const s = Math.max(0, sec) % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+/* =========================================================
+   오디오 파일 + TTS 읽어주기 순차 재생 엔진
+   ========================================================= */
+
+function stopAllExamAudio() {
+  audioQueueCancelled = true;
+  if (currentAudioPlayer) {
+    currentAudioPlayer.pause();
+    currentAudioPlayer.currentTime = 0;
+    currentAudioPlayer = null;
+  }
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+function playSingleMediaOrTTS(audioUrl, ttsText) {
+  return new Promise((resolve) => {
+    if (audioQueueCancelled) return resolve();
+
+    if (audioUrl && audioUrl.trim()) {
+      const audio = new Audio(audioUrl.trim());
+      currentAudioPlayer = audio;
+      audio.onended = () => {
+        currentAudioPlayer = null;
+        setTimeout(resolve, 450);
+      };
+      audio.onerror = () => {
+        currentAudioPlayer = null;
+        resolve();
+      };
+      audio.play().catch(() => resolve());
+    } else if (ttsText && ttsText.trim() && "speechSynthesis" in window) {
+      const utter = new SpeechSynthesisUtterance(ttsText.trim());
+      utter.lang = "ko-KR";
+      utter.rate = 0.95;
+      utter.onend = () => setTimeout(resolve, 450);
+      utter.onerror = () => resolve();
+      window.speechSynthesis.speak(utter);
+    } else {
+      resolve();
+    }
+  });
+}
+
+async function playQuestionSequence(sectionIdx, qIdx) {
+  stopAllExamAudio();
+  audioQueueCancelled = false;
+
+  if (!currentExamPaper) return;
+  const section = currentExamPaper.sections[sectionIdx];
+  if (!section) return;
+  const q = section.questions[qIdx];
+  if (!q) return;
+
+  const queue = [];
+  if (section.group_info && (section.group_info.audio_url || section.group_info.tts_text)) {
+    queue.push({ audio: section.group_info.audio_url, tts: section.group_info.tts_text });
+  }
+  if (q.audio_url || q.tts_text) {
+    queue.push({ audio: q.audio_url, tts: q.tts_text });
+  }
+  (q.choices || []).forEach((ch, idx) => {
+    if (ch.audio_url || ch.tts_text) {
+      const prefixTts = ch.tts_text ? `${idx + 1}번. ${ch.tts_text}` : "";
+      queue.push({ audio: ch.audio_url, tts: prefixTts });
+    }
+  });
+
+  for (const item of queue) {
+    if (audioQueueCancelled) break;
+    await playSingleMediaOrTTS(item.audio, item.tts);
+  }
+}
+

@@ -7,7 +7,8 @@
     <div style="display:flex; gap:6px; flex-wrap:wrap;">
       <button type="button" id="kexam-tab-take" class="menu-btn primary-nav" onclick="switchKexamTab('take')">시험 응시</button>
       <button type="button" id="kexam-tab-history" class="menu-btn" onclick="switchKexamTab('history')">내 시험 기록</button>
-      <button type="button" id="kexam-tab-papers" class="menu-btn kexam-staff-only hidden" onclick="switchKexamTab('papers')">시험지 제작</button>
+      <button type="button" id="kexam-tab-papers" class="menu-btn kexam-staff-only hidden" onclick="switchKexamTab('papers')">시험지 목록</button>
+      <button type="button" id="kexam-tab-paper-editor" class="menu-btn kexam-staff-only hidden" onclick="openNewExamPaperEditor()">시험지 제작</button>
       <button type="button" id="kexam-tab-questions" class="menu-btn kexam-staff-only hidden" onclick="switchKexamTab('questions')">문제은행 관리</button>
       <button type="button" id="kexam-tab-groups" class="menu-btn kexam-staff-only hidden" onclick="switchKexamTab('groups')">지문 그룹 관리</button>
     </div>
@@ -145,11 +146,32 @@
   </div>
 
   <!-- =========================================================
-       메뉴 3: 공식 시험지 제작 (kexam-sec-papers)
+       메뉴 3: 공식 시험지 목록 (kexam-sec-papers)
        ========================================================= -->
   <div id="kexam-sec-papers" class="kexam-staff-only hidden">
-    <form onsubmit="saveExamPaper(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin-bottom:18px;">
-      <h4 id="ke-paper-form-title" style="margin:0 0 10px 0;">새 공식 시험지 만들기</h4>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
+      <div>
+        <h4 style="margin:0; font-size:16px; color:#0f172a;">📋 등록된 공식 시험지 목록</h4>
+        <p style="margin:3px 0 0 0; font-size:12.5px; color:#64748b;">배포 링크·QR 코드를 공유하거나 [수정]을 눌러 시험지 구성과 배점을 편집하세요.</p>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="secondary" style="padding:7px 12px; font-size:12.5px;" onclick="loadManagedExamPapers()">↻ 새로고침</button>
+        <button type="button" style="background:#2563eb; padding:7px 14px; font-size:13px;" onclick="openNewExamPaperEditor()">+ 새 시험지 만들기</button>
+      </div>
+    </div>
+    <div id="ke-managed-papers-list"></div>
+  </div>
+
+  <!-- =========================================================
+       메뉴 4: 공식 시험지 제작 · 수정 (kexam-sec-paper-editor)
+       ========================================================= -->
+  <div id="kexam-sec-paper-editor" class="kexam-staff-only hidden">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+      <h4 id="ke-paper-form-title" style="margin:0; font-size:17px; color:#0f172a;">✏️ 새 공식 시험지 만들기</h4>
+      <button type="button" class="secondary" style="padding:6px 12px; font-size:12.5px;" onclick="switchKexamTab('papers')">← 시험지 목록으로</button>
+    </div>
+
+    <form onsubmit="saveExamPaper(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px;">
       <div class="row" style="margin-bottom:8px;">
         <div style="flex:2;"><label>시험지 제목</label><input type="text" id="kp-title" placeholder="예: 제1회 한국어 초급 모의고사" required /></div>
         <div>
@@ -171,7 +193,7 @@
           </select>
         </div>
       </div>
-      <div class="row" style="margin-bottom:10px;">
+      <div class="row" style="margin-bottom:12px;">
         <div style="flex:2;"><label>시험지 설명 (선택)</label><input type="text" id="kp-desc" placeholder="학생들에게 안내할 설명..." /></div>
         <div><label>제한 시간 (분)</label><input type="number" id="kp-mins" value="10" min="1" max="120" required /></div>
         <div>
@@ -183,43 +205,46 @@
         </div>
       </div>
 
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
-        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px;">
-          <div style="font-weight:700; font-size:13px; margin-bottom:6px;">① 문제은행에서 문항 선택</div>
+      <!-- 좌측(문제은행 상세) / 우측(선택 문항 컴팩트 아코디언 + 순서 변경) -->
+      <div style="display:grid; grid-template-columns:1.35fr 1fr; gap:12px; margin-bottom:14px;">
+        <!-- 좌측: 문제은행 문항 선택 -->
+        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
+          <div style="font-weight:700; font-size:13.5px; color:#0f172a; margin-bottom:8px;">① 문제은행에서 문항 선택</div>
           <div style="display:flex; gap:6px; margin-bottom:8px;">
-            <input type="text" id="kp-picker-q" placeholder="문항 검색..." oninput="loadPaperPickerQuestions(1)" />
-            <select id="kp-picker-level" style="width:90px;" onchange="loadPaperPickerQuestions(1)">
-              <option value="">난이도</option>
+            <input type="text" id="kp-picker-q" placeholder="발문·지문 검색..." oninput="loadPaperPickerQuestions(1)" />
+            <select id="kp-picker-level" style="width:95px;" onchange="loadPaperPickerQuestions(1)">
+              <option value="">전체 난이도</option>
               <option value="초급">초급</option>
               <option value="중급">중급</option>
               <option value="고급">고급</option>
             </select>
           </div>
-          <div id="kp-picker-list" style="max-height:260px; overflow-y:auto;"></div>
-          <div id="kp-picker-pagination" style="margin-top:6px;"></div>
+          <div id="kp-picker-list" style="max-height:460px; overflow-y:auto;"></div>
+          <div id="kp-picker-pagination" style="margin-top:8px;"></div>
         </div>
 
-        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span style="font-weight:700; font-size:13px;">② 시험지 구성 문항 및 배점</span>
-            <span id="kp-selected-summary" style="font-size:12px; color:#1d4ed8; font-weight:700;">총 0문항 · 0점</span>
+        <!-- 우측: 시험지 구성 문항 (제목 중심 아코디언 + 드래그/버튼 순서 이동 + 호버 미리보기) -->
+        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px; display:flex; flex-direction:column;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <span style="font-weight:700; font-size:13.5px; color:#0f172a;">② 시험지 구성 문항 및 배점</span>
+            <span id="kp-selected-summary" style="font-size:12px; color:#1d4ed8; font-weight:700; background:#eff6ff; padding:2px 8px; border-radius:999px;">총 0문항 · 0점</span>
           </div>
-          <div id="kp-selected-list" style="max-height:290px; overflow-y:auto;"></div>
+          <div style="font-size:11.5px; color:#64748b; margin-bottom:8px;">
+            💡 제목에 마우스를 올리면 미리보기, 클릭하면 상세 내용이 펼쳐집니다. (☰ 드래그 또는 ▲▼ 순서 변경)
+          </div>
+          <div id="kp-selected-list" style="max-height:460px; overflow-y:auto; flex:1;"></div>
         </div>
       </div>
 
-      <div style="display:flex; gap:8px;">
-        <button type="submit" id="kp-submit-btn" style="background:#2563eb;">시험지 저장 및 배포</button>
-        <button type="button" id="kp-cancel-btn" class="secondary hidden" onclick="cancelEditExamPaper()">수정 취소</button>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button type="submit" id="kp-submit-btn" style="background:#2563eb; padding:10px 18px; font-weight:700;">시험지 저장 및 배포</button>
+        <button type="button" id="kp-cancel-btn" class="secondary hidden" style="padding:10px 14px;" onclick="cancelEditExamPaper()">수정 취소</button>
       </div>
     </form>
-
-    <h4>등록된 시험지 목록 (링크·QR 배포 / 수정 / 삭제)</h4>
-    <div id="ke-managed-papers-list"></div>
   </div>
 
   <!-- =========================================================
-       메뉴 4: 문제은행 관리 (kexam-sec-questions)
+       메뉴 5: 문제은행 관리 (kexam-sec-questions)
        ========================================================= -->
   <div id="kexam-sec-questions" class="kexam-staff-only hidden">
     <form onsubmit="saveExamQuestion(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin-bottom:18px;">
@@ -326,7 +351,7 @@
   </div>
 
   <!-- =========================================================
-       메뉴 5: 공통 지문 그룹 관리 (kexam-sec-groups)
+       메뉴 6: 공통 지문 그룹 관리 (kexam-sec-groups)
        ========================================================= -->
   <div id="kexam-sec-groups" class="kexam-staff-only hidden">
     <form onsubmit="saveExamGroup(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin-bottom:18px;">
@@ -378,6 +403,9 @@
     <div id="ke-groups-list"></div>
   </div>
 </div>
+
+<!-- 선택 문항 호버 미리보기 플로팅 팝오버 -->
+<div id="kp-hover-preview-popover" class="hidden" style="position:fixed; z-index:9998; max-width:380px; width:max-content; background:#ffffff; border:2px solid #3b82f6; border-radius:10px; padding:12px 14px; box-shadow:0 12px 28px rgba(15,23,42,0.18); pointer-events:none;"></div>
 
 <!-- 시험지 링크 · QR 공유 모달 -->
 <div id="ke-share-modal" class="hidden" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:9999; align-items:center; justify-content:center; padding:16px;">
