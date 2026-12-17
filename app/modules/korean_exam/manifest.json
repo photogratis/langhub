@@ -8,7 +8,36 @@
   "ui": {
     "asset_module": "korean_exam",
     "html": "widget.html",
-    "js": "widget.js",
+    "js": [
+      "js/tab_take.js",
+      "js/tab_history.js",
+      "js/admin_groups.js",
+      "js/admin_questions.js",
+      "js/admin_papers.js",
+      "widget.js"
+    ],
     "init_fn": "initKoreanExamModule"
-  }
+  },
+  "point_actions": [
+    {
+      "action_key": "PAPER_START",
+      "label": "공식 시험지 응시 시작",
+      "description": "선생님/관리자가 출제한 공식 시험지를 시작할 때 1회 차감됩니다."
+    },
+    {
+      "action_key": "RANDOM_START",
+      "label": "조건별 랜덤 모의고사 시작",
+      "description": "난이도·영역별 랜덤 모의고사를 생성하여 시작할 때 1회 차감됩니다."
+    },
+    {
+      "action_key": "RETRY_EXAM",
+      "label": "오답·전체 다시보기(재시험) 시작",
+      "description": "이전 응시 기록에서 틀린 문제 또는 전체 문제를 다시 풀 때 차감됩니다."
+    },
+    {
+      "action_key": "EXAM_PASS",
+      "label": "신규 본시험 합격 보상 (60점 이상)",
+      "description": "신규 본시험(NEW)을 60점 이상으로 합격 제출 시 완료 보상 무료 포인트(FREE)를 지급합니다."
+    }
+  ]
 }

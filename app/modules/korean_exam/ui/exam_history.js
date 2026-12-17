@@ -17,6 +17,10 @@ async function loadMyExamHistory() {
     return;
   }
 
+  if (typeof fetchExamPointPolicies === "function" && !examPointPolicyCache) {
+    await fetchExamPointPolicies();
+  }
+
   const res = await fetch("/api/v1/modules/korean_exam/my-attempts", { headers: getAuthHeaders(false) });
   if (!res.ok) {
     container.innerHTML = `<p style="color:#b91c1c;">시험 기록을 불러오지 못했습니다.</p>`;
@@ -29,6 +33,9 @@ async function loadMyExamHistory() {
   }
 
   window._cachedExamAttempts = attempts;
+
+  const retryCost = typeof getExamActionCost === "function" ? getExamActionCost("RETRY_EXAM") : 0;
+  const retryCostTag = retryCost > 0 ? ` (-${retryCost.toLocaleString()}P)` : "";
 
   const seriesMap = new Map();
   attempts.forEach(att => {
@@ -63,10 +70,10 @@ async function loadMyExamHistory() {
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             ${latestRound.wrong_count > 0 ? `
               <button type="button" style="background:#d97706; padding:5px 10px; font-size:12px;" onclick="retryExamFromAttempt('${latestRound.id}', 'RETRY_WRONG')">
-                최근 오답 다시보기 (${latestRound.wrong_count}문항)
+                최근 오답 다시보기 (${latestRound.wrong_count}문항${retryCostTag})
               </button>` : ""}
             <button type="button" style="background:#7c3aed; padding:5px 10px; font-size:12px;" onclick="retryExamFromAttempt('${firstRound.id}', 'RETRY_ALL')">
-              전체 시험 다시보기
+              전체 시험 다시보기${retryCostTag}
             </button>
             <button type="button" class="danger" style="padding:5px 10px; font-size:12px;" onclick="deleteExamSeriesRecord('${series.series_id}')">
               시리즈 전체 삭제
@@ -105,8 +112,8 @@ async function loadMyExamHistory() {
                     <div style="display:flex; gap:4px; flex-wrap:wrap;">
                       <button type="button" style="padding:4px 8px; font-size:11px;" onclick="viewAttemptDetailById('${r.id}')">정오답</button>
                       ${r.wrong_count > 0 ? `
-                        <button type="button" style="padding:4px 8px; font-size:11px; background:#d97706;" onclick="retryExamFromAttempt('${r.id}', 'RETRY_WRONG')">오답 재시험</button>` : ""}
-                      <button type="button" style="padding:4px 8px; font-size:11px; background:#7c3aed;" onclick="retryExamFromAttempt('${r.id}', 'RETRY_ALL')">전체 재시험</button>
+                        <button type="button" style="padding:4px 8px; font-size:11px; background:#d97706;" onclick="retryExamFromAttempt('${r.id}', 'RETRY_WRONG')">오답 재시험${retryCostTag}</button>` : ""}
+                      <button type="button" style="padding:4px 8px; font-size:11px; background:#7c3aed;" onclick="retryExamFromAttempt('${r.id}', 'RETRY_ALL')">전체 재시험${retryCostTag}</button>
                       <button type="button" class="danger" style="padding:4px 8px; font-size:11px;" onclick="deleteSingleAttemptRecord('${r.id}')">삭제</button>
                     </div>
                   </td>
@@ -127,6 +134,9 @@ function viewAttemptDetailById(attemptId) {
   const detailBox = document.getElementById("ke-history-detail");
   detailBox.classList.remove("hidden");
 
+  const retryCost = typeof getExamActionCost === "function" ? getExamActionCost("RETRY_EXAM") : 0;
+  const retryCostTag = retryCost > 0 ? ` (-${retryCost.toLocaleString()}P)` : "";
+
   const roundTitle = `${attempt.round_no || 1}회차 · ${getAttemptModeLabel(attempt.attempt_mode)}`;
   detailBox.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
@@ -134,10 +144,10 @@ function viewAttemptDetailById(attemptId) {
       <div style="display:flex; gap:6px;">
         ${attempt.wrong_count > 0 ? `
           <button type="button" style="background:#d97706; padding:5px 10px; font-size:12px;" onclick="retryExamFromAttempt('${attempt.id}', 'RETRY_WRONG')">
-            이 회차 틀린 문항만 다시보기 (${attempt.wrong_count}문항)
+            이 회차 틀린 문항만 다시보기 (${attempt.wrong_count}문항${retryCostTag})
           </button>` : ""}
         <button type="button" style="background:#7c3aed; padding:5px 10px; font-size:12px;" onclick="retryExamFromAttempt('${attempt.id}', 'RETRY_ALL')">
-          이 회차 전체 다시보기
+          이 회차 전체 다시보기${retryCostTag}
         </button>
       </div>
     </div>

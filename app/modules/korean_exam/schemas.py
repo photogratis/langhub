@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
 from typing import List, Optional
+from pydantic import BaseModel, Field
 
 
 class ChoiceItem(BaseModel):
@@ -25,7 +25,7 @@ class QuestionGroupCreate(BaseModel):
 
 class ExamQuestionCreate(BaseModel):
     group_id: Optional[str] = None
-    order_in_group: int = 1
+    group_order: int = 1
     question_type: str = Field("MCQ", description="MCQ | SHORT")
     level: str = "초급"
     category: str = "읽기"
@@ -37,8 +37,8 @@ class ExamQuestionCreate(BaseModel):
     tts_text: str = ""
     shuffle_choices: bool = True
     choices: List[ChoiceItem] = Field(default_factory=list)
-    correct_choice_id: str = ""
-    correct_answers: List[str] = Field(default_factory=list)
+    correct_choice_id: Optional[str] = ""
+    correct_short_answers: List[str] = Field(default_factory=list)
     explanation: str = ""
     tags: List[str] = Field(default_factory=list)
 
@@ -78,7 +78,7 @@ class ExamRetryRequest(BaseModel):
 class UserSubmittedAnswer(BaseModel):
     question_id: str
     display_no: int
-    points: Optional[int] = None           # 시험지 지정 배점이 있을 경우 전달
+    points: Optional[int] = None
     selected_choice_id: Optional[str] = None
     short_answer_text: Optional[str] = None
 
@@ -90,6 +90,7 @@ class ExamSubmitRequest(BaseModel):
     series_id: Optional[str] = None
     attempt_mode: str = "NEW"
     answers: List[UserSubmittedAnswer]
+
 
 class ClaimGuestAttemptRequest(BaseModel):
     exam_title: str

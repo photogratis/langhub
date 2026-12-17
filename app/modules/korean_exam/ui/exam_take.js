@@ -1,8 +1,83 @@
 /* =========================================================
-   korean_exam/ui/exam_take.js — 시험 응시, 공유 링크·QR코드, 비회원 결과 저장
+   korean_exam/ui/exam_take.js — 시험 응시, 공유 링크·QR코드, 비회원 결과 저장, 포인트 안내·결제 표시
    ========================================================= */
 
 var isClaimingGuestResult = false;
+var examPointPolicyCache = null;
+
+async function fetchExamPointPolicies() {
+  try {
+    const res = await fetch("/api/v1/modules/korean_exam/point-policies", {
+      headers: getAuthHeaders(false),
+    });
+    if (res.ok) {
+      examPointPolicyCache = await res.json();
+    }
+  } catch (e) {
+    console.warn("시험 포인트 정책 조회 실패:", e);
+  }
+  renderExamPointPolicyBanner();
+  return examPointPolicyCache;
+}
+
+function getExamActionCost(actionKey) {
+  return Number(examPointPolicyCache?.policies?.[actionKey]?.cost_points || 0);
+}
+
+function getExamActionReward(actionKey) {
+  return Number(examPointPolicyCache?.policies?.[actionKey]?.reward_points || 0);
+}
+
+function renderExamPointPolicyBanner() {
+  const setupBox = document.getElementById("kexam-setup-box");
+  if (!setupBox || !examPointPolicyCache) return;
+
+  let banner = document.getElementById("ke-point-policy-banner");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "ke-point-policy-banner";
+    banner.style.cssText =
+      "background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px;";
+    setupBox.insertBefore(banner, setupBox.firstChild);
+  }
+
+  const p = examPointPolicyCache.policies || {};
+  const w = examPointPolicyCache.wallet;
+
+  const paperCost = Number(p.PAPER_START?.cost_points || 0);
+  const randCost = Number(p.RANDOM_START?.cost_points || 0);
+  const retryCost = Number(p.RETRY_EXAM?.cost_points || 0);
+  const passReward = Number(p.EXAM_PASS?.reward_points || 0);
+
+  const walletHtml = w
+    ? `<span>💰 내 잔액: <b style="color:#0f172a;">${Number(w.total_point || 0).toLocaleString()}P</b> <span style="font-size:12px; color:#64748b;">(무료 ${Number(w.free_point || 0).toLocaleString()}P / 캐시 ${Number(w.cash_point || 0).toLocaleString()}P)</span></span>`
+    : `<span style="color:#64748b;">비회원 모드 (로그인 시 포인트 적립·사용 가능)</span>`;
+
+  banner.innerHTML = `
+    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+      <span style="font-weight:700; color:#1e3a8a;">🎯 시험 포인트 안내:</span>
+      <span>공식 시험지 <b>${paperCost > 0 ? `-${paperCost.toLocaleString()}P` : "무료"}</b></span>
+      <span>·</span>
+      <span>랜덤 출제 <b>${randCost > 0 ? `-${randCost.toLocaleString()}P` : "무료"}</b></span>
+      <span>·</span>
+      <span>재시험 <b>${retryCost > 0 ? `-${retryCost.toLocaleString()}P` : "무료"}</b></span>
+      <span>·</span>
+      <span style="color:#15803d; font-weight:700;">60점↑ 합격 보상 ${passReward > 0 ? `+${passReward.toLocaleString()}P` : "없음"}</span>
+    </div>
+    <div>${walletHtml}</div>
+  `;
+
+  const randSubmitBtn = document.querySelector('#kexam-random-setup-box button[type="submit"]');
+  if (randSubmitBtn) {
+    if (!randSubmitBtn.dataset.origLabel) {
+      randSubmitBtn.dataset.origLabel = randSubmitBtn.textContent.trim();
+    }
+    randSubmitBtn.textContent =
+      randCost > 0
+        ? `${randSubmitBtn.dataset.origLabel} (-${randCost.toLocaleString()}P)`
+        : `${randSubmitBtn.dataset.origLabel} (무료)`;
+  }
+}
 
 function switchExamSetupMode(mode) {
   const isPaper = mode === "PAPER";
@@ -13,6 +88,7 @@ function switchExamSetupMode(mode) {
 }
 
 async function loadSharedPaperLanding(paperId) {
+  await fetchExamPointPolicies();
   const res = await fetch(`/api/v1/modules/korean_exam/papers/${paperId}/info`);
   if (!res.ok) return showMsg("유효하지 않거나 비공개된 시험 링크입니다.", true);
 
@@ -20,12 +96,17 @@ async function loadSharedPaperLanding(paperId) {
   const landingEl = document.getElementById("ke-shared-paper-landing");
   if (!landingEl) return;
 
+  const paperCost = getExamActionCost("PAPER_START");
+  const passReward = getExamActionReward("EXAM_PASS");
+
   landingEl.classList.remove("hidden");
   landingEl.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
       <div>
         <span class="tag" style="background:#2563eb; color:#fff;">공유된 공식 시험지</span>
         <span class="pos-badge">${info.level} · ${info.category}</span>
+        ${paperCost > 0 ? `<span class="tag" style="background:#fee2e2; color:#b91c1c;">응시료 -${paperCost.toLocaleString()}P</span>` : `<span class="tag" style="background:#e0f2fe; color:#0369a1;">무료 응시</span>`}
+        ${passReward > 0 ? `<span class="tag" style="background:#dcfce7; color:#15803d;">합격 보상 +${passReward.toLocaleString()}P</span>` : ""}
         <h3 style="margin:8px 0 4px 0; color:#0f172a;">${info.title}</h3>
         ${info.description ? `<p style="margin:0 0 8px 0; font-size:13.5px; color:#334155;">${info.description}</p>` : ""}
         <div style="font-size:13px; color:#475569;">
@@ -33,7 +114,7 @@ async function loadSharedPaperLanding(paperId) {
         </div>
       </div>
       <button type="button" style="background:#16a34a; padding:12px 20px; font-size:14px;" onclick="confirmAndStartSharedPaper('${info.id}')">
-        ▶ 지금 바로 시험 시작하기
+        ▶ 지금 바로 시험 시작하기 ${paperCost > 0 ? `(-${paperCost.toLocaleString()}P)` : ""}
       </button>
     </div>
     ${!currentUser ? `
@@ -147,7 +228,6 @@ async function claimPendingGuestResult() {
   const raw = sessionStorage.getItem(GUEST_PENDING_RESULT_KEY);
   if (!raw) return;
 
-  // 중복 호출 방지를 위해 네트워크 요청 전에 즉시 키 제거 및 잠금 설정
   sessionStorage.removeItem(GUEST_PENDING_RESULT_KEY);
   isClaimingGuestResult = true;
 
@@ -173,7 +253,6 @@ async function claimPendingGuestResult() {
       const claimData = await res.json();
       showMsg(claimData.message);
     } else {
-      // 서버 오류 시에만 복구
       sessionStorage.setItem(GUEST_PENDING_RESULT_KEY, raw);
     }
   } catch (e) {
@@ -190,6 +269,8 @@ async function loadPublishedExamPapersForStudent() {
 
   container.innerHTML = `<p style="color:#64748b; font-size:13px; text-align:center; padding:12px;">시험지 목록을 불러오는 중...</p>`;
 
+  await fetchExamPointPolicies();
+
   const res = await fetch("/api/v1/modules/korean_exam/papers", { headers: getAuthHeaders(false) });
   if (!res.ok) {
     container.innerHTML = `<p style="color:#b91c1c; font-size:13px;">배포된 시험지를 불러올 수 없습니다. (HTTP ${res.status})</p>`;
@@ -205,29 +286,56 @@ async function loadPublishedExamPapersForStudent() {
     return;
   }
 
-  container.innerHTML = papers.map(p => `
-    <div class="word-card" style="background:#fff; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-      <div>
+  const paperCost = getExamActionCost("PAPER_START");
+  const passReward = getExamActionReward("EXAM_PASS");
+
+  container.innerHTML = papers.map(p => {
+    const costTag = paperCost > 0
+      ? `<span class="tag" style="background:#fee2e2; color:#b91c1c; margin-left:4px;">응시료 -${paperCost.toLocaleString()}P</span>`
+      : `<span class="tag" style="background:#e0f2fe; color:#0369a1; margin-left:4px;">무료</span>`;
+    const rewardTag = passReward > 0
+      ? `<span class="tag" style="background:#dcfce7; color:#15803d; margin-left:4px;">합격 +${passReward.toLocaleString()}P</span>`
+      : "";
+
+    return `
+      <div class="word-card" style="background:#fff; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
         <div>
-          <span class="pos-badge">${p.level} · ${p.category}</span>
-          <strong style="font-size:16px; color:#0f172a; margin-left:6px;">${p.title}</strong>
+          <div>
+            <span class="pos-badge">${p.level} · ${p.category}</span>
+            <strong style="font-size:16px; color:#0f172a; margin-left:6px;">${p.title}</strong>
+            ${costTag}
+            ${rewardTag}
+          </div>
+          ${p.description ? `<div style="font-size:13px; color:#475569; margin-top:4px;">${p.description}</div>` : ""}
+          <div style="font-size:12px; color:#64748b; margin-top:4px;">
+            문항 수: <b>${(p.items || []).length}문항</b> · 총 배점: <b>${p.total_points}점</b> · 제한 시간: <b>${Math.round((p.time_limit_seconds || 600) / 60)}분</b> · 출제자: ${p.creator_name || "선생님"}
+          </div>
         </div>
-        ${p.description ? `<div style="font-size:13px; color:#475569; margin-top:4px;">${p.description}</div>` : ""}
-        <div style="font-size:12px; color:#64748b; margin-top:4px;">
-          문항 수: <b>${(p.items || []).length}문항</b> · 총 배점: <b>${p.total_points}점</b> · 제한 시간: <b>${Math.round((p.time_limit_seconds || 600) / 60)}분</b> · 출제자: ${p.creator_name || "선생님"}
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button type="button" class="secondary" style="padding:8px 12px; font-size:12px;" onclick='openExamShareModal("${p.id}", ${JSON.stringify(p.title)})'>🔗 링크·QR</button>
+          <button type="button" style="background:#2563eb; padding:9px 16px;" onclick="startPublishedPaper('${p.id}')">
+            이 시험지 응시하기 ${paperCost > 0 ? `(-${paperCost.toLocaleString()}P)` : ""}
+          </button>
         </div>
       </div>
-      <div style="display:flex; gap:6px; align-items:center;">
-        <button type="button" class="secondary" style="padding:8px 12px; font-size:12px;" onclick='openExamShareModal("${p.id}", ${JSON.stringify(p.title)})'>🔗 링크·QR</button>
-        <button type="button" style="background:#2563eb; padding:9px 16px;" onclick="startPublishedPaper('${p.id}')">이 시험지 응시하기</button>
-      </div>
-    </div>
-  `).join("");
+    `;
+  }).join("");
 }
 
 async function startPublishedPaper(paperId, skipGuestConfirm = false) {
   clearMsg();
-  if (!currentUser && !skipGuestConfirm) {
+  const cost = getExamActionCost("PAPER_START");
+
+  if (cost > 0) {
+    if (!currentUser) {
+      showMsg(`이 시험은 ${cost.toLocaleString()}P가 필요합니다. 로그인 후 이용해 주세요.`, true);
+      openAuthModalForExam();
+      return;
+    }
+    if (!confirm(`이 시험 응시 시 ${cost.toLocaleString()}P가 차감됩니다. 시작하시겠습니까?`)) {
+      return;
+    }
+  } else if (!currentUser && !skipGuestConfirm) {
     const proceed = confirm(
       "현재 비회원 상태입니다.\n" +
       "비회원은 시험을 봐도 시험 결과가 기록되지 않으며, 틀린 문제를 반복해서 다시 시험 볼 수 없습니다.\n\n" +
@@ -245,6 +353,13 @@ async function startPublishedPaper(paperId, skipGuestConfirm = false) {
   });
   const data = await res.json();
   if (!res.ok) return showMsg(data.detail || "시험지 로드 실패", true);
+
+  if (data.point_transaction) {
+    const tx = data.point_transaction;
+    const spent = Number(tx.spent_free || 0) + Number(tx.spent_cash || 0);
+    showMsg(`응시료 ${spent.toLocaleString()}P가 차감되었습니다. (남은 잔액: ${Number(tx.total_point || 0).toLocaleString()}P)`);
+  }
+
   _launchLoadedExamPaper(data);
 }
 
@@ -309,7 +424,17 @@ async function startKoreanExam(e) {
   e.preventDefault();
   clearMsg();
 
-  if (!currentUser) {
+  const cost = getExamActionCost("RANDOM_START");
+  if (cost > 0) {
+    if (!currentUser) {
+      showMsg(`랜덤 출제 시험은 ${cost.toLocaleString()}P가 필요합니다. 로그인 후 이용해 주세요.`, true);
+      openAuthModalForExam();
+      return;
+    }
+    if (!confirm(`랜덤 모의고사 시작 시 ${cost.toLocaleString()}P가 차감됩니다. 시작하시겠습니까?`)) {
+      return;
+    }
+  } else if (!currentUser) {
     const proceed = confirm(
       "현재 비회원 상태입니다.\n" +
       "비회원은 시험을 봐도 시험 결과가 기록되지 않으며, 틀린 문제를 반복해서 다시 시험 볼 수 없습니다.\n\n" +
@@ -339,11 +464,29 @@ async function startKoreanExam(e) {
   const data = await res.json();
   if (!res.ok) return showMsg(data.detail || "시험지 생성 실패", true);
 
+  if (data.point_transaction) {
+    const tx = data.point_transaction;
+    const spent = Number(tx.spent_free || 0) + Number(tx.spent_cash || 0);
+    showMsg(`응시료 ${spent.toLocaleString()}P가 차감되었습니다. (남은 잔액: ${Number(tx.total_point || 0).toLocaleString()}P)`);
+  }
+
   _launchLoadedExamPaper(data);
 }
 
 async function retryExamFromAttempt(attemptId, retryMode) {
   clearMsg();
+  const cost = getExamActionCost("RETRY_EXAM");
+  if (cost > 0) {
+    if (!currentUser) {
+      showMsg(`재시험은 ${cost.toLocaleString()}P가 필요합니다. 로그인 후 이용해 주세요.`, true);
+      openAuthModalForExam();
+      return;
+    }
+    if (!confirm(`재시험 시작 시 ${cost.toLocaleString()}P가 차감됩니다. 계속하시겠습니까?`)) {
+      return;
+    }
+  }
+
   stopAllExamAudio();
 
   const res = await fetch("/api/v1/modules/korean_exam/retry", {
@@ -356,6 +499,12 @@ async function retryExamFromAttempt(attemptId, retryMode) {
   });
   const data = await res.json();
   if (!res.ok) return showMsg(data.detail || "재시험 생성 실패", true);
+
+  if (data.point_transaction) {
+    const tx = data.point_transaction;
+    const spent = Number(tx.spent_free || 0) + Number(tx.spent_cash || 0);
+    showMsg(`재시험 응시료 ${spent.toLocaleString()}P가 차감되었습니다. (남은 잔액: ${Number(tx.total_point || 0).toLocaleString()}P)`);
+  }
 
   switchKexamTab("take");
   _launchLoadedExamPaper(data);
@@ -411,7 +560,6 @@ function renderExamPaper() {
               (q.choices || []).some(c => c.audio_url || c.tts_text)
           );
 
-          // 그룹이 함께 출력될 때 그룹 제목 또는 지시문과 문제 제목(발문)이 일치하면 문제 제목 생략
           const normPrompt = _normalizeExamTitleCompare(q.prompt_text);
           const isSameAsGroup =
             grp &&
@@ -601,8 +749,18 @@ async function submitKoreanExam(isTimeout = false) {
   document.getElementById("kexam-play-box").classList.add("hidden");
   document.getElementById("kexam-result-box").classList.remove("hidden");
 
+  const rewardTx = data.reward_transaction;
+  const rewardBannerHtml = rewardTx
+    ? `
+      <div style="background:#dcfce7; border:1px solid #86efac; color:#166534; padding:10px 14px; border-radius:8px; margin-bottom:10px; font-size:13.5px;">
+        🎉 <b>합격 보상 포인트가 지급되었습니다!</b> (무료 포인트 적립 완료 · 현재 보유 합계: <b>${Number(rewardTx.total_point || 0).toLocaleString()} P</b>)
+      </div>
+    `
+    : "";
+
   const roundLabel = `${data.round_no || 1}회차 (${getAttemptModeLabel(data.attempt_mode)})`;
   document.getElementById("ke-result-summary").innerHTML = `
+    ${rewardBannerHtml}
     <div style="font-size:13px; font-weight:700; color:#1e40af;">${data.exam_title} · [${roundLabel}] 채점 결과</div>
     <div style="font-size:38px; font-weight:900; color:#1d4ed8; margin:6px 0;">${data.score}점 <span style="font-size:16px; color:#475569;">(획득 ${data.earned_points} / 만점 ${data.total_points}점)</span></div>
     <div style="font-size:14px; color:#334155;">
@@ -616,15 +774,18 @@ async function submitKoreanExam(isTimeout = false) {
     </div>
   `;
 
+  const retryCost = getExamActionCost("RETRY_EXAM");
+  const retryCostTag = retryCost > 0 ? ` · -${retryCost.toLocaleString()}P` : "";
+
   const actionsEl = document.getElementById("ke-result-actions");
   if (data.attempt_id) {
     actionsEl.innerHTML = `
       ${data.wrong_count > 0 ? `
         <button type="button" style="flex:1; background:#d97706; padding:11px;" onclick="retryExamFromAttempt('${data.attempt_id}', 'RETRY_WRONG')">
-          틀린 문항만 다시 시험보기 (${data.wrong_count}문항 · ${data.round_no + 1}회차)
+          틀린 문항만 다시 시험보기 (${data.wrong_count}문항 · ${data.round_no + 1}회차${retryCostTag})
         </button>` : ""}
       <button type="button" style="flex:1; background:#7c3aed; padding:11px;" onclick="retryExamFromAttempt('${data.attempt_id}', 'RETRY_ALL')">
-        전체 시험 다시보기 (${data.total_questions}문항 · ${data.round_no + 1}회차)
+        전체 시험 다시보기 (${data.total_questions}문항 · ${data.round_no + 1}회차${retryCostTag})
       </button>
       <button type="button" class="secondary" style="padding:11px 16px;" onclick="resetKexamToSetup()">새 시험 응시하기</button>
     `;
