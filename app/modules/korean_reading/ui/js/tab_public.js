@@ -1,0 +1,72 @@
+/* =========================================================
+ * korean_reading/ui/js/tab_public.js
+ * 메뉴 2: 공개 녹음 듣기 (관리자는 공개 목록에서도 즉시 삭제 가능)
+ * ========================================================= */
+
+async function loadPublicReadingAttempts() {
+  const container = document.getElementById("kr-public-attempts-list");
+  const passageId = document.getElementById("kr-pub-filter-passage")?.value || "";
+  const sort = document.getElementById("kr-pub-sort")?.value || "recent";
+
+  const params = new URLSearchParams();
+  if (passageId) params.append("passage_id", passageId);
+  if (sort) params.append("sort", sort);
+
+  const res = await fetch(`/api/v1/modules/korean_reading/public-attempts?${params.toString()}`, {
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) {
+    container.innerHTML = `<p style="color:#b91c1c;">공개 녹음 목록을 불러오지 못했습니다.</p>`;
+    return;
+  }
+
+  const items = await res.json();
+  if (!items.length) {
+    container.innerHTML = `<p style="color:#64748b; text-align:center; padding:24px;">${tKr("empty_public")}</p>`;
+    return;
+  }
+
+  const isAdmin = isReadingAdminUser();
+
+  container.innerHTML = items
+    .map(item => {
+      const pTitle = item.reading_passages?.title || "지문";
+      const adminDelBtn = isAdmin
+        ? `<button type="button" style="background:#dc2626; padding:4px 10px; font-size:12px;" onclick="deletePublicReadingAttemptByAdmin('${item.id}')">${tKr("btn_delete")}</button>`
+        : "";
+
+      return `
+        <div class="word-card" style="background:#fff; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <div>
+              <strong>${item.user_nickname}</strong>
+              <span style="font-size:12px; color:#334155; margin-left:6px;">[📖 ${pTitle}]</span>
+              <span style="font-size:12px; color:#64748b; margin-left:6px;">${new Date(item.created_at).toLocaleString()}</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="font-size:13px;">
+                ${tKr("acc_lbl")} <b style="color:#16a34a;">${item.accuracy_score}%</b> · 
+                ${tKr("speed_lbl")} <b style="color:#2563eb;">${item.cpm} CPM</b> (${item.duration_seconds}${tKr("sec_unit")})
+              </span>
+              ${adminDelBtn}
+            </div>
+          </div>
+          <audio controls src="${item.audio_url}" style="width:100%; height:36px;"></audio>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function deletePublicReadingAttemptByAdmin(attemptId) {
+  if (!confirm("관리자 권한으로 이 공개 녹음 기록과 파일을 영구 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/korean_reading/attempts/${attemptId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(data.detail || "녹음 삭제에 실패했습니다.", true);
+
+  showMsg("녹음 기록이 삭제되었습니다.");
+  loadPublicReadingAttempts();
+}

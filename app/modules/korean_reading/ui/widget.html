@@ -1,164 +1,166 @@
-<div class="module-box">
-  <!-- 상단 서브메뉴 탭 내비게이션 -->
-  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
+<div id="korean-reading-module-root" style="max-width:960px; margin:0 auto;">
+  <!-- 상단 메뉴 탭 바 -->
+  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; border-bottom:1px solid #e2e8f0; padding-bottom:12px;">
     <button type="button" id="kr-tab-test" onclick="switchKreadingTab('test')">📖 읽기 테스트</button>
     <button type="button" id="kr-tab-public" class="secondary" onclick="switchKreadingTab('public')">🎧 공개 녹음 듣기</button>
     <button type="button" id="kr-tab-my" class="secondary" onclick="switchKreadingTab('my')">🗂️ 내 녹음 관리</button>
+    <button type="button" id="kr-tab-staff-attempts" class="secondary kreading-staff-only hidden" onclick="switchKreadingTab('staff-attempts')">🎙️ 전체 녹음 관리</button>
     <button type="button" id="kr-tab-admin" class="secondary kreading-staff-only hidden" onclick="switchKreadingTab('admin')">⚙️ 지문·그룹 관리</button>
   </div>
 
-  <!-- =====================================================
-       탭 1: 읽기 테스트 (그룹 필터 + 검색 + 페이지네이션)
-  ====================================================== -->
+  <!-- =========================================================
+       [메뉴 1] 읽기 테스트 뷰
+       ========================================================= -->
   <div id="kr-view-test">
-    <div class="row" style="margin-bottom:10px;">
-      <div style="flex:1.5;">
-        <select id="kr-filter-group" onchange="loadKreadingPassages(1)">
-          <option value="">전체 그룹</option>
-        </select>
+    <!-- 필터 바 -->
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px; margin-bottom:14px;">
+      <div class="row" style="margin-bottom:8px;">
+        <div style="flex:2;">
+          <select id="kr-filter-group" onchange="onKreadingGroupChange()">
+            <option value="">전체 그룹 (모든 읽기 자료)</option>
+          </select>
+        </div>
+        <div style="flex:1;">
+          <select id="kr-filter-level" onchange="loadReadingPassages(1)">
+            <option value="">전체 난이도</option>
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+          </select>
+        </div>
+        <div style="flex:0.8;">
+          <select id="kr-test-pagesize" onchange="renderReadingPassagesPage(1)">
+            <option value="5">5개씩</option>
+            <option value="10" selected>10개씩</option>
+            <option value="20">20개씩</option>
+            <option value="50">50개씩</option>
+          </select>
+        </div>
       </div>
-      <div style="flex:1;">
-        <select id="kr-filter-level" onchange="loadKreadingPassages(1)">
-          <option value="">전체 난이도</option>
-          <option value="초급">초급</option>
-          <option value="중급">중급</option>
-          <option value="고급">고급</option>
-        </select>
-      </div>
-      <div style="flex:1;">
-        <input type="text" id="kr-filter-tag" placeholder="태그 검색..." oninput="loadKreadingPassages(1)" />
-      </div>
-      <div style="flex:1.5;">
-        <input type="text" id="kr-filter-q" placeholder="지문 제목 검색..." oninput="loadKreadingPassages(1)" />
+      <div class="row">
+        <div style="flex:1;">
+          <input type="text" id="kr-filter-tag" placeholder="태그 검색..." onkeyup="if(event.key==='Enter') loadReadingPassages(1)" />
+        </div>
+        <div style="flex:1.5;">
+          <input type="text" id="kr-filter-q" placeholder="지문 제목 검색..." oninput="loadReadingPassages(1)" />
+        </div>
+        <div style="flex:0.6; display:flex; gap:6px;">
+          <button type="button" id="kr-btn-reset-group" class="secondary hidden" onclick="resetKreadingGroupFilter()" style="width:100%;">✕ 전체 보기</button>
+        </div>
       </div>
     </div>
 
-    <!-- 선택된 그룹 안내 배너 (특정 그룹 선택 시 표시) -->
-    <div id="kr-selected-group-banner" class="hidden" style="background:#faf5ff; border:1px solid #d8b4fe; border-radius:8px; padding:10px 14px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-      <div>
-        <strong id="kr-banner-group-title" style="color:#581c87; font-size:14.5px;"></strong>
-        <div id="kr-banner-group-desc" style="font-size:12.5px; color:#6b21a8; margin-top:2px;"></div>
-      </div>
-      <button type="button" class="secondary" style="padding:4px 10px; font-size:12px;" onclick="resetKreadingGroupFilter()">
-        ✕ 전체 보기
-      </button>
-    </div>
+    <div id="kr-test-summary" style="font-size:13px; color:#475569; margin-bottom:10px;"></div>
+    <div id="kr-passage-list"></div>
+    <div id="kr-test-pagination" style="margin-top:12px;"></div>
 
-    <!-- 목록 요약 및 페이지당 개수 선택 -->
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:13px; color:#475569;">
-      <div id="kr-test-summary"></div>
-      <select id="kr-test-pagesize" style="width:auto; padding:4px 8px; font-size:12.5px;" onchange="renderKreadingPassagesPage(1)">
-        <option value="5">5개씩</option>
-        <option value="10" selected>10개씩</option>
-        <option value="20">20개씩</option>
-      </select>
-    </div>
-
-    <!-- 지문 목록 카드 -->
-    <div id="kr-passage-list" style="margin-bottom:12px;"></div>
-
-    <!-- 페이지네이션 바 -->
-    <div id="kr-passage-pagination" style="margin-bottom:16px;"></div>
-
-    <!-- 선택된 지문 녹음 & 측정 스튜디오 -->
-    <div id="kr-studio-box" class="hidden" style="background:#f8fafc; border:2px solid #cbd5e1; border-radius:10px; padding:16px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <!-- 선택된 지문 녹음 & 평가 패널 -->
+    <div id="kr-active-panel" class="hidden" style="background:#fff; border:2px solid #cbd5e1; border-radius:12px; padding:18px; margin-top:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
         <div>
-          <span id="kr-active-group" class="tag hidden" style="background:#f3e8ff; color:#6b21a8; margin-right:4px;"></span>
-          <span class="pos-badge" id="kr-active-level">초급</span>
-          <strong id="kr-active-title" style="font-size:17px; color:#0f172a; margin-left:6px;"></strong>
+          <span id="kr-active-level" class="pos-badge">초급</span>
+          <span id="kr-active-group-badge" class="tag hidden" style="background:#f3e8ff; color:#6b21a8; margin-left:6px;"></span>
+          <h3 id="kr-active-title" style="margin:6px 0 4px 0;">지문 제목</h3>
+          <div id="kr-active-meta" style="font-size:13px; color:#64748b;"></div>
         </div>
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span style="font-size:12.5px; color:#475569;" id="kr-active-meta"></span>
-        </div>
-      </div>
-
-      <!-- TTS 원어민 발음 들어보기 컨트롤 바 -->
-      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:8px 12px; margin-bottom:10px;">
-        <span id="kr-tts-label" style="font-size:13px; font-weight:700; color:#1e40af;">🔊 지문 미리 듣기 (TTS)</span>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button type="button" id="kr-btn-tts-normal" style="background:#2563eb; padding:5px 11px; font-size:12.5px;" onclick="speakActiveReadingPassage(1.0)">
-            ▶️ 보통 속도 (1.0x)
-          </button>
-          <button type="button" id="kr-btn-tts-slow" style="background:#0284c7; padding:5px 11px; font-size:12.5px;" onclick="speakActiveReadingPassage(0.8)">
-            🐢 천천히 듣기 (0.8x)
-          </button>
-          <button type="button" id="kr-btn-tts-stop" class="secondary hidden" style="padding:5px 11px; font-size:12.5px;" onclick="stopReadingTts()">
-            ⏹️ 정지
-          </button>
+          <button type="button" id="kr-btn-prev-passage" class="secondary hidden" style="padding:6px 10px; font-size:12px;" onclick="navigateInGroup(-1)">⬅️ 이전 지문</button>
+          <button type="button" id="kr-btn-next-passage" class="secondary hidden" style="padding:6px 10px; font-size:12px;" onclick="navigateInGroup(1)">다음 지문 ➡️</button>
+          <button type="button" id="kr-btn-close-panel" class="secondary" style="padding:6px 10px; font-size:12px;" onclick="closeReadingPanel()">닫기</button>
         </div>
       </div>
 
-      <!-- 읽기 본문 박스 -->
-      <div id="kr-active-content" style="background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:16px; font-size:18px; line-height:1.85; color:#0f172a; font-weight:600; margin-bottom:14px; white-space:pre-line;"></div>
+      <!-- TTS 미리듣기 -->
+      <div style="background:#f1f5f9; border-radius:8px; padding:10px 12px; margin-bottom:12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <span id="kr-lbl-tts" style="font-size:13px; font-weight:600; color:#334155;">🔊 지문 미리 듣기 (TTS)</span>
+        <div style="display:flex; gap:6px;">
+          <button type="button" id="kr-btn-tts-normal" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="speakReadingPassage(1.0)">▶️ 보통 속도 (1.0x)</button>
+          <button type="button" id="kr-btn-tts-slow" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="speakReadingPassage(0.8)">🐢 천천히 듣기 (0.8x)</button>
+          <button type="button" id="kr-btn-tts-stop" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="stopReadingTts()">⏹️ 정지</button>
+        </div>
+      </div>
 
-      <!-- 실시간 음성 감지 상태 & 타이머 표시기 -->
-      <div style="background:#0f172a; color:#fff; border-radius:8px; padding:14px; margin-bottom:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <!-- 읽기 본문 -->
+      <div id="kr-active-content" style="font-size:19px; line-height:1.85; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:18px; margin-bottom:14px; white-space:pre-wrap; color:#0f172a;"></div>
+
+      <!-- 실시간 음성 감지(VAD) & 타이머 상태창 -->
+      <div style="background:#0f172a; color:#f8fafc; border-radius:10px; padding:14px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           <div>
-            <div id="kr-lbl-vad-state" style="font-size:12px; color:#94a3b8;">측정 상태</div>
-            <div id="kr-vad-status" style="font-size:15px; font-weight:800; color:#38bdf8;">대기 중 — 아래 [녹음 시작]을 누른 뒤 읽기 시작하세요</div>
+            <span id="kr-lbl-vad-state" style="font-size:12px; color:#94a3b8; display:block;">측정 상태</span>
+            <strong id="kr-vad-status" style="font-size:14px; color:#38bdf8;">대기 중 — 아래 [녹음 시작]을 누른 뒤 읽기 시작하세요</strong>
           </div>
           <div style="text-align:right;">
-            <div id="kr-lbl-speech-time" style="font-size:12px; color:#94a3b8;">실제 발화 시간</div>
-            <div id="kr-live-timer" style="font-size:28px; font-weight:900; color:#fbbf24; font-variant-numeric:tabular-nums;">0.00초</div>
+            <span id="kr-lbl-speech-time" style="font-size:12px; color:#94a3b8; display:block;">실제 발화 시간</span>
+            <strong id="kr-live-timer" style="font-size:20px; color:#4ade80;">0.00초</strong>
           </div>
         </div>
-
-        <div style="margin-top:10px; background:#1e293b; height:8px; border-radius:4px; overflow:hidden;">
-          <div id="kr-volume-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.06s;"></div>
+        <div style="background:#1e293b; height:8px; border-radius:4px; overflow:hidden; margin-bottom:8px;">
+          <div id="kr-volume-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.08s;"></div>
         </div>
-        <div id="kr-live-transcript" style="margin-top:8px; font-size:13px; color:#cbd5e1; min-height:18px;"></div>
+        <div id="kr-live-transcript" style="font-size:13px; color:#cbd5e1; min-height:20px;"></div>
       </div>
 
-      <!-- 녹음 컨트롤 버튼 & 공개 여부 선택 -->
+      <!-- 공개 체크 & 녹음 제어 버튼 -->
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer; margin:0;">
-          <input type="checkbox" id="kr-submit-public" style="width:auto;" />
+        <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+          <input type="checkbox" id="kr-submit-public" checked />
           <span id="kr-lbl-public-check">내 기록을 공개하여 다른 학습자도 듣고 참고할 수 있게 하기</span>
         </label>
-
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" id="kr-btn-start" style="background:#16a34a; padding:11px 18px; font-size:14px;" onclick="startReadingRecording()">
-            🎙️ 녹음 시작
-          </button>
-          <button type="button" id="kr-btn-stop" class="hidden" style="background:#dc2626; padding:11px 18px; font-size:14px;" onclick="stopAndSubmitReading()">
-            ⏹️ 읽기 완료 · 채점하기
-          </button>
-          <button type="button" id="kr-btn-cancel" class="secondary hidden" onclick="cancelReadingRecording()">
-            취소
-          </button>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="kr-btn-start" onclick="startReadingRecording()">🎙️ 녹음 시작</button>
+          <button type="button" id="kr-btn-stop" class="hidden" style="background:#16a34a;" onclick="stopAndSubmitReading()">⏹️ 읽기 완료 · 채점하기</button>
+          <button type="button" id="kr-btn-cancel" class="secondary hidden" onclick="cancelReadingRecording()">취소</button>
         </div>
       </div>
 
-      <!-- 같은 그룹 내 이전/다음 지문 빠른 이동 바 -->
-      <div id="kr-group-nav-bar" class="hidden" style="margin-top:14px; padding-top:12px; border-top:1px dashed #cbd5e1; display:flex; justify-content:space-between; align-items:center; gap:8px;">
-        <button type="button" id="kr-btn-prev-in-group" class="secondary" style="padding:6px 12px; font-size:12.5px;" onclick="navigateInReadingGroup(-1)">
-          ⬅️ 이전 지문
-        </button>
-        <span id="kr-group-nav-label" style="font-size:12.5px; color:#6b21a8; font-weight:700;"></span>
-        <button type="button" id="kr-btn-next-in-group" class="secondary" style="padding:6px 12px; font-size:12.5px;" onclick="navigateInReadingGroup(1)">
-          다음 지문 ➡️
-        </button>
+      <!-- 평가 리포트 영역 -->
+      <div id="kr-result-box" class="hidden" style="margin-top:18px; border-top:2px dashed #cbd5e1; padding-top:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h4 id="kr-report-title" style="margin:0;">📊 읽기 평가 리포트</h4>
+          <span id="kr-res-visibility-badge" class="tag"></span>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px;">
+          <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:12px; text-align:center;">
+            <div id="kr-stat-acc" style="font-size:12px; color:#166534;">발음·내용 정확도</div>
+            <div id="kr-res-accuracy" style="font-size:22px; font-weight:700; color:#15803d;">0%</div>
+          </div>
+          <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px; text-align:center;">
+            <div id="kr-stat-speed" style="font-size:12px; color:#1e40af;">읽기 속도 (분당 음절)</div>
+            <div id="kr-res-speed" style="font-size:22px; font-weight:700; color:#1d4ed8;">0 CPM</div>
+          </div>
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; text-align:center;">
+            <div id="kr-stat-time" style="font-size:12px; color:#475569;">순수 발화 시간</div>
+            <div id="kr-res-duration" style="font-size:22px; font-weight:700; color:#0f172a;">0.0초</div>
+          </div>
+        </div>
+        <div style="margin-bottom:10px;">
+          <div id="kr-diff-guide" style="font-size:12px; color:#64748b; margin-bottom:6px;">어절별 정확도 분석 (초록: 정확 / 빨강: 누락·오독 의심)</div>
+          <div id="kr-res-diff" style="line-height:1.8; padding:12px; background:#fff; border:1px solid #e2e8f0; border-radius:8px;"></div>
+        </div>
+        <div style="font-size:13px; color:#475569; margin-bottom:12px;">
+          <strong id="kr-recognized-text-lbl">인식된 텍스트</strong>: <span id="kr-res-recognized"></span>
+        </div>
+        <audio id="kr-res-audio" controls style="width:100%; height:38px; margin-bottom:10px;"></audio>
+        <button type="button" id="kr-btn-retry" class="secondary" onclick="retryCurrentReading()">🔄 다시 도전하기</button>
       </div>
     </div>
-
-    <!-- 채점 결과 리포트 박스 -->
-    <div id="kr-result-box" class="hidden" style="margin-top:16px; background:#f0fdf4; border:2px solid #86efac; border-radius:10px; padding:16px;"></div>
   </div>
 
-  <!-- =====================================================
-       탭 2: 공개 녹음 듣기 & 랭킹
-  ====================================================== -->
+  <!-- =========================================================
+       [메뉴 2] 공개 녹음 듣기 뷰
+       ========================================================= -->
   <div id="kr-view-public" class="hidden">
     <div class="row" style="margin-bottom:12px;">
       <div style="flex:2;">
         <label id="kr-lbl-pub-passage">지문 선택</label>
-        <select id="kr-public-passage-select" onchange="loadPublicAttemptsForSelectedPassage()"></select>
+        <select id="kr-pub-filter-passage" onchange="loadPublicReadingAttempts()">
+          <option value="">🌐 전체 지문 공개 기록 모두 보기</option>
+        </select>
       </div>
       <div style="flex:1;">
         <label id="kr-lbl-pub-sort">정렬 기준</label>
-        <select id="kr-public-sort" onchange="loadPublicAttemptsForSelectedPassage()">
+        <select id="kr-pub-sort" onchange="loadPublicReadingAttempts()">
           <option value="recent">최신 등록순</option>
           <option value="accuracy">정확도 높은순</option>
           <option value="speed">읽기 속도순 (CPM)</option>
@@ -168,26 +170,57 @@
     <div id="kr-public-attempts-list"></div>
   </div>
 
-  <!-- =====================================================
-       탭 3: 내 녹음 관리
-  ====================================================== -->
+  <!-- =========================================================
+       [메뉴 3] 내 녹음 관리 뷰
+       ========================================================= -->
   <div id="kr-view-my" class="hidden">
     <div id="kr-my-attempts-list"></div>
   </div>
 
-  <!-- =====================================================
-       탭 4: 지문·그룹 관리 (관리자 / 선생님)
-  ====================================================== -->
-  <div id="kr-view-admin" class="hidden">
-    <!-- 4-1. 지문 그룹 관리 (접기/펼치기 지원으로 화면 깔끔하게 유지) -->
-    <div style="background:#faf5ff; border:1px solid #d8b4fe; border-radius:10px; padding:14px; margin-bottom:16px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <strong id="kr-grp-section-title" style="color:#581c87; font-size:15px;">📁 지문 그룹 관리</strong>
-        <button type="button" id="kr-btn-toggle-grp-form" style="background:#7c3aed; padding:6px 12px; font-size:12.5px;" onclick="toggleGroupManagerPanel()">
-          + 그룹 추가 / 목록 보기
-        </button>
+  <!-- =========================================================
+       [메뉴 4] 전체 녹음 관리 뷰 (선생님·관리자 전용: 공개 + 비공개 전체)
+       ========================================================= -->
+  <div id="kr-view-staff-attempts" class="kreading-staff-only hidden">
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px; margin-bottom:12px;">
+      <div class="row" style="margin-bottom:8px;">
+        <div style="flex:2;">
+          <label id="kr-lbl-staff-passage">지문 필터</label>
+          <select id="kr-staff-filter-passage" onchange="loadStaffReadingAttempts()">
+            <option value="">🌐 전체 지문 보기</option>
+          </select>
+        </div>
+        <div style="flex:1;">
+          <label id="kr-lbl-staff-vis">공개 상태</label>
+          <select id="kr-staff-filter-visibility" onchange="loadStaffReadingAttempts()">
+            <option value="">전체 (공개+비공개)</option>
+            <option value="public">🌐 공개 녹음만</option>
+            <option value="private">🔒 비공개 녹음만</option>
+          </select>
+        </div>
       </div>
+      <div class="row">
+        <div style="flex:2;">
+          <input type="text" id="kr-staff-filter-q" placeholder="학습자 닉네임 검색..." onkeyup="if(event.key==='Enter') loadStaffReadingAttempts()" />
+        </div>
+        <div style="flex:0.6;">
+          <button type="button" id="kr-btn-staff-search" onclick="loadStaffReadingAttempts()" style="width:100%;">검색</button>
+        </div>
+      </div>
+    </div>
+    <div id="kr-staff-attempts-summary" style="font-size:13px; color:#475569; margin-bottom:8px;"></div>
+    <div id="kr-staff-attempts-list"></div>
+  </div>
 
+  <!-- =========================================================
+       [메뉴 5] 지문·그룹 관리 뷰 (선생님·관리자 전용)
+       ========================================================= -->
+  <div id="kr-view-admin" class="kreading-staff-only hidden">
+    <!-- 5-1. 지문 그룹 관리 -->
+    <div style="background:#faf5ff; border:1px solid #e9d5ff; border-radius:10px; padding:14px; margin-bottom:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong id="kr-grp-sec-title" style="color:#6b21a8;">📁 지문 그룹 관리</strong>
+        <button type="button" id="kr-btn-toggle-grp" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="toggleKreadingGroupBox()">+ 그룹 추가 / 목록 보기</button>
+      </div>
       <div id="kr-group-manager-body" class="hidden" style="margin-top:12px; padding-top:12px; border-top:1px solid #e9d5ff;">
         <form onsubmit="handleSaveReadingGroup(event)" style="margin-bottom:12px;">
           <input type="hidden" id="kr-grp-edit-id" />
@@ -228,7 +261,7 @@
       </div>
     </div>
 
-    <!-- 4-2. 지문 수정 박스 (수정 버튼 클릭 시 표시) -->
+    <!-- 5-2. 지문 수정 박스 -->
     <div id="kr-edit-passage-box" class="hidden" style="background:#fffbeb; border:2px solid #fcd34d; border-radius:10px; padding:16px; margin-bottom:16px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
         <strong id="kr-edit-box-title" style="font-size:15px; color:#92400e;">✏️ 읽기 지문 수정</strong>
@@ -277,7 +310,7 @@
       </form>
     </div>
 
-    <!-- 4-3. 새 지문 등록 폼 -->
+    <!-- 5-3. 새 지문 등록 폼 -->
     <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:16px; margin-bottom:16px;">
       <h4 id="kr-new-box-title" style="margin:0 0 10px 0;">새 읽기 지문 등록</h4>
       <form onsubmit="handleCreateReadingPassage(event)">
@@ -319,7 +352,7 @@
       </form>
     </div>
 
-    <!-- 4-4. 등록된 지문 필터(단일 그룹 선택) + 검색 + 페이지네이션 -->
+    <!-- 5-4. 등록된 지문 필터 + 검색 + 페이지네이션 -->
     <div style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:14px;">
       <div class="row" style="margin-bottom:10px;">
         <div style="flex:1.5;">
