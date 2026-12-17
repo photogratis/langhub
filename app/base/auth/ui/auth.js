@@ -79,9 +79,12 @@ async function handleLogin(e) {
 
   localStorage.setItem("access_token", data.access_token);
   await checkCurrentUser();
+  await fetchToolsList();
 
   if (sessionStorage.getItem("kexam_guest_pending_result") && availableMenus.some(m => m.module_id === "korean_exam")) {
     await openModule("korean_exam");
+  } else if (localStorage.getItem("kr_guest_attempt_records_v1") && availableMenus.some(m => m.module_id === "korean_reading")) {
+    await openModule("korean_reading");    
   } else {
     await openToolsDirectory();
   }
