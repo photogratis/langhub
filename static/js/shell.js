@@ -486,5 +486,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   applyShellLanguage();
   await checkCurrentUser();
   await fetchToolsList();
-  await openToolsDirectory();
+
+  const initialModuleId = new URLSearchParams(window.location.search).get("module");
+  if (initialModuleId && availableMenus.some(m => m.module_id === initialModuleId)) {
+    await openModule(initialModuleId);
+  } else {
+    await openToolsDirectory();
+  }
 });
