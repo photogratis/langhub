@@ -119,29 +119,36 @@ def list_public_reading_attempts(
 @router.get("/staff/attempts")
 def list_all_reading_attempts_for_staff(
     passage_id: Optional[str] = Query(None),
-    visibility: Optional[str] = Query(None),  # "public" | "private" | None
+    visibility: Optional[str] = Query(None),
     q: Optional[str] = Query(None),
     staff: dict = Depends(require_teacher_or_admin),
 ):
-    query = (
-        supabase.table("reading_attempts")
-        .select("*, reading_passages(title, level)")
-        .order("created_at", desc=True)
-    )
+    def _build_query(select_expr: str):
+        qry = (
+            supabase.table("reading_attempts")
+            .select(select_expr)
+            .order("created_at", desc=True)
+        )
+        if passage_id and passage_id.strip():
+            qry = qry.eq("passage_id", passage_id.strip())
+        if visibility == "public":
+            qry = qry.eq("is_public", True)
+        elif visibility == "private":
+            qry = qry.eq("is_public", False)
+        if q and q.strip():
+            qry = qry.ilike("user_nickname", f"%{q.strip()}%")
+        return qry.limit(200)
 
-    if passage_id and passage_id.strip():
-        query = query.eq("passage_id", passage_id.strip())
-
-    if visibility == "public":
-        query = query.eq("is_public", True)
-    elif visibility == "private":
-        query = query.eq("is_public", False)
-
-    if q and q.strip():
-        query = query.ilike("user_nickname", f"%{q.strip()}%")
-
-    res = query.limit(200).execute()
-    return res.data or []
+    try:
+        res = _build_query("*, reading_passages(title, level)").execute()
+        return res.data or []
+    except Exception:
+        # 관계형 조인 캐시 이슈 발생 시 기본 컬럼으로 폴백 조회
+        try:
+            res = _build_query("*").execute()
+            return res.data or []
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"전체 녹음 조회 오류: {str(e)}")
 
 
 ### =========================================================

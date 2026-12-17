@@ -5,6 +5,36 @@
  * - 관리자(ADMIN): 공개 + 비공개 모든 녹음 청취 및 모든 녹음 삭제 가능
  * ========================================================= */
 
+async function ensureStaffPassageDropdownPopulated() {
+  const sel = document.getElementById("kr-staff-filter-passage");
+  if (!sel) return;
+
+  if (!Array.isArray(kreadingPassagesCache) || kreadingPassagesCache.length === 0) {
+    try {
+      const pRes = await fetch("/api/v1/modules/korean_reading/passages", {
+        headers: getAuthHeaders(false),
+      });
+      if (pRes.ok) {
+        kreadingPassagesCache = await pRes.json();
+      }
+    } catch (e) {
+      console.error("지문 필터 로드 실패:", e);
+    }
+  }
+
+  if (sel.options.length <= 1 && Array.isArray(kreadingPassagesCache) && kreadingPassagesCache.length > 0) {
+    const prev = sel.value;
+    sel.innerHTML = `<option value="">${tKr("opt_staff_all_passages")}</option>`;
+    kreadingPassagesCache.forEach(p => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.title;
+      sel.appendChild(opt);
+    });
+    sel.value = prev;
+  }
+}
+
 async function loadStaffReadingAttempts() {
   const container = document.getElementById("kr-staff-attempts-list");
   const summaryEl = document.getElementById("kr-staff-attempts-summary");
@@ -13,6 +43,9 @@ async function loadStaffReadingAttempts() {
     container.innerHTML = `<p style="color:#b91c1c; text-align:center; padding:20px;">교사 또는 관리자 권한이 필요합니다.</p>`;
     return;
   }
+
+  container.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">녹음 목록을 불러오는 중...</p>`;
+  await ensureStaffPassageDropdownPopulated();
 
   const passageId = document.getElementById("kr-staff-filter-passage")?.value || "";
   const visibility = document.getElementById("kr-staff-filter-visibility")?.value || "";
@@ -23,11 +56,20 @@ async function loadStaffReadingAttempts() {
   if (visibility) params.append("visibility", visibility);
   if (q) params.append("q", q);
 
-  const res = await fetch(`/api/v1/modules/korean_reading/staff/attempts?${params.toString()}`, {
-    headers: getAuthHeaders(false),
-  });
+  let res;
+  try {
+    res = await fetch(`/api/v1/modules/korean_reading/staff/attempts?${params.toString()}`, {
+      headers: getAuthHeaders(false),
+    });
+  } catch (err) {
+    container.innerHTML = `<p style="color:#b91c1c; text-align:center; padding:20px;">네트워크 오류: ${err.message}</p>`;
+    return;
+  }
+
   if (!res.ok) {
-    container.innerHTML = `<p style="color:#b91c1c;">전체 녹음 목록을 불러오지 못했습니다.</p>`;
+    const errData = await res.json().catch(() => ({}));
+    const detail = errData.detail || `HTTP ${res.status}`;
+    container.innerHTML = `<p style="color:#b91c1c; text-align:center; padding:20px;">전체 녹음 목록을 불러오지 못했습니다. (${detail})</p>`;
     return;
   }
 
