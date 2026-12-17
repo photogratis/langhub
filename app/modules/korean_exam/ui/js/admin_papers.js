@@ -57,7 +57,7 @@ function buildQuestionDetailPreview(item) {
 }
 
 /* =========================================================
- * 1. 좌측: 문제은행 문항 피커
+ * 1. 상단: 문제은행 문항 피커
  * ========================================================= */
 async function loadPaperPickerQuestions(page = 1) {
   paperPickerPage = page;
@@ -95,7 +95,7 @@ async function loadPaperPickerQuestions(page = 1) {
       const isAdded = selectedIds.has(String(item.id));
       const grp = item.exam_question_groups?.title;
       return `
-        <div style="border-bottom:1px solid #e2e8f0; padding:8px 4px; display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+        <div style="border-bottom:1px solid #e2e8f0; padding:8px 4px; display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
           <div style="font-size:12.5px; line-height:1.4; flex:1; min-width:0;">
             <div>
               <span class="pos-badge" style="font-size:10.5px;">${item.level} · ${item.category}</span>
@@ -108,7 +108,7 @@ async function loadPaperPickerQuestions(page = 1) {
           <button
             type="button"
             class="${isAdded ? "secondary" : ""}"
-            style="padding:5px 9px; font-size:11.5px; white-space:nowrap; flex-shrink:0;"
+            style="padding:5px 10px; font-size:12px; white-space:nowrap; flex-shrink:0;"
             onclick="addQuestionToPaper('${item.id}')"
           >
             ${isAdded ? "✓ 담김" : "+ 담기"}
@@ -128,7 +128,7 @@ async function loadPaperPickerQuestions(page = 1) {
 }
 
 /* =========================================================
- * 2. 우측: 선택된 문항 리스트 (컴팩트 아코디언 + 호버 미리보기 + 순서 변경)
+ * 2. 하단: 선택된 문항 리스트 (컴팩트 아코디언 + 호버 미리보기 + 순서 변경)
  * ========================================================= */
 function addQuestionToPaper(qid) {
   if (paperSelectedItems.some(it => String(it.question_id) === String(qid))) return;
@@ -225,12 +225,12 @@ function handlePaperItemDragEnd(e) {
   e.currentTarget.style.opacity = "1";
 }
 
-/* 제목 마우스 호버 시 플로팅 상세 미리보기 */
+/* 제목 마우스 호버 시 플로팅 상세 미리보기 (세로 배치에 맞춰 제목 위/아래 표시) */
 function showPaperItemHoverPreview(e, idx) {
   const item = paperSelectedItems[idx];
   const popover = document.getElementById("kp-hover-preview-popover");
   if (!item || !item.raw_question || !popover) return;
-  if (item.expanded) return; // 이미 아코디언으로 펼쳐져 있으면 중복 팝오버 생략
+  if (item.expanded) return;
 
   const q = item.raw_question;
   popover.innerHTML = `
@@ -246,17 +246,14 @@ function showPaperItemHoverPreview(e, idx) {
 
   const rect = e.currentTarget.getBoundingClientRect();
   const popRect = popover.getBoundingClientRect();
-  let left = rect.left - popRect.width - 12;
-  if (left < 12) {
-    left = Math.min(window.innerWidth - popRect.width - 12, rect.left);
-  }
-  let top = rect.top;
-  if (top + popRect.height > window.innerHeight - 12) {
-    top = Math.max(12, window.innerHeight - popRect.height - 12);
+  const left = Math.max(12, Math.min(window.innerWidth - popRect.width - 12, rect.left));
+  let top = rect.top - popRect.height - 8;
+  if (top < 12) {
+    top = Math.min(window.innerHeight - popRect.height - 12, rect.bottom + 8);
   }
 
-  popover.style.left = `${Math.max(12, left)}px`;
-  popover.style.top = `${top}px`;
+  popover.style.left = `${left}px`;
+  popover.style.top = `${Math.max(12, top)}px`;
 }
 
 function hidePaperItemHoverPreview() {
@@ -270,7 +267,7 @@ function renderPaperSelectedItems() {
   if (!container) return;
 
   if (!paperSelectedItems.length) {
-    container.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center; padding:36px 10px;">좌측 문제은행에서 <b>[+ 담기]</b> 버튼을 눌러 출제할 문항을 추가하세요.</p>`;
+    container.innerHTML = `<p style="color:#64748b; font-size:12.5px; text-align:center; padding:28px 10px;">위쪽 문제은행에서 <b>[+ 담기]</b> 버튼을 눌러 출제할 문항을 추가하세요.</p>`;
     return;
   }
 
@@ -289,19 +286,19 @@ function renderPaperSelectedItems() {
           ondragleave="handlePaperItemDragLeave(event)"
           ondrop="handlePaperItemDrop(event, ${idx})"
           ondragend="handlePaperItemDragEnd(event)"
-          style="border:1px solid ${isExpanded ? "#93c5fd" : "#e2e8f0"}; background:${isExpanded ? "#f8fafc" : "#fff"}; border-radius:7px; padding:7px 8px; margin-bottom:6px; transition:0.15s;"
+          style="border:1px solid ${isExpanded ? "#93c5fd" : "#e2e8f0"}; background:${isExpanded ? "#f8fafc" : "#fff"}; border-radius:7px; padding:8px 10px; margin-bottom:6px; transition:0.15s;"
         >
           <!-- 상단 한 줄 컴팩트 헤더 (제목 중심) -->
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-            <div style="display:flex; align-items:center; gap:5px; flex:1; min-width:0;">
-              <span title="드래그하여 순서 변경" style="cursor:grab; color:#94a3b8; font-size:13px; user-select:none; padding:0 2px;">☰</span>
-              <div style="display:flex; flex-direction:column; gap:1px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:0;">
+              <span title="드래그하여 순서 변경" style="cursor:grab; color:#94a3b8; font-size:14px; user-select:none; padding:0 2px;">☰</span>
+              <div style="display:flex; gap:2px;">
                 <button
                   type="button"
                   class="secondary"
                   title="위로 이동"
                   ${isFirst ? "disabled" : ""}
-                  style="padding:0 4px; font-size:9px; line-height:1.2; opacity:${isFirst ? "0.35" : "1"};"
+                  style="padding:2px 5px; font-size:10px; line-height:1.2; opacity:${isFirst ? "0.35" : "1"};"
                   onclick="movePaperItem(${idx}, -1)"
                 >▲</button>
                 <button
@@ -309,37 +306,38 @@ function renderPaperSelectedItems() {
                   class="secondary"
                   title="아래로 이동"
                   ${isLast ? "disabled" : ""}
-                  style="padding:0 4px; font-size:9px; line-height:1.2; opacity:${isLast ? "0.35" : "1"};"
+                  style="padding:2px 5px; font-size:10px; line-height:1.2; opacity:${isLast ? "0.35" : "1"};"
                   onclick="movePaperItem(${idx}, 1)"
                 >▼</button>
               </div>
               <span class="tag" style="background:#1e293b; color:#fff; font-size:11px; flex-shrink:0;">${idx + 1}번</span>
+              <span class="pos-badge" style="font-size:10.5px; flex-shrink:0;">${q.level || "-"} · ${q.category || "-"}</span>
               <div
                 onmouseenter="showPaperItemHoverPreview(event, ${idx})"
                 onmouseleave="hidePaperItemHoverPreview()"
                 onclick="toggleSelectedPaperItemAccordion(${idx})"
-                style="font-size:12.5px; font-weight:600; color:#0f172a; cursor:pointer; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:${isExpanded ? "normal" : "nowrap"};"
+                style="font-size:13px; font-weight:600; color:#0f172a; cursor:pointer; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:${isExpanded ? "normal" : "nowrap"};"
               >
-                <span style="color:#2563eb; font-size:11px; margin-right:3px;">${isExpanded ? "▾" : "▸"}</span>
+                <span style="color:#2563eb; font-size:11px; margin-right:4px;">${isExpanded ? "▾" : "▸"}</span>
                 ${escapeHtmlAttr(q.prompt_text || "(발문 없음)")}
               </div>
             </div>
 
-            <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+            <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
               <input
                 type="number"
                 min="1"
                 value="${item.points}"
                 title="문항 배점"
-                style="width:48px; padding:3px 4px; font-size:12px; text-align:right;"
+                style="width:52px; padding:3px 5px; font-size:12px; text-align:right;"
                 onchange="updatePaperItemPoints(${idx}, this.value)"
               />
-              <span style="font-size:11px; color:#475569;">점</span>
+              <span style="font-size:11.5px; color:#475569;">점</span>
               <button
                 type="button"
                 class="danger"
                 title="시험지에서 제외"
-                style="padding:3px 6px; font-size:11px;"
+                style="padding:3px 7px; font-size:11px;"
                 onclick="removeQuestionFromPaper(${idx})"
               >✕</button>
             </div>
@@ -349,9 +347,6 @@ function renderPaperSelectedItems() {
           ${
             isExpanded
               ? `<div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
-                  <div style="margin-bottom:4px;">
-                    <span class="pos-badge" style="font-size:10.5px;">${q.question_type === "MCQ" ? "객관식" : "주관식"} · ${q.level || "-"} · ${q.category || "-"}</span>
-                  </div>
                   ${buildQuestionDetailPreview(q)}
                 </div>`
               : ""
