@@ -4,6 +4,7 @@
  * ========================================================= */
 
 async function loadReadingPassages(page = 1) {
+  const container = document.getElementById("kr-passage-list");
   const groupId = document.getElementById("kr-filter-group")?.value || "";
   const level = document.getElementById("kr-filter-level")?.value || "";
   const tag = document.getElementById("kr-filter-tag")?.value.trim() || "";
@@ -21,7 +22,13 @@ async function loadReadingPassages(page = 1) {
   const res = await fetch(`/api/v1/modules/korean_reading/passages?${params.toString()}`, {
     headers: getAuthHeaders(false),
   });
-  if (!res.ok) return;
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    if (container) {
+      container.innerHTML = `<p style="color:#b91c1c; text-align:center; padding:20px;">지문 목록을 불러오지 못했습니다. (${errData.detail || `HTTP ${res.status}`})</p>`;
+    }
+    return;
+  }
 
   const items = await res.json();
   items.sort((a, b) => (a.group_order || 1) - (b.group_order || 1));
@@ -143,7 +150,6 @@ function selectReadingPassage(passageId) {
   );
   document.getElementById("kr-active-content").textContent = p.content;
 
-  // 같은 그룹 내 이전/다음 지문 버튼 제어
   const siblings = p.group_id
     ? kreadingPassagesCache
         .filter(item => String(item.group_id) === String(p.group_id))
@@ -155,7 +161,6 @@ function selectReadingPassage(passageId) {
     .getElementById("kr-btn-next-passage")
     .classList.toggle("hidden", idx < 0 || idx >= siblings.length - 1);
 
-  // 상태 초기화
   document.getElementById("kr-vad-status").textContent = tKr("vad_ready");
   document.getElementById("kr-vad-status").style.color = "#38bdf8";
   document.getElementById("kr-live-timer").textContent = `0.00${tKr("sec_unit")}`;
@@ -283,14 +288,12 @@ async function startReadingRecording() {
   };
   krMediaRecorder.start(200);
 
-  // AudioContext 기반 실시간 음량(VAD) 측정
   krAudioContext = new (window.AudioContext || window.webkitAudioContext)();
   const source = krAudioContext.createMediaStreamSource(krMediaStream);
   krAnalyser = krAudioContext.createAnalyser();
   krAnalyser.fftSize = 512;
   source.connect(krAnalyser);
 
-  // Web Speech API 한국어 실시간 음성 인식
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (SpeechRec) {
     krSpeechRecognition = new SpeechRec();
@@ -399,7 +402,6 @@ async function stopAndSubmitReading() {
   statusEl.textContent = tKr("vad_analyzing");
   statusEl.style.color = "#38bdf8";
 
-  // MediaRecorder 종료 후 최종 Blob 확보
   const audioBlob = await new Promise(resolve => {
     const rec = krMediaRecorder;
     if (!rec || rec.state === "inactive") {
@@ -440,7 +442,6 @@ async function stopAndSubmitReading() {
   statusEl.textContent = tKr("vad_done");
   statusEl.style.color = "#4ade80";
 
-  // 리포트 렌더링
   const visBadge = document.getElementById("kr-res-visibility-badge");
   visBadge.textContent = data.is_public ? tKr("badge_public") : tKr("badge_private");
   visBadge.style.background = data.is_public ? "#dcfce7" : "#f1f5f9";

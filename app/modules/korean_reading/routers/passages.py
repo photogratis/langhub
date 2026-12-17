@@ -51,6 +51,7 @@ def create_reading_group(
         "level": req.level.strip() or "초급",
         "tags": tags,
         "author_id": str(staff["id"]),
+        "author_name": staff.get("nickname") or staff.get("email") or "선생님",
     }
     res = supabase.table("reading_passage_groups").insert(payload).execute()
     if not res.data:
@@ -69,6 +70,12 @@ def update_reading_group(
     )
     if not existing.data:
         raise HTTPException(status_code=404, detail="그룹을 찾을 수 없습니다.")
+
+    row = existing.data[0]
+    if str(staff.get("grade") or "").upper() != "ADMIN" and str(
+        row.get("author_id")
+    ) != str(staff["id"]):
+        raise HTTPException(status_code=403, detail="본인이 생성한 그룹만 수정할 수 있습니다.")
 
     tags = [t.strip() for t in req.tags if t.strip()]
     payload = {
@@ -99,6 +106,12 @@ def delete_reading_group(
     )
     if not existing.data:
         raise HTTPException(status_code=404, detail="그룹을 찾을 수 없습니다.")
+
+    row = existing.data[0]
+    if str(staff.get("grade") or "").upper() != "ADMIN" and str(
+        row.get("author_id")
+    ) != str(staff["id"]):
+        raise HTTPException(status_code=403, detail="본인이 생성한 그룹만 삭제할 수 있습니다.")
 
     supabase.table("reading_passages").update({"group_id": None}).eq(
         "group_id", group_id
@@ -132,10 +145,10 @@ def list_reading_passages(
 
     if level:
         query = query.eq("level", level)
-    if tag:
-        query = query.contains("tags", [tag])
-    if q:
-        query = query.ilike("title", f"%{q}%")
+    if tag and tag.strip():
+        query = query.contains("tags", [tag.strip()])
+    if q and q.strip():
+        query = query.ilike("title", f"%{q.strip()}%")
 
     res = query.execute()
     return res.data or []
@@ -160,7 +173,7 @@ def create_reading_passage(
         "char_count": char_count,
         "word_count": word_count,
         "author_id": str(staff["id"]),
-        "author_name": staff.get("nickname", "선생님"),
+        "author_name": staff.get("nickname") or staff.get("email") or "선생님",
     }
     res = supabase.table("reading_passages").insert(payload).execute()
     if not res.data:
