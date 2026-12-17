@@ -85,7 +85,38 @@ async def submit_reading_attempt(
 
 
 ### =========================================================
-### 2. 공개 녹음 목록 조회 (모든 사용자)
+### 2. 특정 지문의 응시 기록 조회 (상세페이지용: 관리자=전체, 나머지=공개만)
+### =========================================================
+@router.get("/passages/{passage_id}/attempts")
+def list_passage_attempts_for_detail(
+    passage_id: str,
+    sort: str = Query("recent"),
+    user: Optional[dict] = Depends(require_module_access("korean_reading")),
+):
+    is_admin = bool(user and str(user.get("grade") or "").strip().upper() == "ADMIN")
+
+    query = (
+        supabase.table("reading_attempts")
+        .select("*")
+        .eq("passage_id", passage_id)
+    )
+
+    if not is_admin:
+        query = query.eq("is_public", True)
+
+    if sort == "accuracy":
+        query = query.order("accuracy_score", desc=True).order("cpm", desc=True)
+    elif sort == "speed":
+        query = query.order("cpm", desc=True).order("accuracy_score", desc=True)
+    else:
+        query = query.order("created_at", desc=True)
+
+    res = query.limit(100).execute()
+    return res.data or []
+
+
+### =========================================================
+### 3. 공개 녹음 목록 조회 (모든 사용자)
 ### =========================================================
 @router.get("/public-attempts")
 def list_public_reading_attempts(
@@ -114,7 +145,7 @@ def list_public_reading_attempts(
 
 
 ### =========================================================
-### 3. 교사·관리자 전용: 전체 녹음 조회 (공개 + 비공개 모두 포함)
+### 4. 교사·관리자 전용: 전체 녹음 조회 (공개 + 비공개 모두 포함)
 ### =========================================================
 @router.get("/staff/attempts")
 def list_all_reading_attempts_for_staff(
@@ -143,7 +174,6 @@ def list_all_reading_attempts_for_staff(
         res = _build_query("*, reading_passages(title, level)").execute()
         return res.data or []
     except Exception:
-        # 관계형 조인 캐시 이슈 발생 시 기본 컬럼으로 폴백 조회
         try:
             res = _build_query("*").execute()
             return res.data or []
@@ -152,7 +182,7 @@ def list_all_reading_attempts_for_staff(
 
 
 ### =========================================================
-### 4. 내 읽기 기록 조회
+### 5. 내 읽기 기록 조회
 ### =========================================================
 @router.get("/my-attempts")
 def list_my_reading_attempts(current_user: dict = Depends(get_current_user)):
@@ -168,7 +198,7 @@ def list_my_reading_attempts(current_user: dict = Depends(get_current_user)):
 
 
 ### =========================================================
-### 5. 기록 공개/비공개 전환 토글 (본인 또는 관리자)
+### 6. 기록 공개/비공개 전환 토글 (본인 또는 관리자)
 ### =========================================================
 @router.patch("/attempts/{attempt_id}/visibility")
 def update_attempt_visibility(
@@ -197,7 +227,7 @@ def update_attempt_visibility(
 
 
 ### =========================================================
-### 6. 녹음 기록 삭제 (본인 또는 관리자만 가능 / 선생님은 타인 삭제 불가)
+### 7. 녹음 기록 삭제 (본인 또는 관리자만 가능 / 선생님은 타인 삭제 불가)
 ### =========================================================
 @router.delete("/attempts/{attempt_id}")
 def delete_reading_attempt(

@@ -54,7 +54,7 @@
     <div id="kr-passage-list"></div>
     <div id="kr-test-pagination" style="margin-top:12px;"></div>
 
-    <!-- 선택된 지문 녹음 & 평가 패널 -->
+    <!-- 선택된 지문 상세 · 녹음 & 평가 패널 -->
     <div id="kr-active-panel" class="hidden" style="background:#fff; border:2px solid #cbd5e1; border-radius:12px; padding:18px; margin-top:16px;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
         <div>
@@ -70,12 +70,23 @@
         </div>
       </div>
 
-      <!-- TTS 미리듣기 -->
+      <!-- TTS 미리듣기 (배속 자유 조절 + 0.6x / 0.8x / 1.0x 프리셋) -->
       <div style="background:#f1f5f9; border-radius:8px; padding:10px 12px; margin-bottom:12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
         <span id="kr-lbl-tts" style="font-size:13px; font-weight:600; color:#334155;">🔊 지문 미리 듣기 (TTS)</span>
-        <div style="display:flex; gap:6px;">
-          <button type="button" id="kr-btn-tts-normal" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="speakReadingPassage(1.0)">▶️ 보통 속도 (1.0x)</button>
-          <button type="button" id="kr-btn-tts-slow" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="speakReadingPassage(0.8)">🐢 천천히 듣기 (0.8x)</button>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <select id="kr-tts-rate" onchange="onKrTtsRateChange()" style="width:auto; padding:4px 8px; font-size:12px; height:30px;">
+            <option value="0.5">0.5x</option>
+            <option value="0.6">0.6x (매우 천천히)</option>
+            <option value="0.7">0.7x</option>
+            <option value="0.8">0.8x (천천히)</option>
+            <option value="0.9">0.9x</option>
+            <option value="1.0" selected>1.0x (보통)</option>
+            <option value="1.2">1.2x (빠르게)</option>
+          </select>
+          <button type="button" id="kr-btn-tts-play" style="padding:5px 10px; font-size:12px;" onclick="speakReadingPassage()">▶️ 듣기</button>
+          <button type="button" id="kr-btn-tts-very-slow" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="speakReadingPassage(0.6)">🐌 0.6x</button>
+          <button type="button" id="kr-btn-tts-slow" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="speakReadingPassage(0.8)">🐢 0.8x</button>
+          <button type="button" id="kr-btn-tts-normal" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="speakReadingPassage(1.0)">⚡ 1.0x</button>
           <button type="button" id="kr-btn-tts-stop" class="secondary" style="padding:5px 10px; font-size:12px;" onclick="stopReadingTts()">⏹️ 정지</button>
         </div>
       </div>
@@ -143,6 +154,19 @@
         </div>
         <audio id="kr-res-audio" controls style="width:100%; height:38px; margin-bottom:10px;"></audio>
         <button type="button" id="kr-btn-retry" class="secondary" onclick="retryCurrentReading()">🔄 다시 도전하기</button>
+      </div>
+
+      <!-- 이 지문을 읽은 사람들의 기록 영역 -->
+      <div id="kr-passage-attempts-section" style="margin-top:20px; border-top:2px solid #e2e8f0; padding-top:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <h4 id="kr-passage-attempts-title" style="margin:0; font-size:15px;">🎧 이 지문을 읽은 사람들의 기록</h4>
+          <select id="kr-detail-attempts-sort" onchange="loadPassageDetailAttempts()" style="width:auto; padding:4px 10px; font-size:12px; height:32px;">
+            <option value="recent">최신 등록순</option>
+            <option value="accuracy">정확도 높은순</option>
+            <option value="speed">읽기 속도순 (CPM)</option>
+          </select>
+        </div>
+        <div id="kr-passage-attempts-list"></div>
       </div>
     </div>
   </div>

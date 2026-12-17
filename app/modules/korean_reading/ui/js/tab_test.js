@@ -1,6 +1,6 @@
 /* =========================================================
  * korean_reading/ui/js/tab_test.js
- * 메뉴 1: 읽기 테스트 (지문 필터·페이지네이션, TTS, VAD 음성녹음, 채점 리포트)
+ * 메뉴 1: 읽기 테스트 (지문 필터·페이지네이션, TTS 배속조절, VAD 음성녹음, 채점 리포트, 지문별 응시자 목록)
  * ========================================================= */
 
 async function loadReadingPassages(page = 1) {
@@ -174,6 +174,8 @@ function selectReadingPassage(passageId) {
   const panel = document.getElementById("kr-active-panel");
   panel.classList.remove("hidden");
   panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+  loadPassageDetailAttempts();
 }
 
 function navigateInGroup(delta) {
@@ -200,15 +202,120 @@ function retryCurrentReading() {
 }
 
 /* =========================================================
-   TTS 지문 미리듣기
+   상세페이지 내 해당 지문 응시자 데이터 조회 및 삭제
+   (관리자: 공개+비공개 전체 조회 및 전체 삭제 / 나머지: 공개만 조회 및 본인 기록 삭제)
    ========================================================= */
-function speakReadingPassage(rate = 1.0) {
+async function loadPassageDetailAttempts() {
+  const container = document.getElementById("kr-passage-attempts-list");
+  if (!container || !selectedReadingPassage) return;
+
+  const sort = document.getElementById("kr-detail-attempts-sort")?.value || "recent";
+  const params = new URLSearchParams();
+  if (sort) params.append("sort", sort);
+
+  const res = await fetch(
+    `/api/v1/modules/korean_reading/passages/${selectedReadingPassage.id}/attempts?${params.toString()}`,
+    { headers: getAuthHeaders(false) }
+  );
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    container.innerHTML = `<p style="color:#b91c1c; font-size:13px;">기록을 불러오지 못했습니다. (${err.detail || `HTTP ${res.status}`})</p>`;
+    return;
+  }
+
+  const items = await res.json();
+  if (!items.length) {
+    container.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px; font-size:13px;">${tKr("empty_passage_attempts")}</p>`;
+    return;
+  }
+
+  const isAdmin = isReadingAdminUser();
+
+  container.innerHTML = items
+    .map((item, idx) => {
+      const isOwner = currentUser && item.user_id && String(item.user_id) === String(currentUser.id);
+      const canDelete = isAdmin || isOwner;
+
+      const visBadge = isAdmin
+        ? item.is_public
+          ? `<span class="tag" style="background:#dcfce7; color:#166534; margin-left:6px;">${tKr("badge_vis_pub")}</span>`
+          : `<span class="tag" style="background:#f1f5f9; color:#475569; margin-left:6px;">${tKr("badge_vis_priv")}</span>`
+        : "";
+
+      const deleteBtnHtml = canDelete
+        ? `<button type="button" style="background:#dc2626; padding:4px 10px; font-size:12px;" onclick="deletePassageDetailAttempt('${item.id}')">${tKr("btn_delete")}</button>`
+        : "";
+
+      return `
+        <div class="word-card" style="background:#f8fafc; margin-bottom:8px; padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <div>
+              <span class="tag" style="background:${idx === 0 ? "#f59e0b" : "#334155"}; color:#fff;">#${idx + 1}</span>
+              <strong style="margin-left:6px;">${item.user_nickname}</strong>
+              ${visBadge}
+              <span style="font-size:12px; color:#64748b; margin-left:6px;">${new Date(item.created_at).toLocaleString()}</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="font-size:13px;">
+                ${tKr("acc_lbl")} <b style="color:#16a34a;">${item.accuracy_score}%</b> · 
+                ${tKr("speed_lbl")} <b style="color:#2563eb;">${item.cpm} CPM</b> (${item.duration_seconds}${tKr("sec_unit")})
+              </span>
+              ${deleteBtnHtml}
+            </div>
+          </div>
+          <audio controls src="${item.audio_url}" style="width:100%; height:36px;"></audio>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function deletePassageDetailAttempt(attemptId) {
+  if (!confirm("이 녹음 기록을 영구 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/modules/korean_reading/attempts/${attemptId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(data.detail || "녹음 삭제에 실패했습니다.", true);
+
+  showMsg("녹음 기록이 삭제되었습니다.");
+  loadPassageDetailAttempts();
+}
+
+/* =========================================================
+   TTS 지문 미리듣기 (사용자 배속 선택 + 프리셋 버튼)
+   ========================================================= */
+function speakReadingPassage(explicitRate = null) {
   if (!selectedReadingPassage || !("speechSynthesis" in window)) return;
   stopReadingTts();
+
+  const rateSel = document.getElementById("kr-tts-rate");
+  let rate = 1.0;
+
+  if (typeof explicitRate === "number" && !Number.isNaN(explicitRate)) {
+    rate = explicitRate;
+    if (rateSel) {
+      const rateStr = rate.toFixed(1);
+      if ([...rateSel.options].some(o => o.value === rateStr)) {
+        rateSel.value = rateStr;
+      }
+    }
+  } else if (rateSel) {
+    rate = parseFloat(rateSel.value || "1.0") || 1.0;
+  }
+
   const utter = new SpeechSynthesisUtterance(selectedReadingPassage.content);
   utter.lang = "ko-KR";
   utter.rate = rate;
   window.speechSynthesis.speak(utter);
+}
+
+function onKrTtsRateChange() {
+  if (typeof window !== "undefined" && "speechSynthesis" in window && window.speechSynthesis.speaking) {
+    speakReadingPassage();
+  }
 }
 
 function stopReadingTts() {
@@ -464,4 +571,7 @@ async function stopAndSubmitReading() {
   const resBox = document.getElementById("kr-result-box");
   resBox.classList.remove("hidden");
   resBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+  // 상세페이지 하단 응시자 목록도 즉시 최신화
+  loadPassageDetailAttempts();
 }
