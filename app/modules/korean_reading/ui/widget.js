@@ -41,7 +41,27 @@ function isReadingAdminUser() {
   return String(currentUser.grade || "").trim().toUpperCase() === "ADMIN";
 }
 
+function checkMissingKrScripts() {
+  const missing = [];
+  if (typeof applyKreadingLanguage !== "function") missing.push("js/i18n.js");
+  if (typeof loadReadingPassages !== "function") missing.push("js/tab_test.js");
+  if (typeof loadPublicReadingAttempts !== "function") missing.push("js/tab_public.js");
+  if (typeof loadMyReadingAttempts !== "function") missing.push("js/tab_my.js");
+  if (typeof loadStaffReadingAttempts !== "function") missing.push("js/tab_staff_attempts.js");
+  if (typeof loadReadingGroups !== "function" || typeof loadAdminReadingPassages !== "function") {
+    missing.push("js/tab_admin.js");
+  }
+  if (missing.length > 0) {
+    showMsg(
+      `모듈 스크립트 일부가 로드되지 않았습니다: ${missing.join(", ")} (manifest.json 및 ui/js 경로를 확인해 주세요)`,
+      true
+    );
+  }
+}
+
 async function initKoreanReadingModule() {
+  checkMissingKrScripts();
+
   if (typeof cleanupReadingAudioEngine === "function") cleanupReadingAudioEngine();
   if (typeof stopReadingTts === "function") stopReadingTts();
 
@@ -69,7 +89,7 @@ async function initKoreanReadingModule() {
   switchKreadingTab("test");
 }
 
-function switchKreadingTab(tabName) {
+async function switchKreadingTab(tabName) {
   krActiveTab = tabName;
   clearMsg();
   if (typeof cleanupReadingAudioEngine === "function") cleanupReadingAudioEngine();
@@ -88,15 +108,36 @@ function switchKreadingTab(tabName) {
     if (view) view.classList.toggle("hidden", t !== tabName);
   });
 
-  if (tabName === "test" && typeof loadReadingPassages === "function") {
-    loadReadingPassages(krTestPage);
-  } else if (tabName === "public" && typeof loadPublicReadingAttempts === "function") {
-    loadPublicReadingAttempts();
-  } else if (tabName === "my" && typeof loadMyReadingAttempts === "function") {
-    loadMyReadingAttempts();
-  } else if (tabName === "staff-attempts" && typeof loadStaffReadingAttempts === "function") {
-    loadStaffReadingAttempts();
-  } else if (tabName === "admin" && typeof loadAdminReadingPassages === "function") {
-    loadAdminReadingPassages(krAdminPage);
+  if (tabName === "test") {
+    if (typeof loadReadingGroups === "function" && kreadingGroupsCache.length === 0) {
+      await loadReadingGroups();
+    }
+    if (typeof loadReadingPassages === "function") {
+      await loadReadingPassages(krTestPage);
+    }
+  } else if (tabName === "public") {
+    if (typeof loadPublicReadingAttempts === "function") {
+      await loadPublicReadingAttempts();
+    }
+  } else if (tabName === "my") {
+    if (typeof loadMyReadingAttempts === "function") {
+      await loadMyReadingAttempts();
+    }
+  } else if (tabName === "staff-attempts") {
+    if (typeof loadStaffReadingAttempts === "function") {
+      await loadStaffReadingAttempts();
+    }
+  } else if (tabName === "admin") {
+    if (typeof loadReadingGroups === "function") {
+      await loadReadingGroups();
+    }
+    if (typeof loadAdminReadingPassages === "function") {
+      await loadAdminReadingPassages(krAdminPage);
+    } else {
+      const listEl = document.getElementById("kr-admin-passage-list");
+      if (listEl) {
+        listEl.innerHTML = `<p style="color:#b91c1c; text-align:center; padding:16px;">js/tab_admin.js 파일이 로드되지 않았습니다.</p>`;
+      }
+    }
   }
 }
