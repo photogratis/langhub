@@ -66,102 +66,87 @@ def _build_exam_sections_from_questions(
     points_override_map: Optional[Dict[str, int]] = None,
     preserve_exact_order: bool = False,
 ) -> list:
-    group_counts: Dict[str, int] = {}
+    """
+    문항 리스트를 그룹 단위로 묶습니다.
+    오답 재시험 등에서 그룹 내 문항이 1개만 출제되더라도
+    공통 지문 그룹(GROUP) 정보를 유지하여 그룹 제목·지시문·지문을 함께 노출합니다.
+    """
+    units: List[dict] = []
+    seen_groups: Dict[str, dict] = {}
+
     for q in questions:
+        qid = str(q["id"])
         gid = str(q.get("group_id") or "").strip()
+        pts = (
+            points_override_map.get(qid, int(q.get("points") or 10))
+            if points_override_map
+            else int(q.get("points") or 10)
+        )
+
+        choices = list(q.get("choices") or [])
+        if q.get("question_type") == "MCQ" and q.get("shuffle_choices", True) and len(choices) > 1:
+            random.shuffle(choices)
+
+        q_payload = {
+            "question_id": qid,
+            "question_type": q.get("question_type", "MCQ"),
+            "level": q.get("level", ""),
+            "category": q.get("category", ""),
+            "points": pts,
+            "prompt_text": q.get("prompt_text", ""),
+            "passage_text": q.get("passage_text", ""),
+            "image_url": q.get("image_url", ""),
+            "audio_url": q.get("audio_url", ""),
+            "tts_text": q.get("tts_text", ""),
+            "choices": choices,
+            "group_order": int(q.get("group_order") or 1),
+        }
+
         if gid and gid in group_map:
-            group_counts[gid] = group_counts.get(gid, 0) + 1
-
-    sections = []
-    display_no = 1
-
-    if preserve_exact_order:
-        idx = 0
-        while idx < len(questions):
-            q = questions[idx]
-            gid = str(q.get("group_id") or "").strip()
-            if gid and gid in group_map and group_counts.get(gid, 0) >= 2:
-                grp_qs = [q]
-                idx += 1
-                while idx < len(questions) and str(questions[idx].get("group_id") or "").strip() == gid:
-                    grp_qs.append(questions[idx])
-                    idx += 1
-
-                if len(grp_qs) >= 2:
-                    start_no = display_no
-                    formatted = []
-                    for item in grp_qs:
-                        formatted.append(_format_question_for_client(item, display_no, points_override_map))
-                        display_no += 1
-                    end_no = display_no - 1
-                    sections.append(
-                        {
-                            "section_type": "GROUP",
-                            "range_label": f"{start_no}~{end_no}번",
-                            "group_info": group_map[gid],
-                            "questions": formatted,
-                        }
-                    )
-                else:
-                    formatted = [_format_question_for_client(grp_qs[0], display_no, points_override_map)]
-                    display_no += 1
-                    sections.append(
-                        {
-                            "section_type": "SINGLE",
-                            "range_label": f"{display_no - 1}번",
-                            "group_info": None,
-                            "questions": formatted,
-                        }
-                    )
-            else:
-                formatted = [_format_question_for_client(q, display_no, points_override_map)]
-                display_no += 1
-                sections.append(
-                    {
-                        "section_type": "SINGLE",
-                        "range_label": f"{display_no - 1}번",
-                        "group_info": None,
-                        "questions": formatted,
-                    }
-                )
-                idx += 1
-        return sections
-
-    grouped_seen = set()
-    for q in questions:
-        gid = str(q.get("group_id") or "").strip()
-        if gid and gid in group_map and group_counts.get(gid, 0) >= 2:
-            if gid in grouped_seen:
-                continue
-            grouped_seen.add(gid)
-            grp_qs = [item for item in questions if str(item.get("group_id") or "").strip() == gid]
-            start_no = display_no
-            formatted = []
-            for item in grp_qs:
-                formatted.append(_format_question_for_client(item, display_no, points_override_map))
-                display_no += 1
-            end_no = display_no - 1
-            sections.append(
-                {
+            if gid not in seen_groups:
+                grp = group_map[gid]
+                unit = {
                     "section_type": "GROUP",
-                    "range_label": f"{start_no}~{end_no}번",
-                    "group_info": group_map[gid],
-                    "questions": formatted,
+                    "group_info": {
+                        "id": gid,
+                        "title": grp.get("title", ""),
+                        "instruction": grp.get("instruction", ""),
+                        "passage_text": grp.get("passage_text", ""),
+                        "image_url": grp.get("image_url", ""),
+                        "audio_url": grp.get("audio_url", ""),
+                        "tts_text": grp.get("tts_text", ""),
+                    },
+                    "questions": [q_payload],
                 }
-            )
+                seen_groups[gid] = unit
+                units.append(unit)
+            else:
+                seen_groups[gid]["questions"].append(q_payload)
         else:
-            formatted = [_format_question_for_client(q, display_no, points_override_map)]
-            display_no += 1
-            sections.append(
-                {
-                    "section_type": "SINGLE",
-                    "range_label": f"{display_no - 1}번",
-                    "group_info": None,
-                    "questions": formatted,
-                }
-            )
-    return sections
+            units.append({
+                "section_type": "SINGLE",
+                "group_info": None,
+                "questions": [q_payload],
+            })
 
+    if not preserve_exact_order:
+        for u in units:
+            if u["section_type"] == "GROUP":
+                u["questions"].sort(key=lambda x: x.get("group_order", 1))
+
+    display_no = 1
+    for u in units:
+        start_no = display_no
+        for q_item in u["questions"]:
+            q_item["display_no"] = display_no
+            display_no += 1
+        end_no = display_no - 1
+        if u["section_type"] == "GROUP" and u["group_info"]:
+            u["group_info"]["start_no"] = start_no
+            u["group_info"]["end_no"] = end_no
+            u["range_label"] = f"{start_no}번" if start_no == end_no else f"{start_no}~{end_no}번"
+
+    return units
 
 def generate_exam_from_paper(paper_id: str) -> dict:
     p_res = supabase.table("exam_papers").select("*").eq("id", paper_id).execute()

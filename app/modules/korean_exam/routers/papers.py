@@ -51,7 +51,7 @@ def create_exam_paper(
         or str(staff.get("email") or "").strip()
         or "선생님"
     )
-    payload = {
+    base_payload = {
         "title": req.title.strip(),
         "description": req.description.strip(),
         "level": req.level,
@@ -60,13 +60,24 @@ def create_exam_paper(
         "is_published": req.is_published,
         "items": items_data,
         "total_points": total_pts,
+    }
+    full_payload = {
+        **base_payload,
         "creator_id": str(staff["id"]),
         "creator_name": creator_name,
     }
+
     try:
-        res = supabase.table("exam_papers").insert(payload).execute()
+        res = supabase.table("exam_papers").insert(full_payload).execute()
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"시험지 DB 저장 오류: {str(e)}")
+        err_str = str(e)
+        if "PGRST204" in err_str or "creator_id" in err_str or "creator_name" in err_str:
+            try:
+                res = supabase.table("exam_papers").insert(base_payload).execute()
+            except Exception as e2:
+                raise HTTPException(status_code=500, detail=f"시험지 DB 저장 오류: {str(e2)}")
+        else:
+            raise HTTPException(status_code=500, detail=f"시험지 DB 저장 오류: {err_str}")
 
     if not res.data:
         raise HTTPException(status_code=500, detail="시험지 DB 저장에 실패했습니다.")
