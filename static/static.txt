@@ -1,0 +1,1321 @@
+================================================================================
+SOURCE CODE COLLECTION
+================================================================================
+수집 일시 : 2026-12-17 21:06:52.543587
+프로젝트 경로 : C:\dev\langhub\static
+전체 파일 수 : 4
+================================================================================
+
+
+################################################################################
+[1/4] FILE NAME : style.css
+FILE PATH : C:\dev\langhub\static\css\style.css
+RELATIVE PATH : css\style.css
+EXTENSION : .css
+################################################################################
+
+* { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+body { background: #f4f6f9; margin: 0; padding: 0; color: #1e293b; }
+header { background: #1e293b; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.nav-left, .nav-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.brand { font-weight: 800; font-size: 18px; color: #38bdf8; cursor: pointer; margin-right: 8px; }
+.menu-btn { background: #334155; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; }
+.menu-btn:hover { background: #475569; }
+.menu-btn.primary-nav { background: #0284c7; }
+.menu-btn.primary-nav:hover { background: #0369a1; }
+.menu-badge { font-size: 11px; background: #0284c7; padding: 2px 7px; border-radius: 10px; color: #fff; font-weight: 700; }
+.container { max-width: 960px; margin: 28px auto; padding: 0 16px; }
+.card { background: #fff; padding: 22px; border-radius: 10px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); margin-bottom: 18px; border: 1px solid #e2e8f0; }
+.hidden { display: none !important; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.row > div { flex: 1; min-width: 140px; }
+label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 4px; }
+input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+button { padding: 8px 14px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; }
+button:hover { background: #1d4ed8; }
+button.secondary { background: #64748b; }
+button.danger { background: #dc2626; padding: 4px 8px; font-size: 12px; }
+.msg { padding: 10px; border-radius: 6px; font-size: 13px; margin-bottom: 16px; display: none; text-align: center; }
+.msg.success { background: #dcfce7; color: #166534; display: block; }
+.msg.error { background: #fee2e2; color: #991b1b; display: block; }
+.word-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin-top: 12px; background: #f8fafc; }
+.tag { display: inline-block; background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; margin-right: 4px; }
+.pos-badge { background: #fef3c7; color: #92400e; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+th, td { border-bottom: 1px solid #e2e8f0; padding: 9px 8px; text-align: left; vertical-align: middle; }
+th { background: #f1f5f9; }
+
+/* 도구 런처 그리드 스타일 */
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.tool-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 18px;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.tool-card:hover {
+  border-color: #2563eb;
+  background: #eff6ff;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.12);
+}
+.tool-card-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 8px;
+}
+.tool-card-desc {
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+
+/* 자동완성 검색 피커 전용 스타일 */
+.picker-box { position: relative; }
+.picker-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: #fff;
+  border: 1px solid #94a3b8;
+  border-top: none;
+  border-radius: 0 0 6px 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  z-index: 100;
+  box-shadow: 0 6px 16px rgba(0,0,0,0.12);
+}
+.picker-item {
+  padding: 8px 10px;
+  font-size: 13px;
+  cursor: pointer;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.picker-item:hover { background: #eff6ff; }
+.selected-chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #ede9fe;
+  border: 1px solid #c4b5fd;
+  color: #4c1d95;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.chip-clear {
+  background: transparent;
+  color: #6d28d9;
+  padding: 0 4px;
+  font-size: 14px;
+  font-weight: 800;
+}
+.chip-clear:hover { background: #ddd6fe; }
+
+/* 공통 페이지네이션 바 스타일 */
+.pagination-bar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.page-btn {
+  padding: 6px 11px;
+  background: #fff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.page-btn:hover:not(:disabled) { background: #eff6ff; border-color: #93c5fd; }
+.page-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+.page-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.list-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: #475569;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 관리자 서브 탭 메뉴 바 */
+.admin-subnav {
+  display: flex;
+  gap: 8px;
+  border-bottom: 2px solid #e2e8f0;
+  padding-bottom: 12px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.subtab-btn {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.subtab-btn:hover { background: #e2e8f0; }
+.subtab-btn.active {
+  background: #7c3aed;
+  color: #fff;
+  border-color: #7c3aed;
+}
+
+
+################################################################################
+[2/4] FILE NAME : index.html
+FILE PATH : C:\dev\langhub\static\index.html
+RELATIVE PATH : index.html
+EXTENSION : .html
+################################################################################
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LangHuv - 한국어 · 인도네시아어 학습 플랫폼</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <style>
+    /* 다국어 쉘 & 도구 디렉터리 보완 스타일 */
+    .shell-header {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 12px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.15);
+    }
+    .shell-brand {
+      font-size: 20px;
+      font-weight: 900;
+      color: #ffffff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      letter-spacing: -0.3px;
+    }
+    .shell-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .shell-lang-select {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      width: auto;
+    }
+    .shell-container {
+      max-width: 1120px;
+      margin: 22px auto;
+      padding: 0 16px 48px 16px;
+    }
+    .tools-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 16px;
+      margin-top: 16px;
+    }
+    .tool-card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .tool-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+    }
+    .global-toast {
+      padding: 12px 16px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      font-size: 14px;
+      font-weight: 600;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #86efac;
+    }
+    .global-toast.error {
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #fca5a5;
+    }
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <!-- 상단 공통 내비게이션 헤더 -->
+  <header class="shell-header">
+    <div class="shell-brand" onclick="openToolsDirectory()">
+      <span>🌐 LangHuv</span>
+    </div>
+
+    <nav class="shell-nav">
+      <!-- 언어 선택기 (한국어 / 인도네시아어) -->
+      <select id="site-lang-select" class="shell-lang-select" onchange="setSiteLanguage(this.value)" aria-label="Language">
+        <option value="ko">🇰🇷 한국어</option>
+        <option value="id">🇮🇩 Bahasa Indonesia</option>
+      </select>
+
+      <button type="button" id="nav-btn-tools" onclick="openToolsDirectory()">학습 도구</button>
+
+      <!-- 로그인 상태일 때 표시 -->
+      <span id="nav-user-badge" class="hidden" style="font-size:13px; color:#cbd5e1; padding:0 4px;"></span>
+      <button type="button" id="nav-btn-admin" class="secondary hidden" onclick="openBaseView('admin')">내 정보 · 관리</button>
+      <button type="button" id="nav-btn-logout" class="secondary hidden" onclick="handleLogout()">로그아웃</button>
+
+      <!-- 비로그인 상태일 때 표시 -->
+      <button type="button" id="nav-btn-login" class="secondary" onclick="openBaseView('auth')">로그인 / 가입</button>
+    </nav>
+  </header>
+
+  <main class="shell-container">
+    <!-- 전역 알림 메시지 영역 -->
+    <div id="global-msg" class="global-toast hidden"></div>
+
+    <!-- =====================================================
+         1. 도구 목록 디렉터리 뷰 (메인 홈)
+    ====================================================== -->
+    <section id="view-tools-directory">
+      <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; margin-bottom:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <div>
+            <h2 id="tools-dir-title" style="margin:0 0 6px 0; font-size:22px; color:#0f172a;">학습 도구 목록</h2>
+            <p id="tools-dir-subtitle" style="margin:0; font-size:14px; color:#475569;">
+              원하는 한국어·인도네시아어 학습 도구를 선택하세요.
+            </p>
+          </div>
+          <div style="min-width:260px; flex:1; max-width:360px;">
+            <input
+              type="text"
+              id="tools-dir-search"
+              placeholder="도구 이름 또는 설명 검색..."
+              oninput="renderToolsDirectory()"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div id="tools-directory-list" class="tools-grid"></div>
+    </section>
+
+    <!-- =====================================================
+         2. 개별 학습 모듈 실행 뷰
+    ====================================================== -->
+    <section id="view-module-runner" class="hidden">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+        <div>
+          <button type="button" id="btn-back-to-tools" class="secondary" onclick="openToolsDirectory()">
+            ← 도구 목록으로
+          </button>
+        </div>
+        <h2 id="active-module-title" style="margin:0; font-size:20px; color:#0f172a;"></h2>
+      </div>
+      <div id="module-mount-area"></div>
+    </section>
+
+    <!-- =====================================================
+         3. 코어 기본 뷰 (로그인/가입, 관리자/내정보)
+    ====================================================== -->
+    <section id="view-base-container" class="hidden">
+      <div style="margin-bottom:14px;">
+        <button type="button" id="btn-back-from-base" class="secondary" onclick="openToolsDirectory()">
+          ← 도구 목록으로
+        </button>
+      </div>
+      <div id="base-mount-area"></div>
+    </section>
+  </main>
+
+  <script src="/static/js/shell.js"></script>
+</body>
+</html>
+
+
+################################################################################
+[3/4] FILE NAME : app.js
+FILE PATH : C:\dev\langhub\static\js\app.js
+RELATIVE PATH : js\app.js
+EXTENSION : .js
+################################################################################
+
+let currentUser = null;
+let currentDictModule = "ko_id_dict";
+let loadedDictWords = [];
+let editingDictWordId = null;
+
+function getAuthHeaders(includeJson = true) {
+  const headers = {};
+  if (includeJson) headers["Content-Type"] = "application/json";
+  const token = localStorage.getItem("access_token");
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  return headers;
+}
+
+function showMsg(text, isError = false) {
+  const el = document.getElementById("message");
+  el.textContent = text;
+  el.className = "msg " + (isError ? "error" : "success");
+}
+
+function showView(viewName) {
+  document.getElementById("message").className = "msg";
+  ["dict", "grammar", "analyzer", "auth", "admin"].forEach(v => {
+    const el = document.getElementById(`view-${v}`);
+    if (el) el.classList.toggle("hidden", v !== viewName);
+  });
+  if (viewName === "dict") searchDictionary();
+  if (viewName === "admin") loadAdminAndProfile();
+}
+
+function toggleAuthForm(type) {
+  document.getElementById("login-form").classList.toggle("hidden", type !== "login");
+  document.getElementById("signup-form").classList.toggle("hidden", type !== "signup");
+}
+
+async function loadPublicMenu() {
+  const menuBar = document.getElementById("dynamic-menu-bar");
+  try {
+    const res = await fetch("/api/v1/modules/menu");
+    if (!res.ok) return [];
+    const menus = await res.json();
+    const labelMap = { PUBLIC: "누구나", MEMBER: "회원전용", GRADE: "등급제한" };
+
+    menuBar.innerHTML = menus.map(m => `
+      <button class="menu-btn" onclick="openModule('${m.module_id}')">
+        ${m.name} <span class="menu-badge">${labelMap[m.access_type] || m.access_type}</span>
+      </button>
+    `).join("");
+    return menus;
+  } catch {
+    return [];
+  }
+}
+
+function openModule(moduleId) {
+  if (moduleId === "ko_grammar_dict") {
+    return openGrammarModule();
+  }
+  if (moduleId === "hangul_analyzer") {
+    return openAnalyzerModule();
+  }
+  cancelEditDictWord();
+  currentDictModule = moduleId;
+  const isKoId = moduleId === "ko_id_dict";
+  document.getElementById("dict-title").textContent = isKoId ? "한국어 - 인도네시아어 사전" : "인도네시아어 - 한국어 사전";
+  document.getElementById("lbl-word").textContent = isKoId ? "한국어 표제어" : "인도네시아어 표제어";
+  document.getElementById("lbl-meaning").textContent = isKoId ? "인도네시아어 뜻" : "한국어 뜻";
+  document.getElementById("lbl-ex1").textContent = isKoId ? "예문 (한국어)" : "예문 (인도네시아어)";
+  document.getElementById("lbl-ex2").textContent = isKoId ? "예문 번역 (인도네시아어)" : "예문 해석 (한국어)";
+  showView("dict");
+}
+
+async function checkCurrentUser() {
+  const token = localStorage.getItem("access_token");
+  if (!token) {
+    currentUser = null;
+  } else {
+    try {
+      const res = await fetch("/api/v1/auth/me", { headers: getAuthHeaders(false) });
+      if (res.ok) {
+        currentUser = await res.json();
+      } else {
+        localStorage.removeItem("access_token");
+        currentUser = null;
+      }
+    } catch {
+      currentUser = null;
+    }
+  }
+
+  const navRight = document.getElementById("nav-user-area");
+  if (currentUser) {
+    navRight.innerHTML = `
+      <span style="font-size:13px;">${currentUser.nickname} (${currentUser.grade})</span>
+      <button class="menu-btn" onclick="showView('admin')">마이페이지 / 관리</button>
+      <button class="menu-btn" onclick="handleLogout()">로그아웃</button>
+    `;
+    document.getElementById("dict-admin-add").classList.toggle("hidden", currentUser.grade !== "ADMIN");
+  } else {
+    navRight.innerHTML = `<button class="menu-btn" onclick="showView('auth')">로그인 / 회원가입</button>`;
+    document.getElementById("dict-admin-add").classList.add("hidden");
+  }
+}
+
+async function searchDictionary(e) {
+  if (e) e.preventDefault();
+  const q = document.getElementById("search-q").value;
+  const tag = document.getElementById("search-tag").value;
+  const params = new URLSearchParams();
+  if (q) params.append("q", q);
+  if (tag) params.append("tag", tag);
+
+  const container = document.getElementById("dict-results");
+  const res = await fetch(`/api/v1/modules/${currentDictModule}/words?${params.toString()}`, {
+    headers: getAuthHeaders(false)
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    container.innerHTML = `<div style="padding:24px; text-align:center; color:#b91c1c; background:#fef2f2; border-radius:8px;">
+      <b>접근 제한 또는 오류 (${res.status}):</b> ${err.detail || "이 모듈을 사용할 수 없습니다."}
+    </div>`;
+    return;
+  }
+
+  loadedDictWords = await res.json();
+  if (!loadedDictWords.length) {
+    container.innerHTML = `<p style="color:#64748b; text-align:center;">등록되거나 검색된 단어가 없습니다.</p>`;
+    return;
+  }
+
+  const isKoId = currentDictModule === "ko_id_dict";
+  const isAdmin = currentUser && currentUser.grade === "ADMIN";
+
+  container.innerHTML = loadedDictWords.map(w => {
+    const headWord = isKoId ? w.word_ko : w.word_id;
+    const meaningWord = isKoId ? w.meaning_id : w.meaning_ko;
+    return `
+      <div class="word-card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <strong style="font-size:18px; color:#0f172a;">${headWord}</strong>
+            <span class="pos-badge">${w.pos}</span>
+            <span style="margin-left:8px; font-size:15px; font-weight:600; color:#2563eb;">${meaningWord}</span>
+          </div>
+          ${isAdmin ? `
+            <div style="display:flex; gap:6px;">
+              <button style="padding:4px 9px; font-size:12px;" onclick="startEditDictWord('${w.id}')">수정</button>
+              <button class="danger" onclick="deleteDictWord('${w.id}')">삭제</button>
+            </div>` : ""}
+        </div>
+        <div style="font-size:13px; color:#475569; margin-top:6px;">
+          <b>유의어:</b> ${(w.synonyms && w.synonyms.length) ? w.synonyms.join(", ") : "-"} &nbsp;|&nbsp;
+          <b>반대말:</b> ${(w.antonyms && w.antonyms.length) ? w.antonyms.join(", ") : "-"}
+        </div>
+        ${(w.examples && w.examples.length) ? `
+          <div style="margin-top:8px; padding:8px; background:#fff; border-radius:6px; font-size:13px;">
+            ${w.examples.map(ex => isKoId
+              ? `<div>• <b>${ex.ko}</b><br/><span style="color:#64748b;">&nbsp;&nbsp;${ex.id}</span></div>`
+              : `<div>• <b>${ex.id}</b><br/><span style="color:#64748b;">&nbsp;&nbsp;${ex.ko}</span></div>`
+            ).join("")}
+          </div>` : ""}
+        ${(w.grammar_corpus && w.grammar_corpus.length) ? `
+          <div style="margin-top:8px; padding:10px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:6px; font-size:13px;">
+            <b style="color:#5b21b6;">[연결된 문법 말뭉치]</b>
+            ${w.grammar_corpus.map(c => `
+              <div style="margin-top:4px;">
+                <span class="tag" style="background:#ede9fe; color:#5b21b6;">${c.pattern}</span>
+                <b>${c.sentence_ko}</b> <span style="color:#64748b;">(${c.sentence_id})</span>
+              </div>
+            `).join("")}
+          </div>` : ""}
+        <div style="margin-top:8px;">
+          ${(w.tags || []).map(t => `<span class="tag">#${t}</span>`).join("")}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function startEditDictWord(wordId) {
+  const item = loadedDictWords.find(w => w.id === wordId);
+  if (!item) return;
+
+  editingDictWordId = wordId;
+  const isKoId = currentDictModule === "ko_id_dict";
+
+  document.getElementById("w-head").value = isKoId ? item.word_ko : item.word_id;
+  document.getElementById("w-mean").value = isKoId ? item.meaning_id : item.meaning_ko;
+  document.getElementById("w-pos").value = item.pos || "명사";
+  document.getElementById("w-syn").value = (item.synonyms || []).join(", ");
+  document.getElementById("w-ant").value = (item.antonyms || []).join(", ");
+  document.getElementById("w-tags").value = (item.tags || []).join(", ");
+
+  const firstEx = (item.examples && item.examples.length) ? item.examples[0] : null;
+  document.getElementById("w-ex1").value = firstEx ? (isKoId ? firstEx.ko : firstEx.id) : "";
+  document.getElementById("w-ex2").value = firstEx ? (isKoId ? firstEx.id : firstEx.ko) : "";
+
+  document.getElementById("dict-form-title").textContent = "[관리자] 단어 수정 중";
+  document.getElementById("dict-submit-btn").textContent = "수정 내용 저장";
+  document.getElementById("dict-cancel-btn").classList.remove("hidden");
+  document.getElementById("dict-admin-add").scrollIntoView({ behavior: "smooth" });
+}
+
+function cancelEditDictWord() {
+  editingDictWordId = null;
+  const form = document.getElementById("dict-word-form");
+  if (form) form.reset();
+  document.getElementById("dict-form-title").textContent = "[관리자] 새 단어 등록";
+  document.getElementById("dict-submit-btn").textContent = "단어 등록하기";
+  document.getElementById("dict-cancel-btn").classList.add("hidden");
+}
+
+async function submitDictWord(e) {
+  e.preventDefault();
+  const isKoId = currentDictModule === "ko_id_dict";
+  const head = document.getElementById("w-head").value;
+  const mean = document.getElementById("w-mean").value;
+  const ex1 = document.getElementById("w-ex1").value.trim();
+  const ex2 = document.getElementById("w-ex2").value.trim();
+
+  const body = isKoId
+    ? {
+        word_ko: head,
+        meaning_id: mean,
+        pos: document.getElementById("w-pos").value,
+        synonyms: document.getElementById("w-syn").value.split(","),
+        antonyms: document.getElementById("w-ant").value.split(","),
+        tags: document.getElementById("w-tags").value.split(","),
+        examples: (ex1 || ex2) ? [{ ko: ex1, id: ex2 }] : []
+      }
+    : {
+        word_id: head,
+        meaning_ko: mean,
+        pos: document.getElementById("w-pos").value,
+        synonyms: document.getElementById("w-syn").value.split(","),
+        antonyms: document.getElementById("w-ant").value.split(","),
+        tags: document.getElementById("w-tags").value.split(","),
+        examples: (ex1 || ex2) ? [{ id: ex1, ko: ex2 }] : []
+      };
+
+  const url = editingDictWordId
+    ? `/api/v1/modules/${currentDictModule}/words/${editingDictWordId}`
+    : `/api/v1/modules/${currentDictModule}/words`;
+  const method = editingDictWordId ? "PUT" : "POST";
+
+  const res = await fetch(url, {
+    method,
+    headers: getAuthHeaders(),
+    body: JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(`저장 실패: ${data.detail || "알 수 없는 오류"}`, true);
+
+  const wasEditing = Boolean(editingDictWordId);
+  cancelEditDictWord();
+  showMsg(wasEditing ? "단어가 수정되었습니다." : "새 단어가 등록되었습니다.");
+  searchDictionary();
+}
+
+async function deleteDictWord(id) {
+  if (editingDictWordId === id) cancelEditDictWord();
+  await fetch(`/api/v1/modules/${currentDictModule}/words/${id}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false)
+  });
+  searchDictionary();
+}
+
+async function handleSignup(e) {
+  e.preventDefault();
+  const res = await fetch("/api/v1/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: document.getElementById("signup-email").value,
+      nickname: document.getElementById("signup-nickname").value,
+      password: document.getElementById("signup-password").value
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "가입 실패", true);
+  showMsg("회원가입 완료! 로그인해 주세요.");
+  toggleAuthForm("login");
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  const formData = new URLSearchParams();
+  formData.append("username", document.getElementById("login-email").value);
+  formData.append("password", document.getElementById("login-password").value);
+
+  const res = await fetch("/api/v1/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: formData
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "로그인 실패", true);
+
+  localStorage.setItem("access_token", data.access_token);
+  await checkCurrentUser();
+  openModule(currentDictModule);
+  showMsg("로그인되었습니다.");
+}
+
+function handleLogout() {
+  localStorage.removeItem("access_token");
+  checkCurrentUser();
+  openModule(currentDictModule);
+  showMsg("로그아웃 되었습니다.");
+}
+
+async function loadAdminAndProfile() {
+  if (!currentUser) return showView("auth");
+  document.getElementById("my-profile-card").innerHTML = `
+    <b>내 정보:</b> ${currentUser.nickname} (${currentUser.email}) — <b>등급:</b> ${currentUser.grade}
+  `;
+
+  const adminPanel = document.getElementById("admin-only-panel");
+  if (currentUser.grade !== "ADMIN") {
+    adminPanel.classList.add("hidden");
+    return;
+  }
+  adminPanel.classList.remove("hidden");
+
+  const [modRes, gradeRes, userRes] = await Promise.all([
+    fetch("/api/v1/admin/modules", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/admin/grades", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/admin/users", { headers: getAuthHeaders(false) })
+  ]);
+
+  const modules = await modRes.json();
+  const grades = await gradeRes.json();
+  const users = await userRes.json();
+
+  document.getElementById("admin-module-list").innerHTML = modules.map(m => `
+    <tr>
+      <td><b>${m.name}</b><br/><small>${m.module_id}</small></td>
+      <td>
+        <select id="mod-en-${m.module_id}">
+          <option value="true" ${m.is_enabled ? "selected" : ""}>ON</option>
+          <option value="false" ${!m.is_enabled ? "selected" : ""}>OFF</option>
+        </select>
+      </td>
+      <td>
+        <select id="mod-acc-${m.module_id}">
+          <option value="PUBLIC" ${m.access_type === "PUBLIC" ? "selected" : ""}>비회원 (누구나)</option>
+          <option value="MEMBER" ${m.access_type === "MEMBER" ? "selected" : ""}>회원 (전체)</option>
+          <option value="GRADE" ${m.access_type === "GRADE" ? "selected" : ""}>회원 (등급지정)</option>
+        </select>
+      </td>
+      <td><input type="text" id="mod-gr-${m.module_id}" value="${(m.allowed_grades || []).join(", ")}" placeholder="예: PRO, VIP" /></td>
+      <td><button onclick="saveModulePolicy('${m.module_id}')">적용</button></td>
+    </tr>
+  `).join("");
+
+  document.getElementById("admin-user-list").innerHTML = users.map(u => `
+    <tr>
+      <td>${u.email}</td>
+      <td>${u.nickname}</td>
+      <td>
+        <select id="u-gr-${u.id}">
+          ${grades.map(g => `<option value="${g.code}" ${u.grade === g.code ? "selected" : ""}>${g.name} (${g.code})</option>`).join("")}
+        </select>
+      </td>
+      <td>
+        <select id="u-ac-${u.id}">
+          <option value="true" ${u.is_active ? "selected" : ""}>활성</option>
+          <option value="false" ${!u.is_active ? "selected" : ""}>정지</option>
+        </select>
+      </td>
+      <td><button onclick="saveUserAdmin('${u.id}')">적용</button></td>
+    </tr>
+  `).join("");
+}
+
+async function saveModulePolicy(moduleId) {
+  const is_enabled = document.getElementById(`mod-en-${moduleId}`).value === "true";
+  const access_type = document.getElementById(`mod-acc-${moduleId}`).value;
+  const allowed_grades = document.getElementById(`mod-gr-${moduleId}`).value.split(",");
+
+  const res = await fetch(`/api/v1/admin/modules/${moduleId}`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ is_enabled, access_type, allowed_grades })
+  });
+  if (!res.ok) return showMsg("모듈 권한 저장 실패", true);
+  showMsg("모듈 승인 조건이 업데이트되었습니다.");
+  await loadPublicMenu();
+}
+
+async function handleCreateGrade(e) {
+  e.preventDefault();
+  const res = await fetch("/api/v1/admin/grades", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
+      code: document.getElementById("grade-code").value,
+      name: document.getElementById("grade-name").value,
+      level: parseInt(document.getElementById("grade-level").value, 10)
+    })
+  });
+  if (!res.ok) return showMsg("등급 생성 실패", true);
+  e.target.reset();
+  showMsg("새 등급이 생성되었습니다.");
+  loadAdminAndProfile();
+}
+
+async function saveUserAdmin(userId) {
+  const grade = document.getElementById(`u-gr-${userId}`).value;
+  const is_active = document.getElementById(`u-ac-${userId}`).value === "true";
+  await fetch(`/api/v1/admin/users/${userId}`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ grade, is_active })
+  });
+  showMsg("회원 등급이 저장되었습니다.");
+}
+
+(async function init() {
+  await checkCurrentUser();
+  const menus = await loadPublicMenu();
+  const defaultMod = menus.find(m => m.module_id === "ko_id_dict") ? "ko_id_dict" : (menus[0]?.module_id || "id_ko_dict");
+  openModule(defaultMod);
+})();
+
+
+################################################################################
+[4/4] FILE NAME : shell.js
+FILE PATH : C:\dev\langhub\static\js\shell.js
+RELATIVE PATH : js\shell.js
+EXTENSION : .js
+################################################################################
+
+/* =========================================================
+   static/js/shell.js
+   - 전역 상태 관리 (currentUser, availableMenus, currentSiteLang)
+   - 한국어(ko) / 인도네시아어(id) 다국어 전환 및 도구 디렉터리 렌더링
+   - 접근 권한(PUBLIC / MEMBER / GRADE) 및 잠금(LOCKED) 홍보 UI 제어
+   - 동적 모듈 로더 (HTML + JS 자동 주입 및 초기화)
+   - 코어 뷰(auth / admin) 로더 및 공통 유틸 함수
+========================================================= */
+
+var currentUser = null;
+var availableMenus = [];
+var activeModuleId = null;
+
+// 현재 선택 언어 ('ko' 또는 'id')
+var currentSiteLang =
+  localStorage.getItem("site_lang") ||
+  ((navigator.language || "").toLowerCase().startsWith("id") ? "id" : "ko");
+
+const SHELL_I18N = {
+  ko: {
+    dir_title: "학습 도구 목록",
+    dir_subtitle: "원하는 한국어·인도네시아어 학습 도구를 선택하세요.",
+    search_placeholder: "도구 이름 또는 설명 검색...",
+    open_tool_btn: "도구 열기",
+    locked_tool_btn: "🔒 이용 권한 필요",
+    badge_public: "누구나 이용",
+    badge_member: "회원 전용",
+    badge_grade: "등급 제한",
+    empty_tools: "표시할 학습 도구가 없습니다.",
+    nav_tools: "학습 도구",
+    nav_admin_staff: "관리자 · 내 정보",
+    nav_admin_user: "내 정보",
+    nav_login: "로그인 / 가입",
+    nav_logout: "로그아웃",
+    back_to_tools: "← 도구 목록으로",
+    login_required_module: "이 도구를 사용하려면 로그인이 필요합니다.",
+    grade_restricted_module: "현재 회원 등급으로는 접근할 수 없는 도구입니다.",
+    module_load_error: "도구 화면을 불러오는 중 오류가 발생했습니다.",
+    logged_out_msg: "로그아웃되었습니다.",
+  },
+  id: {
+    dir_title: "Daftar Alat Belajar",
+    dir_subtitle: "Pilih alat pembelajaran bahasa Korea & Indonesia yang ingin Anda gunakan.",
+    search_placeholder: "Cari nama atau deskripsi alat...",
+    open_tool_btn: "Buka Alat",
+    locked_tool_btn: "🔒 Memerlukan Akses",
+    badge_public: "Umum (Gratis)",
+    badge_member: "Khusus Anggota",
+    badge_grade: "Khusus Tingkat",
+    empty_tools: "Tidak ada alat belajar yang tersedia.",
+    nav_tools: "Alat Belajar",
+    nav_admin_staff: "Admin · Profil",
+    nav_admin_user: "Profil Saya",
+    nav_login: "Masuk / Daftar",
+    nav_logout: "Keluar",
+    back_to_tools: "← Kembali ke Daftar Alat",
+    login_required_module: "Silakan masuk terlebih dahulu untuk menggunakan alat ini.",
+    grade_restricted_module: "Tingkat keanggotaan Anda tidak memiliki akses ke alat ini.",
+    module_load_error: "Terjadi kesalahan saat memuat alat belajar.",
+    logged_out_msg: "Anda telah keluar.",
+  },
+};
+
+function tShell(key) {
+  const dict = SHELL_I18N[currentSiteLang] || SHELL_I18N.ko;
+  return dict[key] || SHELL_I18N.ko[key] || key;
+}
+
+/* =========================================================
+   [공통 유틸: 인증 헤더 / 알림 메시지 / 페이지네이션]
+========================================================= */
+function getAuthHeaders(includeJson = true) {
+  const headers = {};
+  if (includeJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  const token = localStorage.getItem("access_token");
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+function showMsg(text, isError = false) {
+  const el = document.getElementById("global-msg");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove("hidden", "error");
+  if (isError) el.classList.add("error");
+}
+
+function clearMsg() {
+  const el = document.getElementById("global-msg");
+  if (!el) return;
+  el.textContent = "";
+  el.classList.add("hidden");
+  el.classList.remove("error");
+}
+
+function renderPaginationBar(currentPage, totalPages, callbackFnName) {
+  if (totalPages <= 1) return "";
+  let html = `<div style="display:flex; justify-content:center; gap:6px; margin-top:14px; flex-wrap:wrap;">`;
+  for (let p = 1; p <= totalPages; p++) {
+    const isCurrent = p === currentPage;
+    html += `
+      <button type="button"
+        class="${isCurrent ? "" : "secondary"}"
+        style="padding:5px 10px; font-size:12.5px;"
+        onclick="${callbackFnName}(${p})">
+        ${p}
+      </button>
+    `;
+  }
+  html += `</div>`;
+  return html;
+}
+
+/* =========================================================
+   [다국어 전환 및 상단 헤더 업데이트]
+========================================================= */
+function setSiteLanguage(lang) {
+  currentSiteLang = lang === "id" ? "id" : "ko";
+  localStorage.setItem("site_lang", currentSiteLang);
+  document.documentElement.lang = currentSiteLang;
+
+  const sel = document.getElementById("site-lang-select");
+  if (sel) sel.value = currentSiteLang;
+
+  applyShellLanguage();
+  renderToolsDirectory();
+
+  // 현재 개별 모듈이 열려 있는 상태라면 상단 모듈 제목도 선택 언어로 갱신
+  if (activeModuleId) {
+    const menu = availableMenus.find(m => m.module_id === activeModuleId);
+    const titleEl = document.getElementById("active-module-title");
+    if (menu && titleEl) {
+      titleEl.textContent =
+        currentSiteLang === "id" ? menu.name_id || menu.name : menu.name;
+    }
+  }
+
+  if (activeModuleId === "korean_reading" && typeof applyKreadingLanguage === "function") {
+    applyKreadingLanguage();
+    if (typeof krActiveTab !== "undefined") {
+      if (krActiveTab === "test") renderKreadingPassagesPage(krTestPage || 1);
+      else if (krActiveTab === "admin") renderAdminReadingPassagesPage(krAdminPage || 1);
+      else switchKreadingTab(krActiveTab);
+    }
+  }
+  if (activeModuleId === "lineage_tracker" && typeof applyLineageWidgetLanguage === "function") {
+    applyLineageWidgetLanguage();
+  }
+  if (activeModuleId === "lineage_items_npcs" && typeof applyLineageItemsNpcsLanguage === "function") {
+    applyLineageItemsNpcsLanguage();
+  }
+  if (activeModuleId === "lineage_master" && typeof applyLineageMasterLanguage === "function") {
+    applyLineageMasterLanguage();
+  }
+}
+
+function applyShellLanguage() {
+  const textMap = {
+    "nav-btn-tools": "nav_tools",
+    "nav-btn-login": "nav_login",
+    "nav-btn-logout": "nav_logout",
+    "tools-dir-title": "dir_title",
+    "tools-dir-subtitle": "dir_subtitle",
+    "btn-back-to-tools": "back_to_tools",
+    "btn-back-from-base": "back_to_tools",
+  };
+  Object.entries(textMap).forEach(([elId, key]) => {
+    const el = document.getElementById(elId);
+    if (el) el.textContent = tShell(key);
+  });
+
+  const adminBtn = document.getElementById("nav-btn-admin");
+  if (adminBtn) {
+    const isAdmin = currentUser && currentUser.grade === "ADMIN";
+    adminBtn.textContent = isAdmin
+      ? tShell("nav_admin_staff")
+      : tShell("nav_admin_user");
+  }
+
+  const searchInput = document.getElementById("tools-dir-search");
+  if (searchInput) searchInput.placeholder = tShell("search_placeholder");
+}
+
+/* =========================================================
+   [로그인 사용자 상태 확인 & 로그아웃]
+========================================================= */
+async function checkCurrentUser() {
+  const token = localStorage.getItem("access_token");
+  if (!token) {
+    currentUser = null;
+    updateAuthNavUI();
+    return null;
+  }
+
+  try {
+    const res = await fetch("/api/v1/auth/me", {
+      headers: getAuthHeaders(false),
+    });
+    if (res.ok) {
+      currentUser = await res.json();
+    } else {
+      localStorage.removeItem("access_token");
+      currentUser = null;
+    }
+  } catch (e) {
+    currentUser = null;
+  }
+
+  updateAuthNavUI();
+  return currentUser;
+}
+
+function updateAuthNavUI() {
+  const badgeEl = document.getElementById("nav-user-badge");
+  const adminBtn = document.getElementById("nav-btn-admin");
+  const logoutBtn = document.getElementById("nav-btn-logout");
+  const loginBtn = document.getElementById("nav-btn-login");
+
+  if (currentUser) {
+    if (badgeEl) {
+      badgeEl.textContent = `${currentUser.nickname} (${currentUser.grade})`;
+      badgeEl.classList.remove("hidden");
+    }
+    if (adminBtn) {
+      adminBtn.classList.remove("hidden");
+      adminBtn.textContent =
+        currentUser.grade === "ADMIN"
+          ? tShell("nav_admin_staff")
+          : tShell("nav_admin_user");
+    }
+    if (logoutBtn) logoutBtn.classList.remove("hidden");
+    if (loginBtn) loginBtn.classList.add("hidden");
+  } else {
+    if (badgeEl) badgeEl.classList.add("hidden");
+    if (adminBtn) adminBtn.classList.add("hidden");
+    if (logoutBtn) logoutBtn.classList.add("hidden");
+    if (loginBtn) loginBtn.classList.remove("hidden");
+  }
+}
+
+async function handleLogout() {
+  localStorage.removeItem("access_token");
+  currentUser = null;
+  updateAuthNavUI();
+  await fetchToolsList();
+  await openToolsDirectory();
+  showMsg(tShell("logged_out_msg"));
+}
+
+/* =========================================================
+   [도구 목록 API 조회 및 다국어 디렉터리 렌더링]
+========================================================= */
+async function fetchToolsList() {
+  try {
+    const res = await fetch("/api/v1/modules/menu", {
+      headers: getAuthHeaders(false),
+    });
+    if (res.ok) {
+      availableMenus = await res.json();
+    } else {
+      availableMenus = [];
+    }
+  } catch (e) {
+    console.error("메뉴 로드 오류:", e);
+    availableMenus = [];
+  }
+  return availableMenus;
+}
+
+function hideAllShellSections() {
+  document.getElementById("view-tools-directory")?.classList.add("hidden");
+  document.getElementById("view-module-runner")?.classList.add("hidden");
+  document.getElementById("view-base-container")?.classList.add("hidden");
+}
+
+async function openToolsDirectory() {
+  clearMsg();
+  activeModuleId = null;
+  hideAllShellSections();
+  document.getElementById("view-tools-directory")?.classList.remove("hidden");
+
+  await fetchToolsList();
+  renderToolsDirectory();
+}
+
+function renderToolsDirectory() {
+  const container = document.getElementById("tools-directory-list");
+  if (!container) return;
+
+  const keyword = (document.getElementById("tools-dir-search")?.value || "")
+    .trim()
+    .toLowerCase();
+  const isId = currentSiteLang === "id";
+
+  const filtered = (availableMenus || []).filter(m => {
+    const title = isId ? m.name_id || m.name : m.name;
+    const desc = isId ? m.description_id || m.description : m.description;
+    return (
+      !keyword ||
+      (title || "").toLowerCase().includes(keyword) ||
+      (desc || "").toLowerCase().includes(keyword) ||
+      (m.module_id || "").toLowerCase().includes(keyword)
+    );
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = `<p style="color:#64748b; text-align:center; padding:28px; grid-column:1/-1;">${tShell("empty_tools")}</p>`;
+    return;
+  }
+
+  container.innerHTML = filtered
+    .map(m => {
+      const displayTitle = isId ? m.name_id || m.name : m.name;
+      const displayDesc = isId
+        ? m.description_id || m.description
+        : m.description;
+
+      const isLocked = m.can_access === false;
+      const gradesList = Array.isArray(m.allowed_grades) ? m.allowed_grades : [];
+      const gradeSuffix = gradesList.length ? ` (${gradesList.join(", ")})` : "";
+
+      let accessLabel = tShell("badge_public");
+      let badgeStyle = "background:#dcfce7; color:#166534;";
+      if (m.access_type === "MEMBER") {
+        accessLabel = `${isLocked ? "🔒 " : ""}${tShell("badge_member")}`;
+        badgeStyle = "background:#dbeafe; color:#1e40af;";
+      } else if (m.access_type === "GRADE") {
+        accessLabel = `${isLocked ? "🔒 " : ""}${tShell("badge_grade")}${gradeSuffix}`;
+        badgeStyle = "background:#fef3c7; color:#92400e;";
+      }
+
+      const cardStyle = isLocked
+        ? "background:#f8fafc; border-color:#cbd5e1; opacity:0.88;"
+        : "";
+      const btnClass = isLocked ? "secondary" : "";
+      const btnText = isLocked
+        ? (gradesList.length && m.access_type === "GRADE"
+            ? `🔒 ${gradesList.join(", ")}`
+            : tShell("locked_tool_btn"))
+        : tShell("open_tool_btn");
+
+      return `
+        <div class="tool-card" style="${cardStyle}">
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:10px;">
+              <strong style="font-size:17px; color:#0f172a; line-height:1.35;">${displayTitle}</strong>
+              <span class="tag" style="font-size:11.5px; white-space:nowrap; ${badgeStyle}">${accessLabel}</span>
+            </div>
+            <p style="font-size:13.5px; color:#475569; margin:0; line-height:1.55;">
+              ${displayDesc || ""}
+            </p>
+          </div>
+          <button type="button" class="${btnClass}" style="width:100%; padding:10px;" onclick="openModule('${m.module_id}')">
+            ${btnText}
+          </button>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+/* =========================================================
+   [스크립트 동적 로더 유틸]
+========================================================= */
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[data-dynamic-src="${src}"]`);
+    if (existing) {
+      resolve();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = `${src}?v=${Date.now()}`;
+    script.dataset.dynamicSrc = src;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.body.appendChild(script);
+  });
+}
+
+/* =========================================================
+   [개별 학습 모듈 실행기]
+========================================================= */
+async function openModule(moduleId) {
+  clearMsg();
+  if (!availableMenus.length) {
+    await fetchToolsList();
+  }
+
+  const menu = availableMenus.find(m => m.module_id === moduleId);
+  if (!menu) {
+    return showMsg(tShell("module_load_error"), true);
+  }
+
+  // 비회원 접근 제한 사전 안내
+  if ((menu.access_type === "MEMBER" || menu.access_type === "GRADE") && !currentUser) {
+    showMsg(tShell("login_required_module"), true);
+    return openBaseView("auth");
+  }
+
+  // 로그인된 회원이지만 잠금(LOCKED) 상태의 등급 제한 도구 클릭 시 안내 후 차단
+  if (menu.can_access === false) {
+    const grades = Array.isArray(menu.allowed_grades) && menu.allowed_grades.length
+      ? ` [${menu.allowed_grades.join(", ")}]`
+      : "";
+    const msg = currentSiteLang === "id"
+      ? `${tShell("grade_restricted_module")}${grades}`
+      : `${tShell("grade_restricted_module")}${grades}`;
+    return showMsg(msg, true);
+  }
+
+  activeModuleId = moduleId;
+  hideAllShellSections();
+  document.getElementById("view-module-runner")?.classList.remove("hidden");
+
+  const titleEl = document.getElementById("active-module-title");
+  if (titleEl) {
+    titleEl.textContent =
+      currentSiteLang === "id" ? menu.name_id || menu.name : menu.name;
+  }
+
+  const mountEl = document.getElementById("module-mount-area");
+  const ui = menu.ui || {};
+  const assetMod = ui.asset_module || moduleId;
+  const htmlFile = ui.html || "widget.html";
+  const jsFiles = Array.isArray(ui.js) ? ui.js : ui.js ? [ui.js] : ["widget.js"];
+
+  try {
+    const htmlRes = await fetch(`/static/modules/${assetMod}/${htmlFile}?v=${Date.now()}`);
+    if (!htmlRes.ok) throw new Error("Widget HTML not found");
+    mountEl.innerHTML = await htmlRes.text();
+
+    for (const jsFile of jsFiles) {
+      await loadScriptOnce(`/static/modules/${assetMod}/${jsFile}`);
+    }
+
+    if (ui.init_fn && typeof window[ui.init_fn] === "function") {
+      await window[ui.init_fn](moduleId);
+    }
+  } catch (err) {
+    console.error(err);
+    mountEl.innerHTML = `<p style="color:#b91c1c; padding:20px;">${tShell("module_load_error")}</p>`;
+  }
+}
+
+/* =========================================================
+   [코어 기본 뷰 로더 (auth / admin)]
+========================================================= */
+async function openBaseView(pkgName) {
+  clearMsg();
+  activeModuleId = null;
+  hideAllShellSections();
+  document.getElementById("view-base-container")?.classList.remove("hidden");
+
+  const mountEl = document.getElementById("base-mount-area");
+  try {
+    const htmlRes = await fetch(`/static/base/${pkgName}/${pkgName}.html?v=${Date.now()}`);
+    if (!htmlRes.ok) throw new Error(`${pkgName}.html not found`);
+    mountEl.innerHTML = await htmlRes.text();
+
+    await loadScriptOnce(`/static/base/${pkgName}/${pkgName}.js`);
+
+    if (pkgName === "auth" && typeof initAuthView === "function") {
+      initAuthView();
+    } else if (pkgName === "admin" && typeof initAdminView === "function") {
+      await initAdminView("profile");
+    }
+  } catch (err) {
+    console.error(err);
+    mountEl.innerHTML = `<p style="color:#b91c1c; padding:20px;">화면을 불러오지 못했습니다.</p>`;
+  }
+}
+
+/* =========================================================
+   [앱 최초 초기화]
+========================================================= */
+document.addEventListener("DOMContentLoaded", async () => {
+  const sel = document.getElementById("site-lang-select");
+  if (sel) sel.value = currentSiteLang;
+  document.documentElement.lang = currentSiteLang;
+
+  applyShellLanguage();
+  await checkCurrentUser();
+  await fetchToolsList();
+
+  const initialModuleId = new URLSearchParams(window.location.search).get("module");
+  if (initialModuleId && availableMenus.some(m => m.module_id === initialModuleId)) {
+    await openModule(initialModuleId);
+  } else {
+    await openToolsDirectory();
+  }
+});
+
