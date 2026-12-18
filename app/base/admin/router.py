@@ -20,6 +20,9 @@ class ModulePolicyUpdate(BaseModel):
     custom_name_id: Optional[str] = None
     custom_description: Optional[str] = None
     custom_description_id: Optional[str] = None
+    group_name: Optional[str] = None
+    group_name_id: Optional[str] = None
+    sort_order: int = 100
     is_enabled: bool = True
     access_type: str = "PUBLIC"
     allowed_grades: List[str] = Field(default_factory=list)
@@ -44,9 +47,9 @@ class ForbiddenNicknameCreate(BaseModel):
     word: str = Field(..., min_length=1, max_length=50)
 
 
-# =========================================================
-# 1. 도구(모듈) 정책 관리
-# =========================================================
+### =========================================================
+### 1. 도구(모듈) 정책 관리
+### =========================================================
 @router.get("/modules")
 def list_admin_modules(admin: dict = Depends(require_admin)):
     db_rows = supabase.table("system_modules").select("*").execute().data or []
@@ -59,6 +62,9 @@ def list_admin_modules(admin: dict = Depends(require_admin)):
         default_desc = meta.get("description", "")
         default_name_id = meta.get("name_id", "")
         default_desc_id = meta.get("description_id", "")
+        default_group = meta.get("default_group", "기타 학습 도구")
+        default_group_id = meta.get("default_group_id", default_group)
+        default_order = int(meta.get("sort_order", 100))
 
         result.append({
             "module_id": mid,
@@ -66,10 +72,15 @@ def list_admin_modules(admin: dict = Depends(require_admin)):
             "default_description": default_desc,
             "default_name_id": default_name_id,
             "default_description_id": default_desc_id,
+            "default_group": default_group,
+            "default_group_id": default_group_id,
             "name": (row.get("custom_name") or "").strip() or default_name,
             "description": (row.get("custom_description") or "").strip() or default_desc,
             "name_id": (row.get("custom_name_id") or "").strip() or default_name_id,
             "description_id": (row.get("custom_description_id") or "").strip() or default_desc_id,
+            "group_name": (row.get("group_name") or "").strip() or default_group,
+            "group_name_id": (row.get("group_name_id") or "").strip() or default_group_id,
+            "sort_order": int(row["sort_order"]) if row.get("sort_order") is not None else default_order,
             "is_enabled": row.get("is_enabled", True),
             "access_type": row.get("access_type") or "PUBLIC",
             "allowed_grades": row.get("allowed_grades") or [],
@@ -78,6 +89,8 @@ def list_admin_modules(admin: dict = Depends(require_admin)):
             "reward_points": int(row.get("reward_points") or 0),
             "point_actions": meta.get("point_actions") or [],
         })
+
+    result.sort(key=lambda m: (m["sort_order"], m["group_name"], m["name"]))
     return result
 
 
@@ -93,6 +106,13 @@ def update_admin_module(
         "custom_name_id": (req.custom_name_id or "").strip() or None,
         "custom_description": (req.custom_description or "").strip() or None,
         "custom_description_id": (req.custom_description_id or "").strip() or None,
+        "group_name": (req.group_name or "").strip() or "기타 학습 도구",
+        "group_name_id": (
+            (req.group_name_id or "").strip()
+            or (req.group_name or "").strip()
+            or "Alat Belajar Lainnya"
+        ),
+        "sort_order": int(req.sort_order if req.sort_order is not None else 100),
         "is_enabled": req.is_enabled,
         "access_type": req.access_type.strip().upper(),
         "allowed_grades": [g.strip().upper() for g in req.allowed_grades if g.strip()],
@@ -109,9 +129,9 @@ def update_admin_module(
     return {"message": "도구 정책이 저장되었습니다."}
 
 
-# =========================================================
-# 2. 회원 관리
-# =========================================================
+### =========================================================
+### 2. 회원 관리
+### =========================================================
 @router.get("/users")
 def list_admin_users(admin: dict = Depends(require_admin)):
     res = (
@@ -136,9 +156,9 @@ def update_admin_user(
     return {"message": "회원 정보가 수정되었습니다."}
 
 
-# =========================================================
-# 3. 등급 관리
-# =========================================================
+### =========================================================
+### 3. 등급 관리
+### =========================================================
 @router.get("/grades")
 def list_admin_grades(admin: dict = Depends(require_admin)):
     res = supabase.table("user_grades").select("*").order("level", desc=False).execute()
@@ -146,7 +166,10 @@ def list_admin_grades(admin: dict = Depends(require_admin)):
 
 
 @router.post("/grades")
-def create_admin_grade(req: GradeCreateRequest, admin: dict = Depends(require_admin)):
+def create_admin_grade(
+    req: GradeCreateRequest,
+    admin: dict = Depends(require_admin),
+):
     code = req.code.strip().upper()
     dup = supabase.table("user_grades").select("code").eq("code", code).execute()
     if dup.data:
@@ -171,17 +194,25 @@ def delete_admin_grade(code: str, admin: dict = Depends(require_admin)):
     return {"message": "등급이 삭제되었습니다."}
 
 
-# =========================================================
-# 4. 금지 닉네임 관리
-# =========================================================
+### =========================================================
+### 4. 금지 닉네임 관리
+### =========================================================
 @router.get("/forbidden-nicknames")
 def list_forbidden_nicknames(admin: dict = Depends(require_admin)):
-    res = supabase.table("forbidden_nicknames").select("*").order("created_at", desc=True).execute()
+    res = (
+        supabase.table("forbidden_nicknames")
+        .select("*")
+        .order("created_at", desc=True)
+        .execute()
+    )
     return res.data or []
 
 
 @router.post("/forbidden-nicknames")
-def add_forbidden_nickname(req: ForbiddenNicknameCreate, admin: dict = Depends(require_admin)):
+def add_forbidden_nickname(
+    req: ForbiddenNicknameCreate,
+    admin: dict = Depends(require_admin),
+):
     word = req.word.strip()
     dup = supabase.table("forbidden_nicknames").select("id").eq("word", word).execute()
     if dup.data:
@@ -197,7 +228,7 @@ def delete_forbidden_nickname(fn_id: str, admin: dict = Depends(require_admin)):
     return {"message": "금지어가 삭제되었습니다."}
 
 
-# =========================================================
-# 5. 관리자 포인트 관리 라우터 연결 (/api/v1/admin/points/...)
-# =========================================================
+### =========================================================
+### 5. 관리자 포인트 관리 라우터 연결 (/api/v1/admin/points/...)
+### =========================================================
 router.include_router(points_router, prefix="/points")

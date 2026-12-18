@@ -1,0 +1,659 @@
+================================================================================
+SOURCE CODE COLLECTION
+================================================================================
+수집 일시 : 2026-12-17 21:07:00.061506
+프로젝트 경로 : C:\dev\langhub\app\core
+전체 파일 수 : 8
+================================================================================
+
+
+################################################################################
+[1/8] FILE NAME : config.py
+FILE PATH : C:\dev\langhub\app\core\config.py
+RELATIVE PATH : config.py
+EXTENSION : .py
+################################################################################
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# 현재 파일(config.py) 기준으로 최상단 루트 폴더(C:\dev\langhuv\.env)를 정확히 지정
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+load_dotenv(dotenv_path=BASE_DIR / ".env")
+
+class Settings:
+    SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
+    SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "")
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "local-test-secret-key-12345")
+    ALGORITHM: str = os.getenv("ALGORITHM", "HS256")
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 1440))
+
+settings = Settings()
+
+
+################################################################################
+[2/8] FILE NAME : database.py
+FILE PATH : C:\dev\langhub\app\core\database.py
+RELATIVE PATH : database.py
+EXTENSION : .py
+################################################################################
+
+from supabase import create_client, Client
+from app.core.config import settings
+
+supabase: Client = create_client(settings.SUPABASE_URL, settings.SUPABASE_KEY)
+
+
+################################################################################
+[3/8] FILE NAME : menu_router.py
+FILE PATH : C:\dev\langhub\app\core\menu_router.py
+RELATIVE PATH : menu_router.py
+EXTENSION : .py
+################################################################################
+
+from fastapi import APIRouter
+from app.core.database import supabase
+from app.core.module_loader import LOADED_MANIFESTS
+
+router = APIRouter()
+
+
+@router.get("/menu")
+def get_public_modules_menu():
+    try:
+        res = supabase.table("system_modules").select("*").execute()
+        db_policies = {row["module_id"]: row for row in (res.data or [])}
+    except Exception:
+        db_policies = {}
+
+    menus = []
+    for mod_id, meta in LOADED_MANIFESTS.items():
+        default_enabled = meta.get("default_enabled", True)
+        default_access = meta.get("default_access_type", "PUBLIC")
+        policy = db_policies.get(
+            mod_id,
+            {"is_enabled": default_enabled, "access_type": default_access},
+        )
+        if not policy.get("is_enabled", default_enabled):
+            continue
+
+        display_name = (policy.get("custom_name") or "").strip() or meta.get("name", mod_id)
+        display_desc = (policy.get("custom_description") or "").strip() or meta.get("description", "")
+
+        display_name_id = (
+            (policy.get("custom_name_id") or "").strip()
+            or (meta.get("name_id") or "").strip()
+            or display_name
+        )
+        display_desc_id = (
+            (policy.get("custom_description_id") or "").strip()
+            or (meta.get("description_id") or "").strip()
+            or display_desc
+        )
+
+        menus.append({
+            "module_id": mod_id,
+            "name": display_name,
+            "description": display_desc,
+            "name_id": display_name_id,
+            "description_id": display_desc_id,
+            "type": meta.get("type", "feature"),
+            "access_type": policy.get("access_type", default_access),
+            "cost_points": int(policy.get("cost_points") or 0),
+            "allow_free_points": bool(policy.get("allow_free_points", True)),
+            "reward_points": int(policy.get("reward_points") or 0),
+            "ui": meta.get("ui"),
+        })
+
+    return menus
+
+
+################################################################################
+[4/8] FILE NAME : module_guard.py
+FILE PATH : C:\dev\langhub\app\core\module_guard.py
+RELATIVE PATH : module_guard.py
+EXTENSION : .py
+################################################################################
+
+from typing import Optional
+from fastapi import Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
+from jose import JWTError, jwt
+
+from app.core.database import supabase
+from app.core.config import settings
+
+# auto_error=False 로 설정하여 토큰이 없는 비회원도 에러 없이 None으로 통과시킴
+optional_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+
+def get_optional_user(token: Optional[str] = Depends(optional_oauth2_scheme)) -> Optional[dict]:
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        user_id: str = payload.get("sub")
+        if not user_id:
+            return None
+    except JWTError:
+        return None
+
+    res = supabase.table("users").select("*").eq("id", user_id).execute()
+    if not res.data or not res.data[0].get("is_active"):
+        return None
+    return res.data[0]
+
+def require_module_access(module_id: str):
+    """모듈별 동적 접근 권한(PUBLIC / MEMBER / GRADE) 검증 의존성"""
+    def _checker(current_user: Optional[dict] = Depends(get_optional_user)) -> Optional[dict]:
+        res = supabase.table("system_modules").select("*").eq("module_id", module_id).execute()
+        policy = res.data[0] if res.data else {
+            "is_enabled": True,
+            "access_type": "PUBLIC",
+            "allowed_grades": []
+        }
+
+        # 1. 관리자(ADMIN)는 모듈 비활성화 상태 테스트 외 모든 권한 통과 가능 (단, OFF 상태면 차단)
+        if not policy.get("is_enabled", True):
+            raise HTTPException(status_code=403, detail="현재 비활성화된 모듈입니다.")
+
+        access_type = policy.get("access_type", "PUBLIC")
+        allowed_grades = policy.get("allowed_grades") or []
+
+        # 2. 비회원 누구나 허용
+        if access_type == "PUBLIC":
+            return current_user
+
+        # 3. 회원 전체 허용 (비회원 차단)
+        if not current_user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="로그인이 필요한 서비스입니다.",
+            )
+
+        if access_type == "MEMBER":
+            return current_user
+
+        # 4. 특정 등급 지정 허용 (ADMIN은 항상 허용)
+        if access_type == "GRADE":
+            user_grade = current_user.get("grade")
+            if user_grade == "ADMIN" or user_grade in allowed_grades:
+                return current_user
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"접근 권한이 없습니다. 허용 등급: {', '.join(allowed_grades)}",
+            )
+
+        return current_user
+
+    return _checker
+
+
+################################################################################
+[5/8] FILE NAME : module_loader.py
+FILE PATH : C:\dev\langhub\app\core\module_loader.py
+RELATIVE PATH : module_loader.py
+EXTENSION : .py
+################################################################################
+
+import os
+import json
+import importlib
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+LOADED_MANIFESTS = {}
+
+
+def load_all_modules(app: FastAPI):
+    modules_dir = os.path.join("app", "modules")
+    if not os.path.exists(modules_dir):
+        os.makedirs(modules_dir)
+        return
+
+    for folder_name in sorted(os.listdir(modules_dir)):
+        mod_path = os.path.join(modules_dir, folder_name)
+        if not os.path.isdir(mod_path):
+            continue
+
+        manifest_file = os.path.join(mod_path, "manifest.json")
+        if not os.path.isfile(manifest_file):
+            continue
+
+        with open(manifest_file, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+
+        base_module_id = manifest.get("module_id", folder_name)
+        api_prefix = manifest.get("api_prefix", f"/api/v1/modules/{base_module_id}")
+
+        # 1. API 라우터 로드 (모듈 폴더 기준 1회)
+        router_file = os.path.join(mod_path, "router.py")
+        if os.path.isfile(router_file):
+            mod_import = importlib.import_module(f"app.modules.{folder_name}.router")
+            if hasattr(mod_import, "router"):
+                app.include_router(
+                    mod_import.router,
+                    prefix=api_prefix,
+                    tags=[manifest.get("name", base_module_id)],
+                )
+
+        # 2. 정적 UI 경로 마운트 (/static/modules/{folder_name})
+        ui_dir = os.path.join(mod_path, "ui")
+        if os.path.isdir(ui_dir):
+            app.mount(
+                f"/static/modules/{folder_name}",
+                StaticFiles(directory=ui_dir),
+                name=f"mod_ui_{folder_name}",
+            )
+
+        # 3. 다중 메뉴("menus") 지원 + 단일 메뉴 하위 호환
+        sub_menus = manifest.get("menus")
+        if isinstance(sub_menus, list) and sub_menus:
+            for item in sub_menus:
+                sub_id = item.get("module_id")
+                if not sub_id:
+                    continue
+                ui_cfg = dict(item.get("ui") or {})
+                ui_cfg.setdefault("asset_module", folder_name)
+
+                LOADED_MANIFESTS[sub_id] = {
+                    "module_id": sub_id,
+                    "parent_module_id": base_module_id,
+                    "name": item.get("name", sub_id),
+                    "description": item.get("description", ""),
+                    "name_id": item.get("name_id", item.get("name", sub_id)),
+                    "description_id": item.get("description_id", item.get("description", "")),
+                    "type": item.get("type", manifest.get("type", "feature")),
+                    "default_enabled": item.get("default_enabled", manifest.get("default_enabled", True)),
+                    "default_access_type": item.get("default_access_type", manifest.get("default_access_type", "PUBLIC")),
+                    "default_allowed_grades": item.get("default_allowed_grades", manifest.get("default_allowed_grades", [])),
+                    "ui": ui_cfg,
+                }
+        else:
+            ui_cfg = dict(manifest.get("ui") or {})
+            if ui_cfg:
+                ui_cfg.setdefault("asset_module", folder_name)
+            LOADED_MANIFESTS[base_module_id] = {
+                **manifest,
+                "ui": ui_cfg or None,
+            }
+
+
+################################################################################
+[6/8] FILE NAME : points.py
+FILE PATH : C:\dev\langhub\app\core\points.py
+RELATIVE PATH : points.py
+EXTENSION : .py
+################################################################################
+
+from datetime import datetime, timezone
+from typing import Optional
+from fastapi import HTTPException
+from app.core.database import supabase
+
+
+def get_or_create_wallet(user_id: str) -> dict:
+    uid = str(user_id)
+    res = supabase.table("user_wallets").select("*").eq("user_id", uid).execute()
+    if res.data:
+        return res.data[0]
+
+    new_wallet = {
+        "user_id": uid,
+        "free_point": 0,
+        "cash_point": 0,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    ins = supabase.table("user_wallets").insert(new_wallet).execute()
+    return ins.data[0] if ins.data else new_wallet
+
+
+def earn_points(
+    user_id: str,
+    point_type: str,
+    amount: int,
+    description: str,
+    ref_module: Optional[str] = None,
+    ref_id: Optional[str] = None,
+    tx_type: str = "EARN",
+) -> dict:
+    if amount <= 0:
+        wallet = get_or_create_wallet(user_id)
+        f_pt = int(wallet.get("free_point") or 0)
+        c_pt = int(wallet.get("cash_point") or 0)
+        return {"free_point": f_pt, "cash_point": c_pt, "total_point": f_pt + c_pt}
+
+    ptype = point_type.strip().upper()
+    if ptype not in ("FREE", "CASH"):
+        raise ValueError("point_type은 FREE 또는 CASH 여야 합니다.")
+
+    wallet = get_or_create_wallet(user_id)
+    cur_free = int(wallet.get("free_point") or 0)
+    cur_cash = int(wallet.get("cash_point") or 0)
+
+    if ptype == "FREE":
+        new_free = cur_free + amount
+        new_cash = cur_cash
+        free_delta = amount
+        cash_delta = 0
+    else:
+        new_free = cur_free
+        new_cash = cur_cash + amount
+        free_delta = 0
+        cash_delta = amount
+
+    supabase.table("user_wallets").update({
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("user_id", str(user_id)).execute()
+
+    supabase.table("point_ledger").insert({
+        "user_id": str(user_id),
+        "tx_type": tx_type,
+        "free_delta": free_delta,
+        "cash_delta": cash_delta,
+        "free_balance_after": new_free,
+        "cash_balance_after": new_cash,
+        "allow_free_used": ptype == "FREE",
+        "ref_module": ref_module,
+        "ref_id": ref_id,
+        "description": description,
+    }).execute()
+
+    return {
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "total_point": new_free + new_cash,
+    }
+
+
+def spend_points(
+    user_id: str,
+    amount: int,
+    description: str,
+    allow_free: bool = True,
+    ref_module: Optional[str] = None,
+    ref_id: Optional[str] = None,
+) -> dict:
+    if amount <= 0:
+        wallet = get_or_create_wallet(user_id)
+        f_pt = int(wallet.get("free_point") or 0)
+        c_pt = int(wallet.get("cash_point") or 0)
+        return {"free_point": f_pt, "cash_point": c_pt, "total_point": f_pt + c_pt}
+
+    wallet = get_or_create_wallet(user_id)
+    cur_free = int(wallet.get("free_point") or 0)
+    cur_cash = int(wallet.get("cash_point") or 0)
+
+    if allow_free:
+        total_avail = cur_free + cur_cash
+        if total_avail < amount:
+            raise HTTPException(
+                status_code=402,
+                detail=f"포인트가 부족합니다. (필요: {amount:,}P / 보유: {total_avail:,}P)",
+            )
+        use_free = min(cur_free, amount)
+        use_cash = amount - use_free
+    else:
+        if cur_cash < amount:
+            raise HTTPException(
+                status_code=402,
+                detail=f"캐시 포인트가 부족합니다. (필요: {amount:,}P / 보유 캐시: {cur_cash:,}P)",
+            )
+        use_free = 0
+        use_cash = amount
+
+    new_free = cur_free - use_free
+    new_cash = cur_cash - use_cash
+
+    supabase.table("user_wallets").update({
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("user_id", str(user_id)).execute()
+
+    supabase.table("point_ledger").insert({
+        "user_id": str(user_id),
+        "tx_type": "SPEND",
+        "free_delta": -use_free,
+        "cash_delta": -use_cash,
+        "free_balance_after": new_free,
+        "cash_balance_after": new_cash,
+        "allow_free_used": use_free > 0,
+        "ref_module": ref_module,
+        "ref_id": ref_id,
+        "description": description,
+    }).execute()
+
+    return {
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "total_point": new_free + new_cash,
+        "spent_free": use_free,
+        "spent_cash": use_cash,
+    }
+
+
+def get_module_point_policy(module_id: str) -> dict:
+    res = (
+        supabase.table("system_modules")
+        .select("cost_points, allow_free_points, reward_points")
+        .eq("module_id", module_id)
+        .execute()
+    )
+    if not res.data:
+        return {"cost_points": 0, "allow_free_points": True, "reward_points": 0}
+    row = res.data[0]
+    return {
+        "cost_points": int(row.get("cost_points") or 0),
+        "allow_free_points": bool(row.get("allow_free_points", True)),
+        "reward_points": int(row.get("reward_points") or 0),
+    }
+
+
+def resolve_module_point_policy(
+    module_id: str,
+    action_key: str = "DEFAULT",
+    user: Optional[dict] = None,
+) -> dict:
+    """
+    우선순위:
+    1) (module_id, action_key, user_grade)
+    2) (module_id, action_key, 'ALL')
+    3) (module_id, 'DEFAULT', user_grade)
+    4) system_modules 기본 정책 (fallback)
+    """
+    clean_action = (action_key or "DEFAULT").strip().upper() or "DEFAULT"
+    user_grade = str((user or {}).get("grade") or "GUEST").strip().upper() or "GUEST"
+
+    try:
+        rules = (
+            supabase.table("module_point_rules")
+            .select("*")
+            .eq("module_id", module_id)
+            .eq("is_active", True)
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        rules = []
+
+    if rules:
+        rule_map = {
+            (str(r.get("action_key") or "").upper(), str(r.get("target_grade") or "").upper()): r
+            for r in rules
+        }
+        candidates = [
+            (clean_action, user_grade),
+            (clean_action, "ALL"),
+            ("DEFAULT", user_grade),
+        ]
+        for key in candidates:
+            matched = rule_map.get(key)
+            if matched:
+                return {
+                    "source": "RULE",
+                    "rule_id": matched.get("id"),
+                    "action_key": clean_action,
+                    "target_grade": matched.get("target_grade"),
+                    "cost_points": int(matched.get("cost_points") or 0),
+                    "allow_free_points": bool(matched.get("allow_free_points", True)),
+                    "reward_points": int(matched.get("reward_points") or 0),
+                }
+
+    base = get_module_point_policy(module_id)
+    return {
+        "source": "MODULE_DEFAULT",
+        "action_key": clean_action,
+        "target_grade": user_grade,
+        **base,
+    }
+
+
+def charge_module_usage(
+    user: Optional[dict],
+    module_id: str,
+    description: str,
+    action_key: str = "DEFAULT",
+    ref_id: Optional[str] = None,
+) -> Optional[dict]:
+    policy = resolve_module_point_policy(module_id, action_key=action_key, user=user)
+    cost = policy["cost_points"]
+    if cost <= 0:
+        return None
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail=f"이 기능은 {cost:,}P가 필요합니다. 로그인 후 이용해 주세요.",
+        )
+    return spend_points(
+        user_id=str(user["id"]),
+        amount=cost,
+        description=description,
+        allow_free=policy["allow_free_points"],
+        ref_module=module_id,
+        ref_id=ref_id,
+    )
+
+
+def reward_module_completion(
+    user: Optional[dict],
+    module_id: str,
+    description: str,
+    action_key: str = "DEFAULT",
+    ref_id: Optional[str] = None,
+) -> Optional[dict]:
+    if not user:
+        return None
+    policy = resolve_module_point_policy(module_id, action_key=action_key, user=user)
+    reward = policy["reward_points"]
+    if reward <= 0:
+        return None
+    return earn_points(
+        user_id=str(user["id"]),
+        point_type="FREE",
+        amount=reward,
+        description=description,
+        ref_module=module_id,
+        ref_id=ref_id,
+        tx_type="EARN",
+    )
+
+'''
+    # free_point 사용할 때
+
+        spend_points(
+            user_id=user["id"],
+            cost=100,
+            description="실전 문법 시험 응시",
+            allow_free_point=True,
+            ref_module="ko_grammar_dict",
+        )
+
+    # cash_point 사용할 때
+
+        spend_points(
+            user_id=user["id"],
+            cost=5000,
+            description="프리미엄 전용 패스 구매",
+            allow_free_point=False,
+            ref_module="premium_pass",
+        )
+'''
+
+
+################################################################################
+[7/8] FILE NAME : security.py
+FILE PATH : C:\dev\langhub\app\core\security.py
+RELATIVE PATH : security.py
+EXTENSION : .py
+################################################################################
+
+from datetime import datetime, timedelta, timezone
+import bcrypt
+from jose import jwt
+from app.core.config import settings
+
+def hash_password(password: str) -> str:
+    # bcrypt는 최대 72바이트까지 지원하므로 utf-8 인코딩 후 안전하게 해싱
+    pwd_bytes = password.encode("utf-8")[:72]
+    salt = bcrypt.gensalt()
+    hashed = bcrypt.hashpw(pwd_bytes, salt)
+    return hashed.decode("utf-8")
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    pwd_bytes = plain_password.encode("utf-8")[:72]
+    hashed_bytes = hashed_password.encode("utf-8")
+    return bcrypt.checkpw(pwd_bytes, hashed_bytes)
+
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+################################################################################
+[8/8] FILE NAME : validators.py
+FILE PATH : C:\dev\langhub\app\core\validators.py
+RELATIVE PATH : validators.py
+EXTENSION : .py
+################################################################################
+
+import re
+from fastapi import HTTPException
+from app.core.database import supabase
+
+
+def validate_and_check_nickname(nickname: str, exclude_user_id: str | None = None) -> str:
+    cleaned = nickname.strip()
+    if len(cleaned) < 2 or len(cleaned) > 20:
+        raise HTTPException(status_code=400, detail="닉네임은 2자 이상 20자 이하로 입력해 주세요.")
+
+    if not re.match(r"^[가-힣a-zA-Z0-9_.-]+$", cleaned):
+        raise HTTPException(status_code=400, detail="닉네임은 한글, 영문, 숫자, _, -, . 만 사용할 수 있습니다.")
+
+    # 1. 금지어 사전 검사 (부분 포함 여부까지 체크)
+    lower_nick = cleaned.lower()
+    forbidden_res = supabase.table("forbidden_nicknames").select("word").execute()
+    for row in (forbidden_res.data or []):
+        banned = (row.get("word") or "").strip().lower()
+        if banned and banned in lower_nick:
+            raise HTTPException(
+                status_code=400,
+                detail=f"'{row['word']}' 단어가 포함된 닉네임은 사용할 수 없습니다."
+            )
+
+    # 2. 닉네임 중복 검사 (대소문자 무시)
+    dup_query = supabase.table("users").select("id, nickname").ilike("nickname", cleaned)
+    dup_res = dup_query.execute()
+    for row in (dup_res.data or []):
+        if exclude_user_id and str(row["id"]) == str(exclude_user_id):
+            continue
+        if row["nickname"].strip().lower() == lower_nick:
+            raise HTTPException(status_code=400, detail="이미 사용 중인 닉네임입니다.")
+
+    return cleaned
+

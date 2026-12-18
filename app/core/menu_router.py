@@ -38,12 +38,26 @@ def get_public_modules_menu():
             or display_desc
         )
 
+        group_name = (policy.get("group_name") or "").strip() or meta.get("default_group", "기타 학습 도구")
+        group_name_id = (
+            (policy.get("group_name_id") or "").strip()
+            or meta.get("default_group_id", group_name)
+        )
+        sort_order = int(
+            policy.get("sort_order")
+            if policy.get("sort_order") is not None
+            else meta.get("sort_order", 100)
+        )
+
         menus.append({
             "module_id": mod_id,
             "name": display_name,
             "description": display_desc,
             "name_id": display_name_id,
             "description_id": display_desc_id,
+            "group_name": group_name,
+            "group_name_id": group_name_id,
+            "sort_order": sort_order,
             "type": meta.get("type", "feature"),
             "access_type": policy.get("access_type", default_access),
             "cost_points": int(policy.get("cost_points") or 0),
@@ -52,4 +66,5 @@ def get_public_modules_menu():
             "ui": meta.get("ui"),
         })
 
+    menus.sort(key=lambda m: (m["sort_order"], m["group_name"], m["name"]))
     return menus

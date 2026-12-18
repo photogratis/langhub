@@ -1,3 +1,10 @@
+/* =========================================================
+   app/base/admin/ui/admin.js
+   - 내 정보 (프로필 / 닉네임 / 비밀번호 / 포인트 지갑)
+   - 관리자 도구(모듈) 정책 (디자인 그룹 한·인니 / 정렬순서 / 제목·설명 / 권한 / 포인트)
+   - 회원 관리 / 등급 관리 / 금지 닉네임 / 포인트 관리 탭 로더
+   ========================================================= */
+
 var adminCachedModules = [];
 var adminCachedUsers = [];
 var adminCachedGrades = [];
@@ -10,6 +17,24 @@ var currentAdminFnPage = 1;
 
 var profilePointsAssetsLoaded = false;
 var adminPointsAssetsLoaded = false;
+
+function escapeAdminAttr(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function setAdminPagination(containerId, page, totalPages, fnName) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  if (typeof renderPaginationBar === "function") {
+    el.innerHTML = renderPaginationBar(page, totalPages, fnName);
+  } else {
+    el.innerHTML = "";
+  }
+}
 
 function loadExternalScriptOnce(src) {
   return new Promise((resolve, reject) => {
@@ -56,6 +81,35 @@ async function ensureAdminPointsAssets() {
   adminPointsAssetsLoaded = true;
 }
 
+function populateAdminPointRuleDropdowns() {
+  const modSel = document.getElementById("adm-rule-module");
+  if (modSel && Array.isArray(adminCachedModules)) {
+    const prev = modSel.value;
+    modSel.innerHTML = adminCachedModules
+      .map(
+        m =>
+          `<option value="${escapeAdminAttr(m.module_id)}">${escapeAdminAttr(m.name)} (${escapeAdminAttr(m.module_id)})</option>`
+      )
+      .join("");
+    if (prev) modSel.value = prev;
+  }
+
+  const gradeSel = document.getElementById("adm-rule-grade");
+  if (gradeSel) {
+    const prevG = gradeSel.value;
+    const gradeOpts = Array.isArray(adminCachedGrades)
+      ? adminCachedGrades
+          .map(
+            g =>
+              `<option value="${escapeAdminAttr(g.code)}">${escapeAdminAttr(g.name)} (${escapeAdminAttr(g.code)})</option>`
+          )
+          .join("")
+      : "";
+    gradeSel.innerHTML = `<option value="ALL">전체 등급 공통 (ALL)</option>` + gradeOpts;
+    if (prevG) gradeSel.value = prevG;
+  }
+}
+
 async function initAdminView(initialTab = "profile") {
   if (!currentUser) return openBaseView("auth");
 
@@ -65,7 +119,7 @@ async function initAdminView(initialTab = "profile") {
     loadMyProfilePoints();
   }
 
-  const isAdmin = currentUser.grade === "ADMIN";
+  const isAdmin = String(currentUser.grade || "").toUpperCase() === "ADMIN";
   document.querySelectorAll(".admin-tab-only").forEach(el => {
     el.classList.toggle("hidden", !isAdmin);
   });
@@ -91,22 +145,30 @@ async function initAdminView(initialTab = "profile") {
   if (gradeFilter) {
     gradeFilter.innerHTML =
       `<option value="">전체 등급</option>` +
-      adminCachedGrades.map(g => `<option value="${g.code}">${g.name} (${g.code})</option>`).join("");
+      adminCachedGrades
+        .map(
+          g =>
+            `<option value="${escapeAdminAttr(g.code)}">${escapeAdminAttr(g.name)} (${escapeAdminAttr(g.code)})</option>`
+        )
+        .join("");
   }
 
   switchAdminTab(initialTab);
 }
 
 function renderMyProfileSummary() {
-  document.getElementById("my-profile-card").innerHTML = `
-    <div style="font-size:14px; line-height:1.8;">
-      <div><b>닉네임:</b> ${currentUser.nickname}</div>
-      <div><b>이메일:</b> ${currentUser.email}</div>
-      <div><b>현재 등급:</b> <span class="tag">${currentUser.grade}</span></div>
-    </div>
-  `;
+  const card = document.getElementById("my-profile-card");
+  if (card && currentUser) {
+    card.innerHTML = `
+      <div style="font-size:14px; line-height:1.8;">
+        <div><b>닉네임:</b> ${escapeAdminAttr(currentUser.nickname)}</div>
+        <div><b>이메일:</b> ${escapeAdminAttr(currentUser.email)}</div>
+        <div><b>현재 등급:</b> <span class="tag">${escapeAdminAttr(currentUser.grade)}</span></div>
+      </div>
+    `;
+  }
   const nickInput = document.getElementById("profile-new-nickname");
-  if (nickInput) nickInput.value = currentUser.nickname;
+  if (nickInput && currentUser) nickInput.value = currentUser.nickname;
 }
 
 async function switchAdminTab(tabName) {
@@ -131,6 +193,7 @@ async function switchAdminTab(tabName) {
     renderForbiddenNicknamesPage(currentAdminFnPage);
   } else if (tabName === "points") {
     await ensureAdminPointsAssets();
+    populateAdminPointRuleDropdowns();
     if (typeof initAdminPointsTab === "function") initAdminPointsTab();
   }
 }
@@ -140,13 +203,14 @@ async function switchAdminTab(tabName) {
 ========================================================= */
 async function handleUpdateMyNickname(e) {
   e.preventDefault();
+  clearMsg();
   const nickname = document.getElementById("profile-new-nickname").value;
   const res = await fetch("/api/v1/users/me/nickname", {
     method: "PATCH",
     headers: getAuthHeaders(),
     body: JSON.stringify({ nickname }),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "닉네임 변경 실패", true);
 
   currentUser.nickname = data.nickname;
@@ -157,6 +221,7 @@ async function handleUpdateMyNickname(e) {
 
 async function handleChangeMyPassword(e) {
   e.preventDefault();
+  clearMsg();
   const current_password = document.getElementById("profile-cur-pw").value;
   const new_password = document.getElementById("profile-new-pw").value;
   const new_password_confirm = document.getElementById("profile-new-pw-confirm").value;
@@ -166,7 +231,7 @@ async function handleChangeMyPassword(e) {
     headers: getAuthHeaders(),
     body: JSON.stringify({ current_password, new_password, new_password_confirm }),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "비밀번호 변경 실패", true);
 
   e.target.reset();
@@ -174,11 +239,11 @@ async function handleChangeMyPassword(e) {
 }
 
 /* =========================================================
-   [도구 관리]
+   [도구 관리 — 디자인 그룹 · 정렬 순서 · 다국어 제목/설명 · 권한 · 포인트]
 ========================================================= */
 function renderAdminModulesPage(page = 1) {
   currentAdminModPage = page;
-  const pageSize = 15;
+  const pageSize = 20;
   const total = adminCachedModules.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const start = (page - 1) * pageSize;
@@ -190,17 +255,48 @@ function renderAdminModulesPage(page = 1) {
   const tbody = document.getElementById("admin-module-list");
   if (!tbody) return;
 
+  // 등록된 그룹명 자동완성 datalist 갱신
+  const uniqueGroupsKo = Array.from(
+    new Set(adminCachedModules.map(m => (m.group_name || "").trim()).filter(Boolean))
+  );
+  let datalistEl = document.getElementById("admin-group-datalist");
+  if (!datalistEl) {
+    datalistEl = document.createElement("datalist");
+    datalistEl.id = "admin-group-datalist";
+    document.body.appendChild(datalistEl);
+  }
+  datalistEl.innerHTML = uniqueGroupsKo
+    .map(g => `<option value="${escapeAdminAttr(g)}"></option>`)
+    .join("");
+
   tbody.innerHTML = paged
-    .map(m => `
+    .map(
+      m => `
       <tr>
         <td>
-          <div style="font-size:11px; color:#64748b; margin-bottom:2px;">ID: ${m.module_id}</div>
-          <input type="text" id="mod-name-${m.module_id}" value="${(m.name || "").replace(/"/g, "&quot;")}" placeholder="한국어 제목" style="margin-bottom:4px;" />
-          <input type="text" id="mod-name-id-${m.module_id}" value="${(m.name_id || "").replace(/"/g, "&quot;")}" placeholder="인도네시아어 제목" />
+          <input type="text" list="admin-group-datalist" id="mod-grp-${m.module_id}"
+            value="${escapeAdminAttr(m.group_name || "기타 학습 도구")}"
+            placeholder="그룹명 (한국어)"
+            style="margin-bottom:4px; font-weight:700;" />
+          <input type="text" id="mod-grp-id-${m.module_id}"
+            value="${escapeAdminAttr(m.group_name_id || "")}"
+            placeholder="그룹명 (인도네시아어)"
+            style="margin-bottom:4px;" />
+          <div style="display:flex; align-items:center; gap:4px; font-size:11.5px; color:#475569;">
+            <span>순서:</span>
+            <input type="number" id="mod-order-${m.module_id}"
+              value="${Number(m.sort_order ?? 100)}"
+              style="width:70px; padding:3px 6px;" />
+          </div>
         </td>
         <td>
-          <input type="text" id="mod-desc-${m.module_id}" value="${(m.description || "").replace(/"/g, "&quot;")}" placeholder="한국어 설명" style="margin-bottom:4px;" />
-          <input type="text" id="mod-desc-id-${m.module_id}" value="${(m.description_id || "").replace(/"/g, "&quot;")}" placeholder="인도네시아어 설명" />
+          <div style="font-size:11px; color:#64748b; margin-bottom:2px;">ID: ${escapeAdminAttr(m.module_id)}</div>
+          <input type="text" id="mod-name-${m.module_id}" value="${escapeAdminAttr(m.name)}" placeholder="한국어 제목" style="margin-bottom:4px;" />
+          <input type="text" id="mod-name-id-${m.module_id}" value="${escapeAdminAttr(m.name_id)}" placeholder="인도네시아어 제목" />
+        </td>
+        <td>
+          <input type="text" id="mod-desc-${m.module_id}" value="${escapeAdminAttr(m.description)}" placeholder="한국어 설명" style="margin-bottom:4px;" />
+          <input type="text" id="mod-desc-id-${m.module_id}" value="${escapeAdminAttr(m.description_id)}" placeholder="인도네시아어 설명" />
         </td>
         <td style="text-align:center;">
           <input type="checkbox" id="mod-en-${m.module_id}" ${m.is_enabled ? "checked" : ""} style="width:auto;" />
@@ -213,7 +309,7 @@ function renderAdminModulesPage(page = 1) {
           </select>
         </td>
         <td>
-          <input type="text" id="mod-gr-${m.module_id}" value="${(m.allowed_grades || []).join(", ")}" placeholder="예: VIP, ADMIN" />
+          <input type="text" id="mod-gr-${m.module_id}" value="${escapeAdminAttr((m.allowed_grades || []).join(", "))}" placeholder="예: VIP, ADMIN" />
         </td>
         <td style="font-size:11.5px;">
           <div style="margin-bottom:4px;">
@@ -235,23 +331,30 @@ function renderAdminModulesPage(page = 1) {
           <button type="button" onclick="saveModulePolicy('${m.module_id}')">저장</button>
         </td>
       </tr>
-    `)
+    `
+    )
     .join("");
 
-  if (typeof renderPaginationBar === "function") {
-    renderPaginationBar("admin-mod-pagination", page, totalPages, "renderAdminModulesPage");
-  }
+  setAdminPagination("admin-mod-pagination", page, totalPages, "renderAdminModulesPage");
 }
 
 async function saveModulePolicy(moduleId) {
+  clearMsg();
   const payload = {
+    group_name: document.getElementById(`mod-grp-${moduleId}`).value.trim() || "기타 학습 도구",
+    group_name_id: document.getElementById(`mod-grp-id-${moduleId}`).value.trim(),
+    sort_order: parseInt(document.getElementById(`mod-order-${moduleId}`).value || "100", 10),
     custom_name: document.getElementById(`mod-name-${moduleId}`).value,
     custom_name_id: document.getElementById(`mod-name-id-${moduleId}`).value,
     custom_description: document.getElementById(`mod-desc-${moduleId}`).value,
     custom_description_id: document.getElementById(`mod-desc-id-${moduleId}`).value,
     is_enabled: document.getElementById(`mod-en-${moduleId}`).checked,
     access_type: document.getElementById(`mod-acc-${moduleId}`).value,
-    allowed_grades: document.getElementById(`mod-gr-${moduleId}`).value.split(",").map(s => s.trim()).filter(Boolean),
+    allowed_grades: document
+      .getElementById(`mod-gr-${moduleId}`)
+      .value.split(",")
+      .map(s => s.trim())
+      .filter(Boolean),
     cost_points: parseInt(document.getElementById(`mod-cost-${moduleId}`).value || "0", 10),
     allow_free_points: document.getElementById(`mod-allow-free-${moduleId}`).checked,
     reward_points: parseInt(document.getElementById(`mod-reward-${moduleId}`).value || "0", 10),
@@ -262,18 +365,36 @@ async function saveModulePolicy(moduleId) {
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "도구 설정 저장 실패", true);
 
   const target = adminCachedModules.find(m => m.module_id === moduleId);
   if (target) {
+    target.group_name = payload.group_name;
+    target.group_name_id = payload.group_name_id || payload.group_name;
+    target.sort_order = payload.sort_order;
+    target.name = payload.custom_name || target.default_name;
+    target.name_id = payload.custom_name_id || target.default_name_id;
+    target.description = payload.custom_description || target.default_description;
+    target.description_id = payload.custom_description_id || target.default_description_id;
+    target.is_enabled = payload.is_enabled;
+    target.access_type = payload.access_type;
+    target.allowed_grades = payload.allowed_grades;
     target.cost_points = payload.cost_points;
     target.allow_free_points = payload.allow_free_points;
     target.reward_points = payload.reward_points;
   }
 
+  adminCachedModules.sort(
+    (a, b) =>
+      Number(a.sort_order ?? 100) - Number(b.sort_order ?? 100) ||
+      String(a.group_name || "").localeCompare(String(b.group_name || "")) ||
+      String(a.name || "").localeCompare(String(b.name || ""))
+  );
+
+  renderAdminModulesPage(currentAdminModPage);
   if (typeof fetchToolsList === "function") await fetchToolsList();
-  showMsg("도구 및 포인트 정책이 저장되었습니다.");
+  showMsg("도구 그룹 및 정책이 저장되었습니다.");
 }
 
 /* =========================================================
@@ -288,7 +409,10 @@ function renderAdminUsersPage(page = 1) {
   const filtered = adminCachedUsers.filter(u => {
     if (gf && u.grade !== gf) return false;
     if (!kw) return true;
-    return (u.email || "").toLowerCase().includes(kw) || (u.nickname || "").toLowerCase().includes(kw);
+    return (
+      (u.email || "").toLowerCase().includes(kw) ||
+      (u.nickname || "").toLowerCase().includes(kw)
+    );
   });
 
   const total = filtered.length;
@@ -306,13 +430,19 @@ function renderAdminUsersPage(page = 1) {
     tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:#64748b; padding:18px;">조건에 일치하는 회원이 없습니다.</td></tr>`;
   } else {
     tbody.innerHTML = pagedItems
-      .map(u => `
+      .map(
+        u => `
         <tr>
-          <td>${u.email}</td>
-          <td><b>${u.nickname}</b></td>
+          <td>${escapeAdminAttr(u.email)}</td>
+          <td><b>${escapeAdminAttr(u.nickname)}</b></td>
           <td>
             <select id="u-gr-${u.id}">
-              ${adminCachedGrades.map(g => `<option value="${g.code}" ${u.grade === g.code ? "selected" : ""}>${g.name} (${g.code})</option>`).join("")}
+              ${adminCachedGrades
+                .map(
+                  g =>
+                    `<option value="${escapeAdminAttr(g.code)}" ${u.grade === g.code ? "selected" : ""}>${escapeAdminAttr(g.name)} (${escapeAdminAttr(g.code)})</option>`
+                )
+                .join("")}
             </select>
           </td>
           <td>
@@ -323,16 +453,16 @@ function renderAdminUsersPage(page = 1) {
           </td>
           <td><button type="button" onclick="saveUserAdmin('${u.id}')">적용</button></td>
         </tr>
-      `)
+      `
+      )
       .join("");
   }
 
-  if (typeof renderPaginationBar === "function") {
-    renderPaginationBar("admin-user-pagination", page, totalPages, "renderAdminUsersPage");
-  }
+  setAdminPagination("admin-user-pagination", page, totalPages, "renderAdminUsersPage");
 }
 
 async function saveUserAdmin(userId) {
+  clearMsg();
   const grade = document.getElementById(`u-gr-${userId}`).value;
   const is_active = document.getElementById(`u-ac-${userId}`).value === "true";
 
@@ -343,7 +473,7 @@ async function saveUserAdmin(userId) {
   });
   if (!res.ok) return showMsg("회원 정보 저장 실패", true);
 
-  const target = adminCachedUsers.find(u => u.id === userId);
+  const target = adminCachedUsers.find(u => String(u.id) === String(userId));
   if (target) {
     target.grade = grade;
     target.is_active = is_active;
@@ -369,28 +499,31 @@ function renderAdminGradesPage(page = 1) {
   if (!tbody) return;
 
   tbody.innerHTML = paged
-    .map(g => `
+    .map(
+      g => `
       <tr>
-        <td><b>${g.code}</b></td>
-        <td>${g.name}</td>
+        <td><b>${escapeAdminAttr(g.code)}</b></td>
+        <td>${escapeAdminAttr(g.name)}</td>
         <td>${g.level}</td>
-        <td>${g.description || "-"}</td>
+        <td>${escapeAdminAttr(g.description || "-")}</td>
         <td>
-          ${["GUEST", "MEMBER", "ADMIN"].includes(g.code)
-            ? `<span style="color:#94a3b8; font-size:12px;">기본등급</span>`
-            : `<button type="button" class="danger" onclick="deleteGrade('${g.code}')">삭제</button>`}
+          ${
+            ["GUEST", "MEMBER", "ADMIN"].includes(String(g.code).toUpperCase())
+              ? `<span style="color:#94a3b8; font-size:12px;">기본등급</span>`
+              : `<button type="button" class="danger" onclick="deleteGrade('${escapeAdminAttr(g.code)}')">삭제</button>`
+          }
         </td>
       </tr>
-    `)
+    `
+    )
     .join("");
 
-  if (typeof renderPaginationBar === "function") {
-    renderPaginationBar("admin-grade-pagination", page, totalPages, "renderAdminGradesPage");
-  }
+  setAdminPagination("admin-grade-pagination", page, totalPages, "renderAdminGradesPage");
 }
 
 async function handleCreateGrade(e) {
   e.preventDefault();
+  clearMsg();
   const payload = {
     code: document.getElementById("new-grade-code").value.trim().toUpperCase(),
     name: document.getElementById("new-grade-name").value.trim(),
@@ -403,7 +536,7 @@ async function handleCreateGrade(e) {
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "등급 생성 실패", true);
 
   e.target.reset();
@@ -413,11 +546,12 @@ async function handleCreateGrade(e) {
 
 async function deleteGrade(code) {
   if (!confirm(`'${code}' 등급을 삭제하시겠습니까?`)) return;
-  const res = await fetch(`/api/v1/admin/grades/${code}`, {
+  clearMsg();
+  const res = await fetch(`/api/v1/admin/grades/${encodeURIComponent(code)}`, {
     method: "DELETE",
     headers: getAuthHeaders(false),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "등급 삭제 실패", true);
 
   showMsg("등급이 삭제되었습니다.");
@@ -441,29 +575,30 @@ function renderForbiddenNicknamesPage(page = 1) {
   if (!tbody) return;
 
   tbody.innerHTML = paged
-    .map(f => `
+    .map(
+      f => `
       <tr>
-        <td><b>${f.word}</b></td>
-        <td>${f.created_at ? new Date(f.created_at).toLocaleDateString() : "-"}</td>
+        <td><b>${escapeAdminAttr(f.word)}</b></td>
+        <td>${f.created_at ? new Date(f.created_at).toLocaleDateString("ko-KR") : "-"}</td>
         <td><button type="button" class="danger" onclick="deleteForbiddenNickname('${f.id}')">삭제</button></td>
       </tr>
-    `)
+    `
+    )
     .join("");
 
-  if (typeof renderPaginationBar === "function") {
-    renderPaginationBar("admin-fn-pagination", page, totalPages, "renderForbiddenNicknamesPage");
-  }
+  setAdminPagination("admin-fn-pagination", page, totalPages, "renderForbiddenNicknamesPage");
 }
 
 async function handleAddForbiddenNickname(e) {
   e.preventDefault();
+  clearMsg();
   const word = document.getElementById("new-forbidden-word").value.trim();
   const res = await fetch("/api/v1/admin/forbidden-nicknames", {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify({ word }),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "금지어 등록 실패", true);
 
   e.target.reset();
@@ -472,6 +607,7 @@ async function handleAddForbiddenNickname(e) {
 }
 
 async function deleteForbiddenNickname(id) {
+  clearMsg();
   const res = await fetch(`/api/v1/admin/forbidden-nicknames/${id}`, {
     method: "DELETE",
     headers: getAuthHeaders(false),

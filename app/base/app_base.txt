@@ -1,0 +1,2546 @@
+================================================================================
+SOURCE CODE COLLECTION
+================================================================================
+수집 일시 : 2026-12-17 21:07:05.127840
+프로젝트 경로 : C:\dev\langhub\app\base
+전체 파일 수 : 18
+================================================================================
+
+
+################################################################################
+[1/18] FILE NAME : points_router.py
+FILE PATH : C:\dev\langhub\app\base\admin\points_router.py
+RELATIVE PATH : admin\points_router.py
+EXTENSION : .py
+################################################################################
+
+from datetime import datetime, timezone
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from app.core.database import supabase
+from app.core.points import get_or_create_wallet, earn_points
+from app.base.auth.dependencies import get_current_user
+
+router = APIRouter()
+
+
+def require_super_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    if str(current_user.get("grade") or "").strip().upper() != "ADMIN":
+        raise HTTPException(status_code=403, detail="최고 관리자(ADMIN) 권한이 필요합니다.")
+    return current_user
+
+
+class AdminPointAdjustRequest(BaseModel):
+    user_id: str
+    action: str          # "CHARGE" (충전/지급) 또는 "DEDUCT" (차감)
+    point_type: str      # "FREE" (free_point) 또는 "CASH" (cash_point)
+    amount: int
+    description: str
+
+
+class ModulePointRuleUpsert(BaseModel):
+    module_id: str = Field(..., min_length=1)
+    action_key: str = Field("DEFAULT", min_length=1, max_length=60)
+    action_label: str = Field("", max_length=100)
+    target_grade: str = Field("ALL", min_length=1, max_length=30)
+    cost_points: int = Field(0, ge=0)
+    allow_free_points: bool = True
+    reward_points: int = Field(0, ge=0)
+    is_active: bool = True
+
+
+# =========================================================
+# 1. 회원별 지갑 조회 · 수동 충전/차감 · 전체 원장 조회
+# =========================================================
+@router.get("/wallets")
+def list_all_user_wallets(admin: dict = Depends(require_super_admin)):
+    users = (
+        supabase.table("users")
+        .select("id, email, nickname, grade, is_active")
+        .order("created_at", desc=True)
+        .execute()
+        .data
+        or []
+    )
+    wallets = supabase.table("user_wallets").select("*").execute().data or []
+    wallet_map = {str(w["user_id"]): w for w in wallets}
+
+    result = []
+    for u in users:
+        uid = str(u["id"])
+        w = wallet_map.get(uid, {})
+        free_pt = int(w.get("free_point") or 0)
+        cash_pt = int(w.get("cash_point") or 0)
+        result.append({
+            "user_id": uid,
+            "email": u.get("email", ""),
+            "nickname": u.get("nickname", ""),
+            "grade": u.get("grade", ""),
+            "is_active": u.get("is_active", True),
+            "free_point": free_pt,
+            "cash_point": cash_pt,
+            "total_point": free_pt + cash_pt,
+            "updated_at": w.get("updated_at"),
+        })
+    return result
+
+
+@router.post("/adjust")
+def admin_adjust_user_points(
+    req: AdminPointAdjustRequest,
+    admin: dict = Depends(require_super_admin),
+):
+    action = req.action.strip().upper()
+    ptype = req.point_type.strip().upper()
+    desc = req.description.strip()
+
+    if action not in ("CHARGE", "DEDUCT"):
+        raise HTTPException(status_code=400, detail="작업 구분은 CHARGE 또는 DEDUCT 여야 합니다.")
+    if ptype not in ("FREE", "CASH"):
+        raise HTTPException(status_code=400, detail="포인트 종류는 FREE 또는 CASH 여야 합니다.")
+    if req.amount <= 0:
+        raise HTTPException(status_code=400, detail="포인트 수량은 1 이상이어야 합니다.")
+    if not desc:
+        raise HTTPException(status_code=400, detail="지급 또는 차감 사유를 반드시 입력해 주세요.")
+
+    target_res = supabase.table("users").select("id, nickname").eq("id", req.user_id).execute()
+    if not target_res.data:
+        raise HTTPException(status_code=404, detail="대상 회원을 찾을 수 없습니다.")
+
+    admin_tag = f"[관리자:{admin.get('nickname', 'ADMIN')}] {desc}"
+
+    if action == "CHARGE":
+        res = earn_points(
+            user_id=req.user_id,
+            point_type=ptype,
+            amount=req.amount,
+            description=admin_tag,
+            ref_module="admin",
+            ref_id=str(admin["id"]),
+            tx_type="ADMIN_ADJUST",
+        )
+        return {"message": f"{req.amount:,}P 충전이 완료되었습니다.", **res}
+
+    wallet = get_or_create_wallet(req.user_id)
+    cur_free = int(wallet.get("free_point") or 0)
+    cur_cash = int(wallet.get("cash_point") or 0)
+
+    if ptype == "FREE":
+        if cur_free < req.amount:
+            raise HTTPException(
+                status_code=400,
+                detail=f"보유 무료 포인트({cur_free:,}P)가 차감할 수량({req.amount:,}P)보다 적습니다.",
+            )
+        new_free = cur_free - req.amount
+        new_cash = cur_cash
+        free_delta = -req.amount
+        cash_delta = 0
+    else:
+        if cur_cash < req.amount:
+            raise HTTPException(
+                status_code=400,
+                detail=f"보유 캐시 포인트({cur_cash:,}P)가 차감할 수량({req.amount:,}P)보다 적습니다.",
+            )
+        new_free = cur_free
+        new_cash = cur_cash - req.amount
+        free_delta = 0
+        cash_delta = -req.amount
+
+    supabase.table("user_wallets").update({
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("user_id", str(req.user_id)).execute()
+
+    ledger_row = {
+        "user_id": str(req.user_id),
+        "tx_type": "ADMIN_ADJUST",
+        "free_delta": free_delta,
+        "cash_delta": cash_delta,
+        "free_balance_after": new_free,
+        "cash_balance_after": new_cash,
+        "allow_free_used": ptype == "FREE",
+        "ref_module": "admin",
+        "ref_id": str(admin["id"]),
+        "description": admin_tag,
+    }
+    supabase.table("point_ledger").insert(ledger_row).execute()
+
+    return {
+        "message": f"{req.amount:,}P 차감이 완료되었습니다.",
+        "free_point": new_free,
+        "cash_point": new_cash,
+        "total_point": new_free + new_cash,
+    }
+
+
+@router.get("/ledger")
+def list_all_point_ledger(
+    user_id: Optional[str] = Query(None),
+    admin: dict = Depends(require_super_admin),
+):
+    query = (
+        supabase.table("point_ledger")
+        .select("*, users(email, nickname)")
+        .order("created_at", desc=True)
+        .limit(200)
+    )
+    if user_id:
+        query = query.eq("user_id", user_id)
+    res = query.execute()
+    return res.data or []
+
+
+# =========================================================
+# 2. 도구 · 세부 기능(action_key) · 등급(grade)별 차등 포인트 규칙
+# =========================================================
+@router.get("/rules")
+def list_module_point_rules(
+    module_id: Optional[str] = Query(None),
+    admin: dict = Depends(require_super_admin),
+):
+    query = (
+        supabase.table("module_point_rules")
+        .select("*")
+        .order("module_id")
+        .order("action_key")
+        .order("target_grade")
+    )
+    if module_id:
+        query = query.eq("module_id", module_id)
+    return query.execute().data or []
+
+
+@router.post("/rules")
+def upsert_module_point_rule(
+    req: ModulePointRuleUpsert,
+    admin: dict = Depends(require_super_admin),
+):
+    mod_id = req.module_id.strip()
+    act_key = req.action_key.strip().upper() or "DEFAULT"
+    grade_code = req.target_grade.strip().upper() or "ALL"
+
+    payload = {
+        "module_id": mod_id,
+        "action_key": act_key,
+        "action_label": req.action_label.strip(),
+        "target_grade": grade_code,
+        "cost_points": int(req.cost_points or 0),
+        "allow_free_points": bool(req.allow_free_points),
+        "reward_points": int(req.reward_points or 0),
+        "is_active": bool(req.is_active),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    try:
+        res = (
+            supabase.table("module_point_rules")
+            .upsert(payload, on_conflict="module_id,action_key,target_grade")
+            .execute()
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"세부 포인트 규칙 저장 실패: {str(e)}")
+
+    return {"message": "세부 기능·등급별 포인트 규칙이 저장되었습니다.", "rule": (res.data or [payload])[0]}
+
+
+@router.delete("/rules/{rule_id}")
+def delete_module_point_rule(rule_id: str, admin: dict = Depends(require_super_admin)):
+    supabase.table("module_point_rules").delete().eq("id", rule_id).execute()
+    return {"message": "세부 포인트 규칙이 삭제되었습니다."}
+
+
+################################################################################
+[2/18] FILE NAME : router.py
+FILE PATH : C:\dev\langhub\app\base\admin\router.py
+RELATIVE PATH : admin\router.py
+EXTENSION : .py
+################################################################################
+
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from app.core.database import supabase
+from app.core.module_loader import LOADED_MANIFESTS
+from app.base.auth.dependencies import get_current_user
+from app.base.admin.points_router import router as points_router
+
+router = APIRouter()
+
+
+def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    if str(current_user.get("grade") or "").strip().upper() != "ADMIN":
+        raise HTTPException(status_code=403, detail="관리자(ADMIN) 권한이 필요합니다.")
+    return current_user
+
+
+class ModulePolicyUpdate(BaseModel):
+    custom_name: Optional[str] = None
+    custom_name_id: Optional[str] = None
+    custom_description: Optional[str] = None
+    custom_description_id: Optional[str] = None
+    is_enabled: bool = True
+    access_type: str = "PUBLIC"
+    allowed_grades: List[str] = Field(default_factory=list)
+    cost_points: int = Field(0, ge=0)
+    allow_free_points: bool = True
+    reward_points: int = Field(0, ge=0)
+
+
+class UserAdminUpdate(BaseModel):
+    grade: str
+    is_active: bool = True
+
+
+class GradeCreateRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=30)
+    name: str = Field(..., min_length=1, max_length=50)
+    level: int = Field(10, ge=1)
+    description: str = ""
+
+
+class ForbiddenNicknameCreate(BaseModel):
+    word: str = Field(..., min_length=1, max_length=50)
+
+
+# =========================================================
+# 1. 도구(모듈) 정책 관리
+# =========================================================
+@router.get("/modules")
+def list_admin_modules(admin: dict = Depends(require_admin)):
+    db_rows = supabase.table("system_modules").select("*").execute().data or []
+    db_map = {r["module_id"]: r for r in db_rows}
+
+    result = []
+    for mid, meta in LOADED_MANIFESTS.items():
+        row = db_map.get(mid, {})
+        default_name = meta.get("name", mid)
+        default_desc = meta.get("description", "")
+        default_name_id = meta.get("name_id", "")
+        default_desc_id = meta.get("description_id", "")
+
+        result.append({
+            "module_id": mid,
+            "default_name": default_name,
+            "default_description": default_desc,
+            "default_name_id": default_name_id,
+            "default_description_id": default_desc_id,
+            "name": (row.get("custom_name") or "").strip() or default_name,
+            "description": (row.get("custom_description") or "").strip() or default_desc,
+            "name_id": (row.get("custom_name_id") or "").strip() or default_name_id,
+            "description_id": (row.get("custom_description_id") or "").strip() or default_desc_id,
+            "is_enabled": row.get("is_enabled", True),
+            "access_type": row.get("access_type") or "PUBLIC",
+            "allowed_grades": row.get("allowed_grades") or [],
+            "cost_points": int(row.get("cost_points") or 0),
+            "allow_free_points": bool(row.get("allow_free_points", True)),
+            "reward_points": int(row.get("reward_points") or 0),
+            "point_actions": meta.get("point_actions") or [],
+        })
+    return result
+
+
+@router.patch("/modules/{module_id}")
+def update_admin_module(
+    module_id: str,
+    req: ModulePolicyUpdate,
+    admin: dict = Depends(require_admin),
+):
+    payload = {
+        "module_id": module_id,
+        "custom_name": (req.custom_name or "").strip() or None,
+        "custom_name_id": (req.custom_name_id or "").strip() or None,
+        "custom_description": (req.custom_description or "").strip() or None,
+        "custom_description_id": (req.custom_description_id or "").strip() or None,
+        "is_enabled": req.is_enabled,
+        "access_type": req.access_type.strip().upper(),
+        "allowed_grades": [g.strip().upper() for g in req.allowed_grades if g.strip()],
+        "cost_points": int(req.cost_points or 0),
+        "allow_free_points": bool(req.allow_free_points),
+        "reward_points": int(req.reward_points or 0),
+    }
+
+    try:
+        supabase.table("system_modules").upsert(payload, on_conflict="module_id").execute()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"도구 설정 저장 실패: {str(e)}")
+
+    return {"message": "도구 정책이 저장되었습니다."}
+
+
+# =========================================================
+# 2. 회원 관리
+# =========================================================
+@router.get("/users")
+def list_admin_users(admin: dict = Depends(require_admin)):
+    res = (
+        supabase.table("users")
+        .select("id, email, nickname, grade, is_active, created_at")
+        .order("created_at", desc=True)
+        .execute()
+    )
+    return res.data or []
+
+
+@router.patch("/users/{user_id}")
+def update_admin_user(
+    user_id: str,
+    req: UserAdminUpdate,
+    admin: dict = Depends(require_admin),
+):
+    supabase.table("users").update({
+        "grade": req.grade.strip().upper(),
+        "is_active": req.is_active,
+    }).eq("id", user_id).execute()
+    return {"message": "회원 정보가 수정되었습니다."}
+
+
+# =========================================================
+# 3. 등급 관리
+# =========================================================
+@router.get("/grades")
+def list_admin_grades(admin: dict = Depends(require_admin)):
+    res = supabase.table("user_grades").select("*").order("level", desc=False).execute()
+    return res.data or []
+
+
+@router.post("/grades")
+def create_admin_grade(req: GradeCreateRequest, admin: dict = Depends(require_admin)):
+    code = req.code.strip().upper()
+    dup = supabase.table("user_grades").select("code").eq("code", code).execute()
+    if dup.data:
+        raise HTTPException(status_code=400, detail="이미 존재하는 등급 코드입니다.")
+
+    supabase.table("user_grades").insert({
+        "code": code,
+        "name": req.name.strip(),
+        "level": req.level,
+        "description": req.description.strip(),
+    }).execute()
+    return {"message": "새 등급이 추가되었습니다."}
+
+
+@router.delete("/grades/{code}")
+def delete_admin_grade(code: str, admin: dict = Depends(require_admin)):
+    clean = code.strip().upper()
+    if clean in ("GUEST", "MEMBER", "ADMIN"):
+        raise HTTPException(status_code=400, detail="기본 시스템 등급은 삭제할 수 없습니다.")
+
+    supabase.table("user_grades").delete().eq("code", clean).execute()
+    return {"message": "등급이 삭제되었습니다."}
+
+
+# =========================================================
+# 4. 금지 닉네임 관리
+# =========================================================
+@router.get("/forbidden-nicknames")
+def list_forbidden_nicknames(admin: dict = Depends(require_admin)):
+    res = supabase.table("forbidden_nicknames").select("*").order("created_at", desc=True).execute()
+    return res.data or []
+
+
+@router.post("/forbidden-nicknames")
+def add_forbidden_nickname(req: ForbiddenNicknameCreate, admin: dict = Depends(require_admin)):
+    word = req.word.strip()
+    dup = supabase.table("forbidden_nicknames").select("id").eq("word", word).execute()
+    if dup.data:
+        raise HTTPException(status_code=400, detail="이미 등록된 금지어입니다.")
+
+    supabase.table("forbidden_nicknames").insert({"word": word}).execute()
+    return {"message": "금지어가 등록되었습니다."}
+
+
+@router.delete("/forbidden-nicknames/{fn_id}")
+def delete_forbidden_nickname(fn_id: str, admin: dict = Depends(require_admin)):
+    supabase.table("forbidden_nicknames").delete().eq("id", fn_id).execute()
+    return {"message": "금지어가 삭제되었습니다."}
+
+
+# =========================================================
+# 5. 관리자 포인트 관리 라우터 연결 (/api/v1/admin/points/...)
+# =========================================================
+router.include_router(points_router, prefix="/points")
+
+
+################################################################################
+[3/18] FILE NAME : schemas.py
+FILE PATH : C:\dev\langhub\app\base\admin\schemas.py
+RELATIVE PATH : admin\schemas.py
+EXTENSION : .py
+################################################################################
+
+from pydantic import BaseModel
+from typing import Literal, List
+
+class GradeCreateRequest(BaseModel):
+    code: str
+    name: str
+    description: str = ""
+    level: int = 1
+
+class AdminUserUpdateRequest(BaseModel):
+    grade: str
+    is_active: bool
+
+class ModulePolicyUpdateRequest(BaseModel):
+    is_enabled: bool
+    access_type: Literal["PUBLIC", "MEMBER", "GRADE"]
+    allowed_grades: List[str] = []
+
+
+################################################################################
+[4/18] FILE NAME : admin.html
+FILE PATH : C:\dev\langhub\app\base\admin\ui\admin.html
+RELATIVE PATH : admin\ui\admin.html
+EXTENSION : .html
+################################################################################
+
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+    <h2 style="margin:0;">👤 내 정보 및 시스템 관리</h2>
+    <button type="button" class="secondary" onclick="openToolsDirectory()">← 도구 목록으로</button>
+  </div>
+
+  <!-- 서브 탭 바 -->
+  <div class="sub-tabs" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; border-bottom:1px solid #e2e8f0; padding-bottom:10px;">
+    <button type="button" id="btn-subtab-profile" class="active" onclick="switchAdminTab('profile')">👤 내 정보 (개인페이지)</button>
+    <button type="button" id="btn-subtab-modules" class="admin-tab-only hidden" onclick="switchAdminTab('modules')">🧩 도구 관리</button>
+    <button type="button" id="btn-subtab-users" class="admin-tab-only hidden" onclick="switchAdminTab('users')">👥 회원 관리</button>
+    <button type="button" id="btn-subtab-grades" class="admin-tab-only hidden" onclick="switchAdminTab('grades')">🏷️ 등급 관리</button>
+    <button type="button" id="btn-subtab-forbidden" class="admin-tab-only hidden" onclick="switchAdminTab('forbidden')">🚫 금지 닉네임</button>
+    <button type="button" id="btn-subtab-points" class="admin-tab-only hidden" onclick="switchAdminTab('points')">💰 포인트 관리</button>
+  </div>
+
+  <!-- =========================================================
+       1. 내 정보 (개인페이지: 기본정보 + 닉네임/비밀번호 + 내 포인트 지갑)
+  ========================================================= -->
+  <div id="admin-sec-profile">
+    <div id="my-profile-card" style="background:#f1f5f9; border:1px solid #cbd5e1; border-radius:8px; padding:14px; margin-bottom:14px;"></div>
+
+    <div class="row" style="align-items:stretch;">
+      <!-- 닉네임 변경 카드 -->
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px;">
+        <h4 style="margin:0 0 10px 0;">닉네임 변경</h4>
+        <form onsubmit="handleUpdateMyNickname(event)">
+          <div style="margin-bottom:10px;">
+            <label>새 닉네임 (2~20자, 중복 및 금지어 불가)</label>
+            <input type="text" id="profile-new-nickname" minlength="2" maxlength="20" required />
+          </div>
+          <button type="submit">닉네임 변경하기</button>
+        </form>
+      </div>
+
+      <!-- 비밀번호 변경 카드 -->
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px;">
+        <h4 style="margin:0 0 10px 0;">비밀번호 변경</h4>
+        <form onsubmit="handleChangeMyPassword(event)">
+          <div style="margin-bottom:8px;">
+            <label>현재 비밀번호</label>
+            <input type="password" id="profile-cur-pw" required />
+          </div>
+          <div style="margin-bottom:8px;">
+            <label>새 비밀번호 (6자 이상)</label>
+            <input type="password" id="profile-new-pw" minlength="6" required />
+          </div>
+          <div style="margin-bottom:10px;">
+            <label>새 비밀번호 확인 (한 번 더 입력)</label>
+            <input type="password" id="profile-new-pw-confirm" minlength="6" required />
+          </div>
+          <button type="submit">비밀번호 변경하기</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- 분리된 개인페이지 포인트 지갑/내역(profile_points.html)이 로드되는 영역 -->
+    <div id="profile-points-slot"></div>
+  </div>
+
+  <!-- =========================================================
+       2. 도구 관리 (ADMIN 전용)
+  ========================================================= -->
+  <div id="admin-sec-modules" class="hidden">
+    <div id="admin-mod-summary" style="margin-bottom:8px; font-size:13px; color:#475569;"></div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:21%;">도구 제목 (한국어 / 인도네시아어)</th>
+            <th style="width:25%;">도구 설명 (한국어 / 인도네시아어)</th>
+            <th style="width:6%;">활성</th>
+            <th style="width:13%;">접근 조건</th>
+            <th style="width:11%;">허용 등급</th>
+            <th style="width:17%;">포인트 정책 (이용료 · 무료P · 보상)</th>
+            <th style="width:7%;">저장</th>
+          </tr>
+        </thead>
+        <tbody id="admin-module-list"></tbody>
+      </table>
+    </div>
+    <div id="admin-mod-pagination" style="margin-top:10px;"></div>
+  </div>
+
+  <!-- =========================================================
+       3. 회원 관리 (ADMIN 전용)
+  ========================================================= -->
+  <div id="admin-sec-users" class="hidden">
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+      <input type="text" id="admin-user-search" placeholder="이메일 또는 닉네임 검색..." oninput="renderAdminUsersPage(1)" style="max-width:280px;" />
+      <select id="admin-user-grade-filter" onchange="renderAdminUsersPage(1)" style="max-width:180px;">
+        <option value="">전체 등급</option>
+      </select>
+    </div>
+    <div id="admin-user-summary" style="margin-bottom:8px; font-size:13px; color:#475569;"></div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>이메일</th>
+            <th>닉네임</th>
+            <th>회원 등급</th>
+            <th>계정 상태</th>
+            <th>저장</th>
+          </tr>
+        </thead>
+        <tbody id="admin-user-list"></tbody>
+      </table>
+    </div>
+    <div id="admin-user-pagination" style="margin-top:10px;"></div>
+  </div>
+
+  <!-- =========================================================
+       4. 등급 관리 (ADMIN 전용)
+  ========================================================= -->
+  <div id="admin-sec-grades" class="hidden">
+    <form onsubmit="handleCreateGrade(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px;">
+      <h4 style="margin:0 0 8px 0;">새 회원 등급 추가</h4>
+      <div class="row" style="align-items:flex-end;">
+        <div>
+          <label>등급 코드 (영문 대문자)</label>
+          <input type="text" id="new-grade-code" placeholder="예: VIP" required />
+        </div>
+        <div>
+          <label>등급 이름</label>
+          <input type="text" id="new-grade-name" placeholder="예: 우수회원" required />
+        </div>
+        <div>
+          <label>레벨 숫자</label>
+          <input type="number" id="new-grade-level" value="10" min="1" required />
+        </div>
+        <div>
+          <label>설명</label>
+          <input type="text" id="new-grade-desc" placeholder="등급 설명 (선택)" />
+        </div>
+        <div>
+          <button type="submit">+ 등급 추가</button>
+        </div>
+      </div>
+    </form>
+
+    <div id="admin-grade-summary" style="margin-bottom:8px; font-size:13px; color:#475569;"></div>
+    <table>
+      <thead>
+        <tr>
+          <th>등급 코드</th>
+          <th>등급 이름</th>
+          <th>레벨</th>
+          <th>설명</th>
+          <th>삭제</th>
+        </tr>
+      </thead>
+      <tbody id="admin-grade-list"></tbody>
+    </table>
+    <div id="admin-grade-pagination" style="margin-top:10px;"></div>
+  </div>
+
+  <!-- =========================================================
+       5. 금지 닉네임 관리 (ADMIN 전용)
+  ========================================================= -->
+  <div id="admin-sec-forbidden" class="hidden">
+    <form onsubmit="handleAddForbiddenNickname(event)" style="display:flex; gap:8px; margin-bottom:12px; max-width:460px;">
+      <input type="text" id="new-forbidden-word" placeholder="금지할 단어 입력 (예: 운영자)" required />
+      <button type="submit">+ 금지어 등록</button>
+    </form>
+    <div id="admin-fn-summary" style="margin-bottom:8px; font-size:13px; color:#475569;"></div>
+    <table>
+      <thead>
+        <tr>
+          <th>금지 단어</th>
+          <th>등록일</th>
+          <th>삭제</th>
+        </tr>
+      </thead>
+      <tbody id="admin-fn-list"></tbody>
+    </table>
+    <div id="admin-fn-pagination" style="margin-top:10px;"></div>
+  </div>
+
+  <!-- =========================================================
+       6. 관리자 포인트 관리 탭 (admin_points.html 로드 영역)
+  ========================================================= -->
+  <div id="admin-sec-points" class="hidden">
+    <div id="admin-points-slot"></div>
+  </div>
+</div>
+
+
+################################################################################
+[5/18] FILE NAME : admin.js
+FILE PATH : C:\dev\langhub\app\base\admin\ui\admin.js
+RELATIVE PATH : admin\ui\admin.js
+EXTENSION : .js
+################################################################################
+
+var adminCachedModules = [];
+var adminCachedUsers = [];
+var adminCachedGrades = [];
+var adminCachedForbidden = [];
+
+var currentAdminModPage = 1;
+var currentAdminUserPage = 1;
+var currentAdminGradePage = 1;
+var currentAdminFnPage = 1;
+
+var profilePointsAssetsLoaded = false;
+var adminPointsAssetsLoaded = false;
+
+function loadExternalScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const cleanKey = src.split("?")[0];
+    if (document.querySelector(`script[data-dynamic-src="${cleanKey}"]`)) {
+      return resolve();
+    }
+    const s = document.createElement("script");
+    s.src = src;
+    s.dataset.dynamicSrc = cleanKey;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`스크립트 로드 실패: ${src}`));
+    document.body.appendChild(s);
+  });
+}
+
+async function ensureProfilePointsAssets() {
+  if (profilePointsAssetsLoaded) return;
+  const slot = document.getElementById("profile-points-slot");
+  if (slot && !slot.innerHTML.trim()) {
+    const htmlRes = await fetch("/static/base/admin/profile_points.html?v=" + Date.now());
+    if (htmlRes.ok) {
+      slot.innerHTML = await htmlRes.text();
+    } else {
+      console.error("profile_points.html 로드 실패:", htmlRes.status);
+    }
+  }
+  await loadExternalScriptOnce("/static/base/admin/profile_points.js?v=" + Date.now());
+  profilePointsAssetsLoaded = true;
+}
+
+async function ensureAdminPointsAssets() {
+  if (adminPointsAssetsLoaded) return;
+  const slot = document.getElementById("admin-points-slot");
+  if (slot && !slot.innerHTML.trim()) {
+    const htmlRes = await fetch("/static/base/admin/admin_points.html?v=" + Date.now());
+    if (htmlRes.ok) {
+      slot.innerHTML = await htmlRes.text();
+    } else {
+      console.error("admin_points.html 로드 실패:", htmlRes.status);
+    }
+  }
+  await loadExternalScriptOnce("/static/base/admin/admin_points.js?v=" + Date.now());
+  adminPointsAssetsLoaded = true;
+}
+
+async function initAdminView(initialTab = "profile") {
+  if (!currentUser) return openBaseView("auth");
+
+  renderMyProfileSummary();
+  await ensureProfilePointsAssets();
+  if (typeof loadMyProfilePoints === "function") {
+    loadMyProfilePoints();
+  }
+
+  const isAdmin = currentUser.grade === "ADMIN";
+  document.querySelectorAll(".admin-tab-only").forEach(el => {
+    el.classList.toggle("hidden", !isAdmin);
+  });
+
+  if (!isAdmin) {
+    switchAdminTab("profile");
+    return;
+  }
+
+  const [modRes, gradeRes, userRes, fnRes] = await Promise.all([
+    fetch("/api/v1/admin/modules", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/admin/grades", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/admin/users", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/admin/forbidden-nicknames", { headers: getAuthHeaders(false) }),
+  ]);
+
+  adminCachedModules = modRes.ok ? await modRes.json() : [];
+  adminCachedGrades = gradeRes.ok ? await gradeRes.json() : [];
+  adminCachedUsers = userRes.ok ? await userRes.json() : [];
+  adminCachedForbidden = fnRes.ok ? await fnRes.json() : [];
+
+  const gradeFilter = document.getElementById("admin-user-grade-filter");
+  if (gradeFilter) {
+    gradeFilter.innerHTML =
+      `<option value="">전체 등급</option>` +
+      adminCachedGrades.map(g => `<option value="${g.code}">${g.name} (${g.code})</option>`).join("");
+  }
+
+  switchAdminTab(initialTab);
+}
+
+function renderMyProfileSummary() {
+  document.getElementById("my-profile-card").innerHTML = `
+    <div style="font-size:14px; line-height:1.8;">
+      <div><b>닉네임:</b> ${currentUser.nickname}</div>
+      <div><b>이메일:</b> ${currentUser.email}</div>
+      <div><b>현재 등급:</b> <span class="tag">${currentUser.grade}</span></div>
+    </div>
+  `;
+  const nickInput = document.getElementById("profile-new-nickname");
+  if (nickInput) nickInput.value = currentUser.nickname;
+}
+
+async function switchAdminTab(tabName) {
+  clearMsg();
+  ["profile", "modules", "users", "grades", "forbidden", "points"].forEach(t => {
+    const sec = document.getElementById(`admin-sec-${t}`);
+    const btn = document.getElementById(`btn-subtab-${t}`);
+    if (sec) sec.classList.toggle("hidden", t !== tabName);
+    if (btn) btn.classList.toggle("active", t === tabName);
+  });
+
+  if (tabName === "profile") {
+    await ensureProfilePointsAssets();
+    if (typeof loadMyProfilePoints === "function") loadMyProfilePoints();
+  } else if (tabName === "modules") {
+    renderAdminModulesPage(currentAdminModPage);
+  } else if (tabName === "users") {
+    renderAdminUsersPage(currentAdminUserPage);
+  } else if (tabName === "grades") {
+    renderAdminGradesPage(currentAdminGradePage);
+  } else if (tabName === "forbidden") {
+    renderForbiddenNicknamesPage(currentAdminFnPage);
+  } else if (tabName === "points") {
+    await ensureAdminPointsAssets();
+    if (typeof initAdminPointsTab === "function") initAdminPointsTab();
+  }
+}
+
+/* =========================================================
+   [내 정보: 닉네임 변경 및 비밀번호 변경]
+========================================================= */
+async function handleUpdateMyNickname(e) {
+  e.preventDefault();
+  const nickname = document.getElementById("profile-new-nickname").value;
+  const res = await fetch("/api/v1/users/me/nickname", {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ nickname }),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "닉네임 변경 실패", true);
+
+  currentUser.nickname = data.nickname;
+  renderMyProfileSummary();
+  if (typeof checkCurrentUser === "function") await checkCurrentUser();
+  showMsg("닉네임이 변경되었습니다.");
+}
+
+async function handleChangeMyPassword(e) {
+  e.preventDefault();
+  const current_password = document.getElementById("profile-cur-pw").value;
+  const new_password = document.getElementById("profile-new-pw").value;
+  const new_password_confirm = document.getElementById("profile-new-pw-confirm").value;
+
+  const res = await fetch("/api/v1/users/me/password", {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ current_password, new_password, new_password_confirm }),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "비밀번호 변경 실패", true);
+
+  e.target.reset();
+  showMsg("비밀번호가 변경되었습니다.");
+}
+
+/* =========================================================
+   [도구 관리]
+========================================================= */
+function renderAdminModulesPage(page = 1) {
+  currentAdminModPage = page;
+  const pageSize = 15;
+  const total = adminCachedModules.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const start = (page - 1) * pageSize;
+  const paged = adminCachedModules.slice(start, start + pageSize);
+
+  const summary = document.getElementById("admin-mod-summary");
+  if (summary) summary.innerHTML = `전체 <b>${total}</b>개 도구 (${page} / ${totalPages} 페이지)`;
+
+  const tbody = document.getElementById("admin-module-list");
+  if (!tbody) return;
+
+  tbody.innerHTML = paged
+    .map(m => `
+      <tr>
+        <td>
+          <div style="font-size:11px; color:#64748b; margin-bottom:2px;">ID: ${m.module_id}</div>
+          <input type="text" id="mod-name-${m.module_id}" value="${(m.name || "").replace(/"/g, "&quot;")}" placeholder="한국어 제목" style="margin-bottom:4px;" />
+          <input type="text" id="mod-name-id-${m.module_id}" value="${(m.name_id || "").replace(/"/g, "&quot;")}" placeholder="인도네시아어 제목" />
+        </td>
+        <td>
+          <input type="text" id="mod-desc-${m.module_id}" value="${(m.description || "").replace(/"/g, "&quot;")}" placeholder="한국어 설명" style="margin-bottom:4px;" />
+          <input type="text" id="mod-desc-id-${m.module_id}" value="${(m.description_id || "").replace(/"/g, "&quot;")}" placeholder="인도네시아어 설명" />
+        </td>
+        <td style="text-align:center;">
+          <input type="checkbox" id="mod-en-${m.module_id}" ${m.is_enabled ? "checked" : ""} style="width:auto;" />
+        </td>
+        <td>
+          <select id="mod-acc-${m.module_id}">
+            <option value="PUBLIC" ${m.access_type === "PUBLIC" ? "selected" : ""}>전체 공개</option>
+            <option value="MEMBER" ${m.access_type === "MEMBER" ? "selected" : ""}>로그인 회원</option>
+            <option value="GRADE" ${m.access_type === "GRADE" ? "selected" : ""}>회원 (등급지정)</option>
+          </select>
+        </td>
+        <td>
+          <input type="text" id="mod-gr-${m.module_id}" value="${(m.allowed_grades || []).join(", ")}" placeholder="예: VIP, ADMIN" />
+        </td>
+        <td style="font-size:11.5px;">
+          <div style="margin-bottom:4px;">
+            <span style="color:#dc2626; font-weight:700;">이용료(P):</span>
+            <input type="number" id="mod-cost-${m.module_id}" min="0" value="${Number(m.cost_points || 0)}" style="padding:3px 6px; margin-top:2px;" />
+          </div>
+          <div style="margin-bottom:4px;">
+            <label style="display:inline-flex; align-items:center; gap:4px; margin:0; font-weight:400; cursor:pointer;">
+              <input type="checkbox" id="mod-allow-free-${m.module_id}" ${m.allow_free_points !== false ? "checked" : ""} style="width:auto;" />
+              무료P 차감 허용
+            </label>
+          </div>
+          <div>
+            <span style="color:#16a34a; font-weight:700;">완료보상(P):</span>
+            <input type="number" id="mod-reward-${m.module_id}" min="0" value="${Number(m.reward_points || 0)}" style="padding:3px 6px; margin-top:2px;" />
+          </div>
+        </td>
+        <td>
+          <button type="button" onclick="saveModulePolicy('${m.module_id}')">저장</button>
+        </td>
+      </tr>
+    `)
+    .join("");
+
+  if (typeof renderPaginationBar === "function") {
+    renderPaginationBar("admin-mod-pagination", page, totalPages, "renderAdminModulesPage");
+  }
+}
+
+async function saveModulePolicy(moduleId) {
+  const payload = {
+    custom_name: document.getElementById(`mod-name-${moduleId}`).value,
+    custom_name_id: document.getElementById(`mod-name-id-${moduleId}`).value,
+    custom_description: document.getElementById(`mod-desc-${moduleId}`).value,
+    custom_description_id: document.getElementById(`mod-desc-id-${moduleId}`).value,
+    is_enabled: document.getElementById(`mod-en-${moduleId}`).checked,
+    access_type: document.getElementById(`mod-acc-${moduleId}`).value,
+    allowed_grades: document.getElementById(`mod-gr-${moduleId}`).value.split(",").map(s => s.trim()).filter(Boolean),
+    cost_points: parseInt(document.getElementById(`mod-cost-${moduleId}`).value || "0", 10),
+    allow_free_points: document.getElementById(`mod-allow-free-${moduleId}`).checked,
+    reward_points: parseInt(document.getElementById(`mod-reward-${moduleId}`).value || "0", 10),
+  };
+
+  const res = await fetch(`/api/v1/admin/modules/${moduleId}`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "도구 설정 저장 실패", true);
+
+  const target = adminCachedModules.find(m => m.module_id === moduleId);
+  if (target) {
+    target.cost_points = payload.cost_points;
+    target.allow_free_points = payload.allow_free_points;
+    target.reward_points = payload.reward_points;
+  }
+
+  if (typeof fetchToolsList === "function") await fetchToolsList();
+  showMsg("도구 및 포인트 정책이 저장되었습니다.");
+}
+
+/* =========================================================
+   [회원 관리]
+========================================================= */
+function renderAdminUsersPage(page = 1) {
+  currentAdminUserPage = page;
+  const pageSize = 20;
+  const kw = (document.getElementById("admin-user-search")?.value || "").trim().toLowerCase();
+  const gf = document.getElementById("admin-user-grade-filter")?.value || "";
+
+  const filtered = adminCachedUsers.filter(u => {
+    if (gf && u.grade !== gf) return false;
+    if (!kw) return true;
+    return (u.email || "").toLowerCase().includes(kw) || (u.nickname || "").toLowerCase().includes(kw);
+  });
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const start = (page - 1) * pageSize;
+  const pagedItems = filtered.slice(start, start + pageSize);
+
+  const summary = document.getElementById("admin-user-summary");
+  if (summary) summary.innerHTML = `전체 <b>${total}</b>명 회원 (${page} / ${totalPages} 페이지)`;
+
+  const tbody = document.getElementById("admin-user-list");
+  if (!tbody) return;
+
+  if (!pagedItems.length) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:#64748b; padding:18px;">조건에 일치하는 회원이 없습니다.</td></tr>`;
+  } else {
+    tbody.innerHTML = pagedItems
+      .map(u => `
+        <tr>
+          <td>${u.email}</td>
+          <td><b>${u.nickname}</b></td>
+          <td>
+            <select id="u-gr-${u.id}">
+              ${adminCachedGrades.map(g => `<option value="${g.code}" ${u.grade === g.code ? "selected" : ""}>${g.name} (${g.code})</option>`).join("")}
+            </select>
+          </td>
+          <td>
+            <select id="u-ac-${u.id}">
+              <option value="true" ${u.is_active ? "selected" : ""}>활성</option>
+              <option value="false" ${!u.is_active ? "selected" : ""}>정지</option>
+            </select>
+          </td>
+          <td><button type="button" onclick="saveUserAdmin('${u.id}')">적용</button></td>
+        </tr>
+      `)
+      .join("");
+  }
+
+  if (typeof renderPaginationBar === "function") {
+    renderPaginationBar("admin-user-pagination", page, totalPages, "renderAdminUsersPage");
+  }
+}
+
+async function saveUserAdmin(userId) {
+  const grade = document.getElementById(`u-gr-${userId}`).value;
+  const is_active = document.getElementById(`u-ac-${userId}`).value === "true";
+
+  const res = await fetch(`/api/v1/admin/users/${userId}`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ grade, is_active }),
+  });
+  if (!res.ok) return showMsg("회원 정보 저장 실패", true);
+
+  const target = adminCachedUsers.find(u => u.id === userId);
+  if (target) {
+    target.grade = grade;
+    target.is_active = is_active;
+  }
+  showMsg("회원 등급 및 상태가 저장되었습니다.");
+  renderAdminUsersPage(currentAdminUserPage);
+}
+
+/* =========================================================
+   [등급 관리]
+========================================================= */
+function renderAdminGradesPage(page = 1) {
+  currentAdminGradePage = page;
+  const pageSize = 20;
+  const total = adminCachedGrades.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const paged = adminCachedGrades.slice((page - 1) * pageSize, page * pageSize);
+
+  const summary = document.getElementById("admin-grade-summary");
+  if (summary) summary.innerHTML = `전체 <b>${total}</b>개 등급`;
+
+  const tbody = document.getElementById("admin-grade-list");
+  if (!tbody) return;
+
+  tbody.innerHTML = paged
+    .map(g => `
+      <tr>
+        <td><b>${g.code}</b></td>
+        <td>${g.name}</td>
+        <td>${g.level}</td>
+        <td>${g.description || "-"}</td>
+        <td>
+          ${["GUEST", "MEMBER", "ADMIN"].includes(g.code)
+            ? `<span style="color:#94a3b8; font-size:12px;">기본등급</span>`
+            : `<button type="button" class="danger" onclick="deleteGrade('${g.code}')">삭제</button>`}
+        </td>
+      </tr>
+    `)
+    .join("");
+
+  if (typeof renderPaginationBar === "function") {
+    renderPaginationBar("admin-grade-pagination", page, totalPages, "renderAdminGradesPage");
+  }
+}
+
+async function handleCreateGrade(e) {
+  e.preventDefault();
+  const payload = {
+    code: document.getElementById("new-grade-code").value.trim().toUpperCase(),
+    name: document.getElementById("new-grade-name").value.trim(),
+    level: parseInt(document.getElementById("new-grade-level").value, 10),
+    description: document.getElementById("new-grade-desc").value.trim(),
+  };
+
+  const res = await fetch("/api/v1/admin/grades", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "등급 생성 실패", true);
+
+  e.target.reset();
+  showMsg("새 등급이 추가되었습니다.");
+  initAdminView("grades");
+}
+
+async function deleteGrade(code) {
+  if (!confirm(`'${code}' 등급을 삭제하시겠습니까?`)) return;
+  const res = await fetch(`/api/v1/admin/grades/${code}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "등급 삭제 실패", true);
+
+  showMsg("등급이 삭제되었습니다.");
+  initAdminView("grades");
+}
+
+/* =========================================================
+   [금지 닉네임 관리]
+========================================================= */
+function renderForbiddenNicknamesPage(page = 1) {
+  currentAdminFnPage = page;
+  const pageSize = 20;
+  const total = adminCachedForbidden.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const paged = adminCachedForbidden.slice((page - 1) * pageSize, page * pageSize);
+
+  const summary = document.getElementById("admin-fn-summary");
+  if (summary) summary.innerHTML = `전체 <b>${total}</b>개 금지어`;
+
+  const tbody = document.getElementById("admin-fn-list");
+  if (!tbody) return;
+
+  tbody.innerHTML = paged
+    .map(f => `
+      <tr>
+        <td><b>${f.word}</b></td>
+        <td>${f.created_at ? new Date(f.created_at).toLocaleDateString() : "-"}</td>
+        <td><button type="button" class="danger" onclick="deleteForbiddenNickname('${f.id}')">삭제</button></td>
+      </tr>
+    `)
+    .join("");
+
+  if (typeof renderPaginationBar === "function") {
+    renderPaginationBar("admin-fn-pagination", page, totalPages, "renderForbiddenNicknamesPage");
+  }
+}
+
+async function handleAddForbiddenNickname(e) {
+  e.preventDefault();
+  const word = document.getElementById("new-forbidden-word").value.trim();
+  const res = await fetch("/api/v1/admin/forbidden-nicknames", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ word }),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "금지어 등록 실패", true);
+
+  e.target.reset();
+  showMsg("금지어가 등록되었습니다.");
+  initAdminView("forbidden");
+}
+
+async function deleteForbiddenNickname(id) {
+  const res = await fetch(`/api/v1/admin/forbidden-nicknames/${id}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  if (!res.ok) return showMsg("금지어 삭제 실패", true);
+
+  showMsg("금지어가 삭제되었습니다.");
+  initAdminView("forbidden");
+}
+
+
+################################################################################
+[6/18] FILE NAME : admin_points.html
+FILE PATH : C:\dev\langhub\app\base\admin\ui\admin_points.html
+RELATIVE PATH : admin\ui\admin_points.html
+EXTENSION : .html
+################################################################################
+
+<!-- 1. 관리자 수동 포인트 지급 / 차감 폼 -->
+<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px; margin-bottom:18px;">
+  <h4 style="margin:0 0 10px 0; color:#0f172a;">💳 회원 포인트 수동 충전(지급) 및 차감</h4>
+  <form onsubmit="handleAdminAdjustPoints(event)">
+    <div class="row" style="margin-bottom:10px;">
+      <div style="flex:1.5;">
+        <label>대상 회원 선택</label>
+        <select id="adm-pt-user" required></select>
+      </div>
+      <div>
+        <label>작업 구분</label>
+        <select id="adm-pt-action">
+          <option value="CHARGE">➕ 충전 / 지급 (+)</option>
+          <option value="DEDUCT">➖ 차감 (-)</option>
+        </select>
+      </div>
+      <div>
+        <label>포인트 종류</label>
+        <select id="adm-pt-type">
+          <option value="FREE">무료 포인트 (FREE · 출금불가)</option>
+          <option value="CASH">캐시 포인트 (CASH · 출금가능)</option>
+        </select>
+      </div>
+      <div>
+        <label>포인트 수량 (P)</label>
+        <input type="number" id="adm-pt-amount" min="1" required placeholder="예: 1000" />
+      </div>
+    </div>
+
+    <div class="row" style="align-items:flex-end;">
+      <div style="flex:3;">
+        <label>지급 또는 차감 사유 (필수 기록)</label>
+        <input type="text" id="adm-pt-desc" required placeholder="예: 신규 가입 이벤트 지급 / 무통장 입금 충전 확인 / 오지급 회수" />
+      </div>
+      <div>
+        <button type="submit" style="width:100%;">포인트 반영하기</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<!-- 2. 도구 · 세부 기능 · 회원 등급별 차등 요금/보상 규칙 -->
+<div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:16px; margin-bottom:18px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+    <h4 style="margin:0; color:#1e3a8a;">⚙️ 도구 · 세부 기능 · 회원 등급별 차등 요금/보상 규칙</h4>
+    <span style="font-size:12px; color:#1d4ed8;">우선순위: ① 기능+특정등급 → ② 기능+전체등급(ALL) → ③ 도구 기본정책</span>
+  </div>
+
+  <form onsubmit="handleSaveModulePointRule(event)" style="background:#fff; border:1px solid #dbeafe; border-radius:8px; padding:12px; margin-bottom:12px;">
+    <div class="row" style="margin-bottom:8px;">
+      <div style="flex:1.2;">
+        <label>대상 도구 (모듈)</label>
+        <select id="adm-rule-module" onchange="onAdminRuleModuleChange()" required></select>
+      </div>
+      <div style="flex:1.4;">
+        <label>세부 기능 선택 (Action Key)</label>
+        <select id="adm-rule-action-select" onchange="onAdminRuleActionSelectChange()"></select>
+        <input type="text" id="adm-rule-action-custom" class="hidden" placeholder="직접 입력 (예: AI_ANALYSIS)" style="margin-top:4px;" />
+      </div>
+      <div style="flex:1.2;">
+        <label>기능 표시 이름 (관리용)</label>
+        <input type="text" id="adm-rule-label" placeholder="자동 입력 또는 직접 수정" />
+      </div>
+      <div style="flex:1;">
+        <label>적용 회원 등급</label>
+        <select id="adm-rule-grade"></select>
+      </div>
+    </div>
+
+    <!-- 선택한 액션 키의 실제 동작 시점/용도 안내 박스 -->
+    <div id="adm-rule-action-help" style="background:#f8fafc; border-left:3px solid #2563eb; padding:8px 10px; font-size:12.5px; color:#334155; margin-bottom:10px; border-radius:4px;"></div>
+
+    <div class="row" style="align-items:flex-end;">
+      <div>
+        <label>이용료 (차감 P)</label>
+        <input type="number" id="adm-rule-cost" min="0" value="0" required />
+      </div>
+      <div>
+        <label>완료 보상 (적립 P)</label>
+        <input type="number" id="adm-rule-reward" min="0" value="0" required />
+      </div>
+      <div>
+        <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; cursor:pointer;">
+          <input type="checkbox" id="adm-rule-allow-free" checked style="width:auto;" />
+          무료P 차감 허용
+        </label>
+      </div>
+      <div>
+        <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; cursor:pointer;">
+          <input type="checkbox" id="adm-rule-active" checked style="width:auto;" />
+          규칙 활성화
+        </label>
+      </div>
+      <div>
+        <button type="submit" style="width:100%;">규칙 저장 / 덮어쓰기</button>
+      </div>
+    </div>
+  </form>
+
+  <div style="overflow-x:auto; background:#fff; border-radius:8px; border:1px solid #dbeafe;">
+    <table>
+      <thead>
+        <tr>
+          <th>도구 (모듈)</th>
+          <th>세부 기능 (Action)</th>
+          <th>대상 등급</th>
+          <th>이용료 (차감)</th>
+          <th>무료P 허용</th>
+          <th>완료 보상</th>
+          <th>상태</th>
+          <th>삭제</th>
+        </tr>
+      </thead>
+      <tbody id="adm-rule-list"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- 3. 전체 회원별 포인트 지갑 현황 (검색 + 페이지네이션) -->
+<div style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px; margin-bottom:18px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <h4 style="margin:0; color:#0f172a;">👥 회원별 포인트 보유 현황</h4>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <input type="text" id="adm-pt-wallet-search" placeholder="닉네임 또는 이메일 검색..." oninput="renderAdminPointWalletsPage(1)" style="width:240px;" />
+      <button type="button" class="secondary" onclick="initAdminPointsTab()">🔄 새로고침</button>
+    </div>
+  </div>
+
+  <div id="adm-pt-wallet-summary" style="font-size:13px; color:#475569; margin-bottom:8px;"></div>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>회원 (닉네임 / 이메일)</th>
+          <th>등급</th>
+          <th>무료 포인트 (FREE)</th>
+          <th>캐시 포인트 (CASH)</th>
+          <th>총 보유 합계</th>
+          <th>빠른 선택</th>
+        </tr>
+      </thead>
+      <tbody id="adm-pt-wallet-list"></tbody>
+    </table>
+  </div>
+  <div id="adm-pt-wallet-pagination" style="margin-top:10px;"></div>
+</div>
+
+<!-- 4. 전체 포인트 거래 원장 (최근 200건 + 회원 필터 + 페이지네이션) -->
+<div style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <h4 style="margin:0; color:#0f172a;">📜 전체 포인트 입출금 원장 (최근 200건)</h4>
+    <select id="adm-pt-ledger-user-filter" onchange="loadAdminPointLedger()" style="width:auto; min-width:220px;">
+      <option value="">전체 회원 원장 보기</option>
+    </select>
+  </div>
+
+  <div id="adm-pt-ledger-summary" style="font-size:13px; color:#475569; margin-bottom:8px;"></div>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>일시</th>
+          <th>회원</th>
+          <th>구분</th>
+          <th>무료(FREE) 변동</th>
+          <th>캐시(CASH) 변동</th>
+          <th>거래 후 잔액</th>
+          <th>사유 / 상세</th>
+        </tr>
+      </thead>
+      <tbody id="adm-pt-ledger-list"></tbody>
+    </table>
+  </div>
+  <div id="adm-pt-ledger-pagination" style="margin-top:10px;"></div>
+</div>
+
+
+################################################################################
+[7/18] FILE NAME : admin_points.js
+FILE PATH : C:\dev\langhub\app\base\admin\ui\admin_points.js
+RELATIVE PATH : admin\ui\admin_points.js
+EXTENSION : .js
+################################################################################
+
+var adminPointWalletsCache = [];
+var adminPointLedgerCache = [];
+var adminPointRulesCache = [];
+var currentAdminPtWalletPage = 1;
+var currentAdminPtLedgerPage = 1;
+
+function fmtAdmPtDelta(val) {
+  const n = Number(val || 0);
+  if (n > 0) return `<span style="color:#16a34a; font-weight:700;">+${n.toLocaleString("ko-KR")} P</span>`;
+  if (n < 0) return `<span style="color:#dc2626; font-weight:700;">${n.toLocaleString("ko-KR")} P</span>`;
+  return `<span style="color:#94a3b8;">0</span>`;
+}
+
+async function initAdminPointsTab() {
+  if (!currentUser || currentUser.grade !== "ADMIN") return;
+
+  populateAdminPointRuleDropdowns();
+
+  const [walletRes, rulesRes] = await Promise.all([
+    fetch("/api/v1/admin/points/wallets", { headers: getAuthHeaders(false) }),
+    fetch("/api/v1/admin/points/rules", { headers: getAuthHeaders(false) }),
+  ]);
+
+  adminPointWalletsCache = walletRes.ok ? await walletRes.json() : [];
+  adminPointRulesCache = rulesRes.ok ? await rulesRes.json() : [];
+
+  populateAdminPointUserSelects();
+  renderAdminPointRulesTable();
+  renderAdminPointWalletsPage(1);
+  await loadAdminPointLedger();
+}
+
+function populateAdminPointRuleDropdowns() {
+  const modSel = document.getElementById("adm-rule-module");
+  if (modSel && Array.isArray(adminCachedModules)) {
+    const prev = modSel.value;
+    modSel.innerHTML = adminCachedModules
+      .map(m => `<option value="${m.module_id}">${m.name} (${m.module_id})</option>`)
+      .join("");
+    if (prev) modSel.value = prev;
+  }
+
+  const gradeSel = document.getElementById("adm-rule-grade");
+  if (gradeSel) {
+    const prevG = gradeSel.value;
+    const gradeOpts = Array.isArray(adminCachedGrades)
+      ? adminCachedGrades.map(g => `<option value="${g.code}">${g.name} (${g.code})</option>`).join("")
+      : "";
+    gradeSel.innerHTML = `<option value="ALL">전체 등급 공통 (ALL)</option>` + gradeOpts;
+    if (prevG) gradeSel.value = prevG;
+  }
+
+  onAdminRuleModuleChange();
+}
+
+function onAdminRuleModuleChange() {
+  const modId = document.getElementById("adm-rule-module")?.value || "";
+  const actSel = document.getElementById("adm-rule-action-select");
+  if (!actSel) return;
+
+  const modObj = (adminCachedModules || []).find(m => m.module_id === modId);
+  const actions = Array.isArray(modObj?.point_actions) ? modObj.point_actions : [];
+
+  let opts = actions
+    .map(a => `<option value="${a.action_key}">${a.label} (${a.action_key})</option>`)
+    .join("");
+
+  opts += `<option value="DEFAULT">도구 기본 동작 공통 (DEFAULT)</option>`;
+  opts += `<option value="__CUSTOM__">✏️ 직접 액션 키 입력...</option>`;
+
+  actSel.innerHTML = opts;
+  onAdminRuleActionSelectChange();
+}
+
+function onAdminRuleActionSelectChange() {
+  const modId = document.getElementById("adm-rule-module")?.value || "";
+  const actSel = document.getElementById("adm-rule-action-select");
+  const customInput = document.getElementById("adm-rule-action-custom");
+  const labelInput = document.getElementById("adm-rule-label");
+  const helpBox = document.getElementById("adm-rule-action-help");
+  if (!actSel) return;
+
+  const selectedVal = actSel.value;
+  const modObj = (adminCachedModules || []).find(m => m.module_id === modId);
+  const actions = Array.isArray(modObj?.point_actions) ? modObj.point_actions : [];
+  const matched = actions.find(a => a.action_key === selectedVal);
+
+  if (selectedVal === "__CUSTOM__") {
+    if (customInput) {
+      customInput.classList.remove("hidden");
+      customInput.focus();
+    }
+    if (labelInput) labelInput.value = "";
+    if (helpBox) {
+      helpBox.innerHTML = `💡 <b>직접 입력 모드:</b> 모듈 코드에서 <code>action_key="..."</code>로 연결한 키 이름을 대문자로 입력해 주세요.`;
+    }
+  } else {
+    if (customInput) {
+      customInput.classList.add("hidden");
+      customInput.value = "";
+    }
+    if (matched) {
+      if (labelInput) labelInput.value = matched.label || "";
+      if (helpBox) {
+        helpBox.innerHTML = `📌 <b>[${matched.action_key}] ${matched.label}:</b> ${matched.description || ""}`;
+      }
+    } else {
+      if (labelInput) labelInput.value = "도구 기본 정책";
+      if (helpBox) {
+        helpBox.innerHTML = `📌 <b>[DEFAULT] 도구 기본 정책:</b> 별도 세부 액션 키가 지정되지 않은 기본 동작 시 이 등급에 적용할 요금/보상입니다.`;
+      }
+    }
+  }
+}
+
+function renderAdminPointRulesTable() {
+  const tbody = document.getElementById("adm-rule-list");
+  if (!tbody) return;
+
+  if (!adminPointRulesCache.length) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:#94a3b8; padding:14px;">등록된 세부 기능·등급별 차등 규칙이 없습니다. (현재는 각 도구의 기본 포인트 정책이 적용됩니다)</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = adminPointRulesCache
+    .map(r => {
+      const modObj = (adminCachedModules || []).find(m => m.module_id === r.module_id);
+      const modName = modObj ? modObj.name : r.module_id;
+      const actMeta = (modObj?.point_actions || []).find(a => a.action_key === r.action_key);
+      const descTip = actMeta?.description ? `<div style="font-size:11px; color:#64748b;">${actMeta.description}</div>` : "";
+      return `
+        <tr>
+          <td>
+            <b>${modName}</b>
+            <div style="font-size:11px; color:#64748b;">${r.module_id}</div>
+          </td>
+          <td>
+            <span class="tag">${r.action_key}</span>
+            ${r.action_label ? `<div style="font-size:12px; font-weight:600; color:#1e293b; margin-top:2px;">${r.action_label}</div>` : ""}
+            ${descTip}
+          </td>
+          <td><b>${r.target_grade}</b></td>
+          <td style="color:#dc2626; font-weight:700;">${Number(r.cost_points || 0).toLocaleString("ko-KR")} P</td>
+          <td>${r.allow_free_points ? "허용" : "<span style='color:#b45309;'>캐시전용</span>"}</td>
+          <td style="color:#16a34a; font-weight:700;">+${Number(r.reward_points || 0).toLocaleString("ko-KR")} P</td>
+          <td>${r.is_active ? "<span style='color:#16a34a;'>활성</span>" : "<span style='color:#94a3b8;'>비활성</span>"}</td>
+          <td>
+            <button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="deleteModulePointRule('${r.id}')">삭제</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function handleSaveModulePointRule(e) {
+  e.preventDefault();
+  const selVal = document.getElementById("adm-rule-action-select").value;
+  const actionKey =
+    selVal === "__CUSTOM__"
+      ? document.getElementById("adm-rule-action-custom").value.trim().toUpperCase()
+      : selVal.trim().toUpperCase();
+
+  if (!actionKey) {
+    return showMsg("세부 기능 액션 키를 입력해 주세요.", true);
+  }
+
+  const payload = {
+    module_id: document.getElementById("adm-rule-module").value,
+    action_key: actionKey,
+    action_label: document.getElementById("adm-rule-label").value.trim(),
+    target_grade: document.getElementById("adm-rule-grade").value.trim().toUpperCase() || "ALL",
+    cost_points: parseInt(document.getElementById("adm-rule-cost").value || "0", 10),
+    allow_free_points: document.getElementById("adm-rule-allow-free").checked,
+    reward_points: parseInt(document.getElementById("adm-rule-reward").value || "0", 10),
+    is_active: document.getElementById("adm-rule-active").checked,
+  };
+
+  const res = await fetch("/api/v1/admin/points/rules", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "규칙 저장 실패", true);
+
+  showMsg(data.message || "세부 포인트 규칙이 저장되었습니다.");
+  await initAdminPointsTab();
+}
+
+async function deleteModulePointRule(ruleId) {
+  if (!confirm("이 세부 포인트 규칙을 삭제하시겠습니까?")) return;
+  const res = await fetch(`/api/v1/admin/points/rules/${ruleId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(false),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "규칙 삭제 실패", true);
+
+  showMsg("세부 포인트 규칙이 삭제되었습니다.");
+  await initAdminPointsTab();
+}
+
+function populateAdminPointUserSelects() {
+  const optionsHtml = adminPointWalletsCache
+    .map(w => `<option value="${w.user_id}">${w.nickname} (${w.email}) — 총 ${Number(w.total_point || 0).toLocaleString()}P</option>`)
+    .join("");
+
+  const targetSel = document.getElementById("adm-pt-user");
+  if (targetSel) {
+    const prev = targetSel.value;
+    targetSel.innerHTML = optionsHtml || `<option value="">등록된 회원이 없습니다</option>`;
+    if (prev) targetSel.value = prev;
+  }
+
+  const filterSel = document.getElementById("adm-pt-ledger-user-filter");
+  if (filterSel) {
+    const prevFilter = filterSel.value;
+    filterSel.innerHTML =
+      `<option value="">전체 회원 원장 보기</option>` +
+      adminPointWalletsCache.map(w => `<option value="${w.user_id}">${w.nickname} (${w.email})</option>`).join("");
+    if (prevFilter) filterSel.value = prevFilter;
+  }
+}
+
+function selectUserForPointAdjust(userId) {
+  const sel = document.getElementById("adm-pt-user");
+  if (sel) {
+    sel.value = userId;
+    sel.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
+function renderAdminPointWalletsPage(page = 1) {
+  currentAdminPtWalletPage = page;
+  const pageSize = 15;
+  const kw = (document.getElementById("adm-pt-wallet-search")?.value || "").trim().toLowerCase();
+
+  const filtered = adminPointWalletsCache.filter(w => {
+    if (!kw) return true;
+    return (w.nickname || "").toLowerCase().includes(kw) || (w.email || "").toLowerCase().includes(kw);
+  });
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  const sumEl = document.getElementById("adm-pt-wallet-summary");
+  if (sumEl) sumEl.innerHTML = `전체 <b>${total}</b>명 회원 지갑 (${page} / ${totalPages} 페이지)`;
+
+  const tbody = document.getElementById("adm-pt-wallet-list");
+  if (!tbody) return;
+
+  if (!paged.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">검색된 회원이 없습니다.</td></tr>`;
+  } else {
+    tbody.innerHTML = paged
+      .map(w => `
+        <tr>
+          <td>
+            <b>${w.nickname}</b>
+            <div style="font-size:11.5px; color:#64748b;">${w.email}</div>
+          </td>
+          <td><span class="tag">${w.grade}</span></td>
+          <td style="color:#1d4ed8; font-weight:700;">${Number(w.free_point || 0).toLocaleString("ko-KR")} P</td>
+          <td style="color:#15803d; font-weight:700;">${Number(w.cash_point || 0).toLocaleString("ko-KR")} P</td>
+          <td><b>${Number(w.total_point || 0).toLocaleString("ko-KR")} P</b></td>
+          <td>
+            <button type="button" class="secondary" style="padding:4px 9px; font-size:12px;" onclick="selectUserForPointAdjust('${w.user_id}')">
+              선택
+            </button>
+          </td>
+        </tr>
+      `)
+      .join("");
+  }
+
+  if (typeof renderPaginationBar === "function") {
+    renderPaginationBar("adm-pt-wallet-pagination", page, totalPages, "renderAdminPointWalletsPage");
+  }
+}
+
+async function handleAdminAdjustPoints(e) {
+  e.preventDefault();
+  const payload = {
+    user_id: document.getElementById("adm-pt-user").value,
+    action: document.getElementById("adm-pt-action").value,
+    point_type: document.getElementById("adm-pt-type").value,
+    amount: parseInt(document.getElementById("adm-pt-amount").value, 10),
+    description: document.getElementById("adm-pt-desc").value.trim(),
+  };
+
+  const res = await fetch("/api/v1/admin/points/adjust", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) return showMsg(data.detail || "포인트 반영 실패", true);
+
+  document.getElementById("adm-pt-amount").value = "";
+  document.getElementById("adm-pt-desc").value = "";
+  showMsg(data.message || "포인트가 반영되었습니다.");
+
+  await initAdminPointsTab();
+  if (typeof loadMyProfilePoints === "function") {
+    await loadMyProfilePoints();
+  }
+}
+
+async function loadAdminPointLedger() {
+  const userId = document.getElementById("adm-pt-ledger-user-filter")?.value || "";
+  const url = userId
+    ? `/api/v1/admin/points/ledger?user_id=${encodeURIComponent(userId)}`
+    : "/api/v1/admin/points/ledger";
+
+  const res = await fetch(url, { headers: getAuthHeaders(false) });
+  adminPointLedgerCache = res.ok ? await res.json() : [];
+  renderAdminPointLedgerPage(1);
+}
+
+function renderAdminPointLedgerPage(page = 1) {
+  currentAdminPtLedgerPage = page;
+  const pageSize = 20;
+  const total = adminPointLedgerCache.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const paged = adminPointLedgerCache.slice((page - 1) * pageSize, page * pageSize);
+
+  const sumEl = document.getElementById("adm-pt-ledger-summary");
+  if (sumEl) sumEl.innerHTML = `조회된 원장 <b>${total}</b>건 (${page} / ${totalPages} 페이지)`;
+
+  const tbody = document.getElementById("adm-pt-ledger-list");
+  if (!tbody) return;
+
+  if (!paged.length) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:16px;">포인트 거래 내역이 없습니다.</td></tr>`;
+  } else {
+    const txLabels = {
+      EARN: "적립",
+      SPEND: "사용",
+      REFUND: "환불",
+      ADMIN_ADJUST: "관리자조정",
+      WITHDRAW: "출금",
+    };
+
+    tbody.innerHTML = paged
+      .map(r => {
+        const dt = r.created_at ? new Date(r.created_at).toLocaleString() : "-";
+        const uInfo = r.users || {};
+        const label = txLabels[r.tx_type] || r.tx_type || "-";
+        const afterTotal = Number(r.free_balance_after || 0) + Number(r.cash_balance_after || 0);
+        return `
+          <tr>
+            <td style="font-size:12px; color:#475569;">${dt}</td>
+            <td>
+              <b>${uInfo.nickname || "-"}</b>
+              <div style="font-size:11px; color:#64748b;">${uInfo.email || r.user_id}</div>
+            </td>
+            <td><span class="tag">${label}</span></td>
+            <td>${fmtAdmPtDelta(r.free_delta)}</td>
+            <td>${fmtAdmPtDelta(r.cash_delta)}</td>
+            <td style="font-size:12.5px;">
+              <b>${afterTotal.toLocaleString("ko-KR")} P</b>
+              <div style="font-size:11px; color:#64748b;">
+                (무료 ${Number(r.free_balance_after || 0).toLocaleString()} / 캐시 ${Number(r.cash_balance_after || 0).toLocaleString()})
+              </div>
+            </td>
+            <td style="font-size:12.5px;">${r.description || "-"}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  if (typeof renderPaginationBar === "function") {
+    renderPaginationBar("adm-pt-ledger-pagination", page, totalPages, "renderAdminPointLedgerPage");
+  }
+}
+
+
+################################################################################
+[8/18] FILE NAME : profile_points.html
+FILE PATH : C:\dev\langhub\app\base\admin\ui\profile_points.html
+RELATIVE PATH : admin\ui\profile_points.html
+EXTENSION : .html
+################################################################################
+
+<div style="margin-top:18px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+    <h4 style="margin:0; font-size:16px;">💰 내 포인트 지갑 & 이용 내역</h4>
+    <button type="button" class="secondary" style="padding:5px 12px; font-size:12.5px;" onclick="loadMyProfilePoints()">
+      🔄 잔액·내역 새로고침
+    </button>
+  </div>
+
+  <!-- 3종 포인트 잔액 요약 카드 -->
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:16px;">
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
+      <div style="font-size:12px; color:#64748b;">총 보유 포인트</div>
+      <div id="my-pt-total" style="font-size:20px; font-weight:800; color:#0f172a; margin-top:4px;">0 P</div>
+    </div>
+    <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px;">
+      <div style="font-size:12px; color:#1d4ed8;">무료 포인트 (FREE · 출금불가)</div>
+      <div id="my-pt-free" style="font-size:20px; font-weight:800; color:#1e40af; margin-top:4px;">0 P</div>
+    </div>
+    <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:12px;">
+      <div style="font-size:12px; color:#15803d;">캐시 포인트 (CASH · 출금가능)</div>
+      <div id="my-pt-cash" style="font-size:20px; font-weight:800; color:#166534; margin-top:4px;">0 P</div>
+    </div>
+  </div>
+
+  <!-- 필터 및 내역 테이블 -->
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+    <span style="font-size:13px; font-weight:700; color:#334155;">📜 최근 포인트 변동 내역</span>
+    <select id="my-pt-filter" onchange="loadMyProfilePoints()" style="width:auto; padding:5px 10px; font-size:12.5px;">
+      <option value="ALL">전체 내역</option>
+      <option value="FREE">무료 포인트(FREE) 변동만</option>
+      <option value="CASH">캐시 포인트(CASH) 변동만</option>
+    </select>
+  </div>
+
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:18%;">일시</th>
+          <th style="width:12%;">구분</th>
+          <th style="width:15%;">무료(FREE) 변동</th>
+          <th style="width:15%;">캐시(CASH) 변동</th>
+          <th style="width:15%;">거래 후 잔액</th>
+          <th style="width:25%;">사유 / 상세</th>
+        </tr>
+      </thead>
+      <tbody id="my-pt-ledger-list">
+        <tr>
+          <td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">내역을 불러오는 중...</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+
+################################################################################
+[9/18] FILE NAME : profile_points.js
+FILE PATH : C:\dev\langhub\app\base\admin\ui\profile_points.js
+RELATIVE PATH : admin\ui\profile_points.js
+EXTENSION : .js
+################################################################################
+
+function fmtPointNum(val) {
+  return Number(val || 0).toLocaleString("ko-KR") + " P";
+}
+
+function fmtPointDelta(val) {
+  const n = Number(val || 0);
+  if (n > 0) return `<span style="color:#16a34a; font-weight:700;">+${n.toLocaleString("ko-KR")} P</span>`;
+  if (n < 0) return `<span style="color:#dc2626; font-weight:700;">${n.toLocaleString("ko-KR")} P</span>`;
+  return `<span style="color:#94a3b8;">0</span>`;
+}
+
+async function loadMyProfilePoints() {
+  if (!currentUser) return;
+
+  const filterVal = document.getElementById("my-pt-filter")?.value || "ALL";
+  const [walletRes, ledgerRes] = await Promise.all([
+    fetch("/api/v1/users/me/points/wallet", { headers: getAuthHeaders(false) }),
+    fetch(`/api/v1/users/me/points/ledger?point_filter=${encodeURIComponent(filterVal)}&limit=50`, {
+      headers: getAuthHeaders(false),
+    }),
+  ]);
+
+  if (walletRes.ok) {
+    const w = await walletRes.json();
+    const totalEl = document.getElementById("my-pt-total");
+    const freeEl = document.getElementById("my-pt-free");
+    const cashEl = document.getElementById("my-pt-cash");
+    if (totalEl) totalEl.textContent = fmtPointNum(w.total_point);
+    if (freeEl) freeEl.textContent = fmtPointNum(w.free_point);
+    if (cashEl) cashEl.textContent = fmtPointNum(w.cash_point);
+  }
+
+  const tbody = document.getElementById("my-pt-ledger-list");
+  if (!tbody) return;
+
+  if (!ledgerRes.ok) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#dc2626; padding:16px;">포인트 내역을 불러오지 못했습니다.</td></tr>`;
+    return;
+  }
+
+  const rows = await ledgerRes.json();
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">포인트 변동 내역이 없습니다.</td></tr>`;
+    return;
+  }
+
+  const txLabels = {
+    EARN: "적립",
+    SPEND: "사용",
+    REFUND: "환불",
+    ADMIN_ADJUST: "관리자조정",
+    WITHDRAW: "출금",
+  };
+
+  tbody.innerHTML = rows
+    .map(r => {
+      const dt = r.created_at ? new Date(r.created_at).toLocaleString() : "-";
+      const label = txLabels[r.tx_type] || r.tx_type || "-";
+      const afterTotal = Number(r.free_balance_after || 0) + Number(r.cash_balance_after || 0);
+      return `
+        <tr>
+          <td style="font-size:12px; color:#475569;">${dt}</td>
+          <td><span class="tag">${label}</span></td>
+          <td>${fmtPointDelta(r.free_delta)}</td>
+          <td>${fmtPointDelta(r.cash_delta)}</td>
+          <td style="font-size:12.5px;">
+            <b>${afterTotal.toLocaleString("ko-KR")} P</b>
+            <div style="font-size:11px; color:#64748b;">
+              (무료 ${Number(r.free_balance_after || 0).toLocaleString()} / 캐시 ${Number(r.cash_balance_after || 0).toLocaleString()})
+            </div>
+          </td>
+          <td style="font-size:12.5px;">${r.description || "-"}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+
+################################################################################
+[10/18] FILE NAME : dependencies.py
+FILE PATH : C:\dev\langhub\app\base\auth\dependencies.py
+RELATIVE PATH : auth\dependencies.py
+EXTENSION : .py
+################################################################################
+
+from typing import Optional
+from fastapi import Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
+from jose import jwt, JWTError
+
+from app.core.config import settings
+from app.core.database import supabase
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+
+
+def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="인증 정보가 유효하지 않거나 만료되었습니다.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        user_id: str | None = payload.get("sub")
+        if user_id is None:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+
+    res = supabase.table("users").select("*").eq("id", user_id).execute()
+    if not res.data:
+        raise credentials_exception
+
+    user = res.data[0]
+    if not user.get("is_active", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="비활성화(정지)된 계정입니다.",
+        )
+    return user
+
+
+def get_optional_user(token: Optional[str] = Depends(oauth2_scheme_optional)) -> Optional[dict]:
+    if not token:
+        return None
+    try:
+        return get_current_user(token)
+    except HTTPException:
+        return None
+
+
+################################################################################
+[11/18] FILE NAME : router.py
+FILE PATH : C:\dev\langhub\app\base\auth\router.py
+RELATIVE PATH : auth\router.py
+EXTENSION : .py
+################################################################################
+
+import secrets
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, HTTPException
+from fastapi.security import OAuth2PasswordRequestForm
+from fastapi import Depends
+from pydantic import BaseModel, EmailStr, Field
+
+from app.core.database import supabase
+from app.core.security import hash_password, verify_password, create_access_token
+from app.core.validators import validate_and_check_nickname
+from app.base.auth.dependencies import get_current_user
+from app.core.points import get_or_create_wallet
+
+router = APIRouter()
+
+
+class SignupRequest(BaseModel):
+    email: EmailStr
+    nickname: str = Field(..., min_length=2, max_length=20)
+    password: str = Field(..., min_length=6)
+    password_confirm: str = Field(..., min_length=6)
+
+
+class PasswordResetRequestModel(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirmModel(BaseModel):
+    email: EmailStr
+    reset_code: str = Field(..., min_length=4)
+    new_password: str = Field(..., min_length=6)
+    new_password_confirm: str = Field(..., min_length=6)
+
+
+@router.post("/signup")
+def signup(req: SignupRequest):
+    if req.password != req.password_confirm:
+        raise HTTPException(status_code=400, detail="비밀번호와 비밀번호 확인이 일치하지 않습니다.")
+
+    clean_nickname = validate_and_check_nickname(req.nickname)
+    clean_email = req.email.strip().lower()
+
+    existing_email = supabase.table("users").select("id").eq("email", clean_email).execute()
+    if existing_email.data:
+        raise HTTPException(status_code=400, detail="이미 가입된 이메일입니다.")
+
+    payload = {
+        "email": clean_email,
+        "nickname": clean_nickname,
+        "password_hash": hash_password(req.password),
+        "grade": "FREE",
+        "is_active": True,
+    }
+    res = supabase.table("users").insert(payload).execute()
+    if not res.data:
+        raise HTTPException(status_code=500, detail="회원가입 처리 중 오류가 발생했습니다.")
+
+    return {"message": "회원가입이 완료되었습니다."}
+
+
+@router.post("/login")
+def login(form_data: OAuth2PasswordRequestForm = Depends()):
+    clean_email = form_data.username.strip().lower()
+    res = supabase.table("users").select("*").eq("email", clean_email).execute()
+    if not res.data:
+        raise HTTPException(status_code=401, detail="이메일 또는 비밀번호가 올바르지 않습니다.")
+
+    user = res.data[0]
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="정지된 계정입니다. 관리자에게 문의하세요.")
+
+    if not verify_password(form_data.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="이메일 또는 비밀번호가 올바르지 않습니다.")
+
+    token = create_access_token({"sub": str(user["id"]), "email": user["email"]})
+    return {"access_token": token, "token_type": "bearer"}
+
+
+@router.get("/me")
+def get_me(current_user: dict = Depends(get_current_user)):
+    return {
+        "id": current_user["id"],
+        "email": current_user["email"],
+        "nickname": current_user["nickname"],
+        "grade": current_user["grade"],
+        "is_active": current_user["is_active"],
+    }
+
+
+@router.post("/password-reset/request")
+def request_password_reset(req: PasswordResetRequestModel):
+    clean_email = req.email.strip().lower()
+    res = supabase.table("users").select("id, email").eq("email", clean_email).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail="해당 이메일로 가입된 회원을 찾을 수 없습니다.")
+
+    user = res.data[0]
+    # 6자리 인증 코드 생성 (15분 유효)
+    code = f"{secrets.randbelow(1000000):06d}"
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
+
+    supabase.table("password_reset_tokens").insert({
+        "user_id": user["id"],
+        "email": clean_email,
+        "reset_code": code,
+        "expires_at": expires_at,
+        "used": False,
+    }).execute()
+
+    # TODO: 실제 운영 시 이메일(SMTP) 발송 연동 위치
+    return {
+        "message": "비밀번호 초기화 인증 코드가 발급되었습니다. (15분간 유효)",
+        "demo_code": code,
+    }
+
+
+@router.post("/password-reset/confirm")
+def confirm_password_reset(req: PasswordResetConfirmModel):
+    if req.new_password != req.new_password_confirm:
+        raise HTTPException(status_code=400, detail="새 비밀번호와 비밀번호 확인이 일치하지 않습니다.")
+
+    clean_email = req.email.strip().lower()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    token_res = (
+        supabase.table("password_reset_tokens")
+        .select("*")
+        .eq("email", clean_email)
+        .eq("reset_code", req.reset_code.strip())
+        .eq("used", False)
+        .gte("expires_at", now_iso)
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+
+    if not token_res.data:
+        raise HTTPException(status_code=400, detail="인증 코드가 올바르지 않거나 만료되었습니다.")
+
+    token_row = token_res.data[0]
+
+    # 새 비밀번호로 업데이트 및 토큰 사용 처리
+    supabase.table("users").update({
+        "password_hash": hash_password(req.new_password),
+        "updated_at": now_iso,
+    }).eq("id", token_row["user_id"]).execute()
+
+    supabase.table("password_reset_tokens").update({"used": True}).eq("id", token_row["id"]).execute()
+
+    return {"message": "비밀번호가 성공적으로 초기화되었습니다. 새 비밀번호로 로그인해 주세요."}
+
+@router.get("/me/wallet")
+def get_my_wallet(current_user: dict = Depends(get_current_user)):
+    wallet = get_or_create_wallet(str(current_user["id"]))
+    free_pt = int(wallet.get("free_point") or 0)
+    cash_pt = int(wallet.get("cash_point") or 0)
+    return {
+        "user_id": str(current_user["id"]),
+        "free_point": free_pt,
+        "cash_point": cash_pt,
+        "total_point": free_pt + cash_pt,
+        "updated_at": wallet.get("updated_at"),
+    }
+
+
+@router.get("/me/point-ledger")
+def get_my_point_ledger(current_user: dict = Depends(get_current_user)):
+    res = (
+        supabase.table("point_ledger")
+        .select("*")
+        .eq("user_id", str(current_user["id"]))
+        .order("created_at", desc=True)
+        .limit(100)
+        .execute()
+    )
+    return res.data or []
+
+
+################################################################################
+[12/18] FILE NAME : schemas.py
+FILE PATH : C:\dev\langhub\app\base\auth\schemas.py
+RELATIVE PATH : auth\schemas.py
+EXTENSION : .py
+################################################################################
+
+from pydantic import BaseModel, EmailStr
+from uuid import UUID
+
+class UserSignupRequest(BaseModel):
+    email: EmailStr
+    password: str
+    nickname: str
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+class UserResponse(BaseModel):
+    id: UUID
+    email: EmailStr
+    nickname: str
+    grade: str
+    is_active: bool = True
+
+    class Config:
+        from_attributes = True
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+################################################################################
+[13/18] FILE NAME : auth.html
+FILE PATH : C:\dev\langhub\app\base\auth\ui\auth.html
+RELATIVE PATH : auth\ui\auth.html
+EXTENSION : .html
+################################################################################
+
+<div class="card" style="max-width:440px; margin:0 auto;">
+  <div style="display:flex; gap:6px; margin-bottom:16px;">
+    <button type="button" id="auth-tab-login" onclick="toggleAuthForm('login')" style="flex:1;">로그인</button>
+    <button type="button" id="auth-tab-signup" class="secondary" onclick="toggleAuthForm('signup')" style="flex:1;">회원가입</button>
+    <button type="button" id="auth-tab-reset" class="secondary" onclick="toggleAuthForm('reset')" style="flex:1;">비밀번호 찾기</button>
+  </div>
+
+  <form id="login-form" onsubmit="handleLogin(event)">
+    <div style="margin-bottom:10px;"><label>이메일</label><input type="email" id="login-email" required /></div>
+    <div style="margin-bottom:12px;"><label>비밀번호</label><input type="password" id="login-password" required /></div>
+    <button type="submit" style="width:100%;">로그인</button>
+  </form>
+
+  <form id="signup-form" class="hidden" onsubmit="handleSignup(event)">
+    <div style="margin-bottom:10px;"><label>이메일</label><input type="email" id="signup-email" placeholder="example@email.com" required /></div>
+    <div style="margin-bottom:10px;"><label>닉네임 (2~20자)</label><input type="text" id="signup-nickname" minlength="2" maxlength="20" required /></div>
+    <div style="margin-bottom:10px;"><label>비밀번호 (6자 이상)</label><input type="password" id="signup-password" minlength="6" required /></div>
+    <div style="margin-bottom:12px;"><label>비밀번호 확인</label><input type="password" id="signup-password-confirm" minlength="6" required /></div>
+    <button type="submit" style="width:100%;">가입하기</button>
+  </form>
+
+  <div id="reset-form-box" class="hidden">
+    <form onsubmit="handleRequestPasswordReset(event)" style="margin-bottom:14px; padding-bottom:14px; border-bottom:1px dashed #cbd5e1;">
+      <label>가입한 이메일 주소</label>
+      <div style="display:flex; gap:6px;">
+        <input type="email" id="reset-email" placeholder="가입된 이메일 입력" required />
+        <button type="submit" style="white-space:nowrap;">인증코드 발급</button>
+      </div>
+    </form>
+
+    <form onsubmit="handleConfirmPasswordReset(event)">
+      <div style="margin-bottom:10px;"><label>인증 코드 (6자리)</label><input type="text" id="reset-code" placeholder="발급받은 6자리 코드 입력" required /></div>
+      <div style="margin-bottom:10px;"><label>새 비밀번호 (6자 이상)</label><input type="password" id="reset-new-password" minlength="6" required /></div>
+      <div style="margin-bottom:12px;"><label>새 비밀번호 확인</label><input type="password" id="reset-new-password-confirm" minlength="6" required /></div>
+      <button type="submit" style="width:100%; background:#0284c7;">비밀번호 재설정 완료</button>
+    </form>
+  </div>
+</div>
+
+
+################################################################################
+[14/18] FILE NAME : auth.js
+FILE PATH : C:\dev\langhub\app\base\auth\ui\auth.js
+RELATIVE PATH : auth\ui\auth.js
+EXTENSION : .js
+################################################################################
+
+function initAuthView() {
+  toggleAuthForm("login");
+}
+
+function toggleAuthForm(type) {
+  if (typeof clearMsg === "function") clearMsg();
+  const loginForm = document.getElementById("login-form");
+  const signupForm = document.getElementById("signup-form");
+  const resetBox = document.getElementById("reset-form-box");
+
+  if (loginForm) loginForm.classList.toggle("hidden", type !== "login");
+  if (signupForm) signupForm.classList.toggle("hidden", type !== "signup");
+  if (resetBox) resetBox.classList.toggle("hidden", type !== "reset");
+
+  const btnLogin = document.getElementById("auth-tab-login");
+  const btnSignup = document.getElementById("auth-tab-signup");
+  const btnReset = document.getElementById("auth-tab-reset");
+  if (btnLogin) btnLogin.className = type === "login" ? "" : "secondary";
+  if (btnSignup) btnSignup.className = type === "signup" ? "" : "secondary";
+  if (btnReset) btnReset.className = type === "reset" ? "" : "secondary";
+}
+
+function extractAuthApiError(data, fallback) {
+  if (!data) return fallback;
+  if (typeof data.detail === "string") return data.detail;
+  if (Array.isArray(data.detail) && data.detail.length > 0) {
+    return data.detail.map(e => e.msg || JSON.stringify(e)).join(" / ");
+  }
+  return fallback;
+}
+
+async function handleSignup(e) {
+  e.preventDefault();
+  if (typeof clearMsg === "function") clearMsg();
+
+  const email = document.getElementById("signup-email").value.trim();
+  const nickname = document.getElementById("signup-nickname").value.trim();
+  const password = document.getElementById("signup-password").value;
+  const password_confirm = document.getElementById("signup-password-confirm").value;
+
+  if (password !== password_confirm) {
+    return showMsg("비밀번호와 비밀번호 확인이 일치하지 않습니다.", true);
+  }
+
+  const res = await fetch("/api/v1/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email,
+      nickname,
+      password,
+      password_confirm
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(extractAuthApiError(data, "가입 실패"), true);
+
+  document.getElementById("signup-form").reset();
+  toggleAuthForm("login");
+  document.getElementById("login-email").value = email;
+  showMsg(data.message || "회원가입 완료! 로그인해 주세요.");
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  if (typeof clearMsg === "function") clearMsg();
+
+  const formData = new URLSearchParams();
+  formData.append("username", document.getElementById("login-email").value.trim());
+  formData.append("password", document.getElementById("login-password").value);
+
+  const res = await fetch("/api/v1/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: formData
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(extractAuthApiError(data, "로그인 실패"), true);
+
+  localStorage.setItem("access_token", data.access_token);
+  await checkCurrentUser();
+  await fetchToolsList();
+
+  if (sessionStorage.getItem("kexam_guest_pending_result") && availableMenus.some(m => m.module_id === "korean_exam")) {
+    await openModule("korean_exam");
+  } else if (localStorage.getItem("kr_guest_attempt_records_v1") && availableMenus.some(m => m.module_id === "korean_reading")) {
+    await openModule("korean_reading");    
+  } else {
+    await openToolsDirectory();
+  }
+  showMsg("로그인되었습니다.");
+}
+
+async function handleRequestPasswordReset(e) {
+  e.preventDefault();
+  if (typeof clearMsg === "function") clearMsg();
+
+  const email = document.getElementById("reset-email").value.trim();
+  const res = await fetch("/api/v1/auth/password-reset/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(extractAuthApiError(data, "인증 코드 발급 실패"), true);
+
+  if (data.demo_code) {
+    document.getElementById("reset-code").value = data.demo_code;
+    showMsg(`${data.message} (인증코드: ${data.demo_code})`);
+  } else {
+    showMsg(data.message || "인증 코드가 발급되었습니다.");
+  }
+}
+
+async function handleConfirmPasswordReset(e) {
+  e.preventDefault();
+  if (typeof clearMsg === "function") clearMsg();
+
+  const email = document.getElementById("reset-email").value.trim();
+  const reset_code = document.getElementById("reset-code").value.trim();
+  const new_password = document.getElementById("reset-new-password").value;
+  const new_password_confirm = document.getElementById("reset-new-password-confirm").value;
+
+  if (new_password !== new_password_confirm) {
+    return showMsg("새 비밀번호와 새 비밀번호 확인이 일치하지 않습니다.", true);
+  }
+
+  const res = await fetch("/api/v1/auth/password-reset/confirm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email,
+      reset_code,
+      new_password,
+      new_password_confirm
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return showMsg(extractAuthApiError(data, "비밀번호 재설정 실패"), true);
+
+  toggleAuthForm("login");
+  document.getElementById("login-email").value = email;
+  showMsg(data.message || "비밀번호가 재설정되었습니다.");
+}
+
+
+################################################################################
+[15/18] FILE NAME : models.py
+FILE PATH : C:\dev\langhub\app\base\users\models.py
+RELATIVE PATH : users\models.py
+EXTENSION : .py
+################################################################################
+
+import uuid
+from sqlalchemy import Column, String, Boolean, DateTime
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.sql import func
+from app.core.database import Base
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    password_hash = Column(String, nullable=False)
+    nickname = Column(String(50), nullable=False)
+    grade = Column(String(20), nullable=False, default="FREE")
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+################################################################################
+[16/18] FILE NAME : points_router.py
+FILE PATH : C:\dev\langhub\app\base\users\points_router.py
+RELATIVE PATH : users\points_router.py
+EXTENSION : .py
+################################################################################
+
+from typing import Optional
+from fastapi import APIRouter, Depends, Query
+from app.core.database import supabase
+from app.core.points import get_or_create_wallet
+from app.base.auth.dependencies import get_current_user
+
+router = APIRouter()
+
+
+@router.get("/wallet")
+def get_my_point_wallet(current_user: dict = Depends(get_current_user)):
+    wallet = get_or_create_wallet(str(current_user["id"]))
+    free_pt = int(wallet.get("free_point") or 0)
+    cash_pt = int(wallet.get("cash_point") or 0)
+    return {
+        "user_id": str(current_user["id"]),
+        "free_point": free_pt,
+        "cash_point": cash_pt,
+        "total_point": free_pt + cash_pt,
+        "updated_at": wallet.get("updated_at"),
+    }
+
+
+@router.get("/ledger")
+def get_my_point_ledger(
+    point_filter: Optional[str] = Query(None, description="FREE | CASH | ALL"),
+    limit: int = Query(50, ge=1, le=200),
+    current_user: dict = Depends(get_current_user),
+):
+    query = (
+        supabase.table("point_ledger")
+        .select("*")
+        .eq("user_id", str(current_user["id"]))
+        .order("created_at", desc=True)
+        .limit(limit)
+    )
+    rows = query.execute().data or []
+
+    pf = (point_filter or "ALL").strip().upper()
+    if pf == "FREE":
+        rows = [r for r in rows if int(r.get("free_delta") or 0) != 0]
+    elif pf == "CASH":
+        rows = [r for r in rows if int(r.get("cash_delta") or 0) != 0]
+
+    return rows
+
+
+################################################################################
+[17/18] FILE NAME : router.py
+FILE PATH : C:\dev\langhub\app\base\users\router.py
+RELATIVE PATH : users\router.py
+EXTENSION : .py
+################################################################################
+
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from app.core.database import supabase
+from app.core.security import hash_password, verify_password
+from app.core.validators import validate_and_check_nickname
+from app.base.auth.dependencies import get_current_user
+from app.base.users.points_router import router as user_points_router
+
+router = APIRouter()
+
+
+class NicknameUpdateRequest(BaseModel):
+    nickname: str = Field(..., min_length=2, max_length=20)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6)
+    new_password_confirm: str = Field(..., min_length=6)
+
+
+@router.get("/me")
+def get_my_info(current_user: dict = Depends(get_current_user)):
+    return {
+        "id": str(current_user["id"]),
+        "email": current_user.get("email"),
+        "nickname": current_user.get("nickname"),
+        "grade": current_user.get("grade"),
+        "is_active": current_user.get("is_active", True),
+    }
+
+
+@router.patch("/me/nickname")
+def update_my_nickname(
+    req: NicknameUpdateRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    clean_nickname = validate_and_check_nickname(req.nickname, exclude_user_id=current_user["id"])
+    supabase.table("users").update({"nickname": clean_nickname}).eq("id", str(current_user["id"])).execute()
+    return {"message": "닉네임이 변경되었습니다.", "nickname": clean_nickname}
+
+
+@router.patch("/me/password")
+def change_my_password(
+    req: PasswordChangeRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    if req.new_password != req.new_password_confirm:
+        raise HTTPException(status_code=400, detail="새 비밀번호와 확인 비밀번호가 일치하지 않습니다.")
+
+    if req.current_password == req.new_password:
+        raise HTTPException(status_code=400, detail="현재 비밀번호와 다른 새 비밀번호를 입력해 주세요.")
+
+    user_res = (
+        supabase.table("users")
+        .select("password_hash")
+        .eq("id", str(current_user["id"]))
+        .execute()
+    )
+    if not user_res.data or not verify_password(req.current_password, user_res.data[0]["password_hash"]):
+        raise HTTPException(status_code=400, detail="현재 비밀번호가 일치하지 않습니다.")
+
+    supabase.table("users").update({
+        "password_hash": hash_password(req.new_password),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("id", str(current_user["id"])).execute()
+
+    return {"message": "비밀번호가 안전하게 변경되었습니다."}
+
+
+# 개인 포인트 지갑 및 내역 라우터 연결 (/api/v1/users/me/points/...)
+router.include_router(user_points_router, prefix="/me/points")
+
+
+################################################################################
+[18/18] FILE NAME : schemas.py
+FILE PATH : C:\dev\langhub\app\base\users\schemas.py
+RELATIVE PATH : users\schemas.py
+EXTENSION : .py
+################################################################################
+
+from pydantic import BaseModel
+
+class UserUpdateRequest(BaseModel):
+    nickname: str
+

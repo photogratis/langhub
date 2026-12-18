@@ -16,7 +16,7 @@
 
   <!-- =========================================================
        1. 내 정보 (개인페이지: 기본정보 + 닉네임/비밀번호 + 내 포인트 지갑)
-  ========================================================= -->
+       ========================================================= -->
   <div id="admin-sec-profile">
     <div id="my-profile-card" style="background:#f1f5f9; border:1px solid #cbd5e1; border-radius:8px; padding:14px; margin-bottom:14px;"></div>
 
@@ -59,21 +59,27 @@
   </div>
 
   <!-- =========================================================
-       2. 도구 관리 (ADMIN 전용)
-  ========================================================= -->
+       2. 도구 관리 (ADMIN 전용 — 그룹 · 정렬순서 · 제목 · 설명 · 권한 · 포인트)
+       ========================================================= -->
   <div id="admin-sec-modules" class="hidden">
-    <div id="admin-mod-summary" style="margin-bottom:8px; font-size:13px; color:#475569;"></div>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+      <div id="admin-mod-summary" style="font-size:13px; color:#475569;"></div>
+      <div style="font-size:12px; color:#64748b;">
+        ※ 동일한 <b>그룹명(한국어)</b>을 입력한 도구끼리 메인 목록에서 하나의 디자인 섹션으로 묶입니다. (정렬 숫자가 작을수록 위에 표시)
+      </div>
+    </div>
     <div style="overflow-x:auto;">
       <table>
         <thead>
           <tr>
-            <th style="width:21%;">도구 제목 (한국어 / 인도네시아어)</th>
-            <th style="width:25%;">도구 설명 (한국어 / 인도네시아어)</th>
-            <th style="width:6%;">활성</th>
-            <th style="width:13%;">접근 조건</th>
-            <th style="width:11%;">허용 등급</th>
-            <th style="width:17%;">포인트 정책 (이용료 · 무료P · 보상)</th>
-            <th style="width:7%;">저장</th>
+            <th style="width:16%;">디자인 그룹 (한/인니 · 순서)</th>
+            <th style="width:18%;">도구 제목 (한국어 / 인도네시아어)</th>
+            <th style="width:21%;">도구 설명 (한국어 / 인도네시아어)</th>
+            <th style="width:5%;">활성</th>
+            <th style="width:11%;">접근 조건</th>
+            <th style="width:9%;">허용 등급</th>
+            <th style="width:14%;">포인트 정책 (이용료 · 무료P · 보상)</th>
+            <th style="width:6%;">저장</th>
           </tr>
         </thead>
         <tbody id="admin-module-list"></tbody>
@@ -84,7 +90,7 @@
 
   <!-- =========================================================
        3. 회원 관리 (ADMIN 전용)
-  ========================================================= -->
+       ========================================================= -->
   <div id="admin-sec-users" class="hidden">
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
       <input type="text" id="admin-user-search" placeholder="이메일 또는 닉네임 검색..." oninput="renderAdminUsersPage(1)" style="max-width:280px;" />
@@ -112,7 +118,7 @@
 
   <!-- =========================================================
        4. 등급 관리 (ADMIN 전용)
-  ========================================================= -->
+       ========================================================= -->
   <div id="admin-sec-grades" class="hidden">
     <form onsubmit="handleCreateGrade(event)" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px;">
       <h4 style="margin:0 0 8px 0;">새 회원 등급 추가</h4>
@@ -157,7 +163,7 @@
 
   <!-- =========================================================
        5. 금지 닉네임 관리 (ADMIN 전용)
-  ========================================================= -->
+       ========================================================= -->
   <div id="admin-sec-forbidden" class="hidden">
     <form onsubmit="handleAddForbiddenNickname(event)" style="display:flex; gap:8px; margin-bottom:12px; max-width:460px;">
       <input type="text" id="new-forbidden-word" placeholder="금지할 단어 입력 (예: 운영자)" required />
@@ -179,7 +185,7 @@
 
   <!-- =========================================================
        6. 관리자 포인트 관리 탭 (admin_points.html 로드 영역)
-  ========================================================= -->
+       ========================================================= -->
   <div id="admin-sec-points" class="hidden">
     <div id="admin-points-slot"></div>
   </div>
