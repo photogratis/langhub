@@ -1,0 +1,158 @@
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
+    <div>
+      <h2 id="grammar-quiz-title" style="margin:0; font-size:20px; color:#0f172a;">📝 한국어 문법 시험</h2>
+      <p style="margin:4px 0 0 0; font-size:13px; color:#64748b;">문맥에 알맞은 한국어 조사·어미·문법 표현을 선택하고, 틀린 문항만 반복 복습하세요.</p>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button type="button" id="gq-tab-play-btn" onclick="switchGrammarQuizTab('PLAY')">📝 문법 시험 풀기</button>
+      <button type="button" id="gq-tab-history-btn" class="secondary" onclick="switchGrammarQuizTab('HISTORY')">📊 내 문법 시험 기록</button>
+      <button type="button" id="gq-tab-admin-btn" class="secondary hidden" onclick="switchGrammarQuizTab('ADMIN')">⚙️ 문항 등록·관리</button>
+      <button type="button" class="secondary" style="font-size:12.5px;" onclick="if(typeof openModule==='function') openModule('ko_grammar_dict')">📖 문법사전 보기</button>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       메뉴 1: 문법 시험 풀기 (gq-view-play)
+       ========================================================= -->
+  <div id="gq-view-play">
+    <!-- 1-1. 시험 출제 조건 설정 화면 -->
+    <form id="gq-setup-box" onsubmit="startGrammarQuiz(event)" style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px; padding:16px;">
+      <h4 style="margin:0 0 12px 0; color:#4c1d95;">문법 실전 테스트 설정</h4>
+      <div class="row" style="margin-bottom:12px;">
+        <div style="flex:2;">
+          <label>특정 문법 선택 (선택 사항)</label>
+          <select id="gq-filter-grammar">
+            <option value="">전체 문법 혼합 출제</option>
+          </select>
+        </div>
+        <div>
+          <label>난이도</label>
+          <select id="gq-filter-level">
+            <option value="">전체 난이도</option>
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+          </select>
+        </div>
+        <div>
+          <label>출제 문항 수</label>
+          <input type="number" id="gq-count" value="10" min="1" max="50" required />
+        </div>
+        <div>
+          <label>제한 시간 (분)</label>
+          <input type="number" id="gq-mins" value="5" min="1" max="60" required />
+        </div>
+      </div>
+      <button type="submit" style="width:100%; background:#7c3aed; padding:11px; font-weight:700;">문법 시험 시작하기</button>
+    </form>
+
+    <!-- 1-2. 시험 풀이 화면 -->
+    <div id="gq-play-box" class="hidden">
+      <div style="position:sticky; top:0; z-index:15; background:#3b0764; color:#fff; padding:12px 16px; border-radius:8px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <span id="gq-round-badge" class="tag" style="background:#7c3aed; color:#fff;">1회차 · 본시험</span>
+          <strong id="gq-play-title" style="font-size:15px; margin-left:6px;">문법 실전 테스트 진행 중</strong>
+          <div id="gq-progress" style="font-size:12px; color:#e9d5ff; margin-top:4px;">0 / 0 문항 선택 완료</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div style="text-align:right;">
+            <div style="font-size:11px; color:#d8b4fe;">남은 시간</div>
+            <div id="gq-timer" style="font-size:20px; font-weight:900; color:#fde047;">05:00</div>
+          </div>
+          <button type="button" style="background:#16a34a; padding:9px 14px;" onclick="finishGrammarQuiz(false)">제출 및 채점</button>
+          <button type="button" class="secondary" style="padding:9px 12px;" onclick="resetGrammarQuizSetup()">중단</button>
+        </div>
+      </div>
+
+      <div id="gq-questions-container"></div>
+    </div>
+
+    <!-- 1-3. 채점 결과 화면 -->
+    <div id="gq-result-box" class="hidden">
+      <div id="gq-result-summary" style="background:#f5f3ff; border:2px solid #a78bfa; border-radius:10px; padding:16px; text-align:center; margin-bottom:12px;"></div>
+      <div id="gq-result-actions" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;"></div>
+
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <button type="button" id="gq-res-all" onclick="renderGrammarQuizResults('ALL')">전체 문항 해설</button>
+        <button type="button" id="gq-res-wrong" class="secondary" onclick="renderGrammarQuizResults('WRONG')">틀린 문항만 보기</button>
+      </div>
+      <div id="gq-result-list"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       메뉴 2: 내 문법 시험 기록 (gq-view-history)
+       ========================================================= -->
+  <div id="gq-view-history" class="hidden">
+    <div id="gq-history-list"></div>
+    <div id="gq-history-detail" class="hidden" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:14px; margin-top:14px;"></div>
+  </div>
+
+  <!-- =========================================================
+       메뉴 3: 관리자 문법 시험 문항 등록·관리 (gq-view-admin)
+       ========================================================= -->
+  <div id="gq-view-admin" class="hidden">
+    <form id="grammar-quiz-form" onsubmit="submitGrammarQuizItem(event)" style="background:#f5f3ff; border:1px solid #c4b5fd; border-radius:8px; padding:14px; margin-bottom:16px;">
+      <h4 id="gq-form-title" style="margin:0 0 6px 0; color:#5b21b6;">[관리자] 문법 비교 선택 문제 등록 (괄호 자동 인식)</h4>
+      <p style="font-size:12px; color:#6d28d9; margin:0 0 10px 0;">
+        문장 속에 <b>학교(에/에서) 공부해요.</b> 처럼 괄호 <code>(보기1/보기2)</code>를 넣어 입력하면 선택지가 자동으로 생성됩니다.
+      </p>
+
+      <div class="row" style="margin-bottom:8px;">
+        <div style="flex:1.5;">
+          <label>연결할 문법 항목 (선택)</label>
+          <select id="gq-grammar-id">
+            <option value="">일반 문법 문제 (특정 문법 미지정)</option>
+          </select>
+        </div>
+        <div>
+          <label>난이도</label>
+          <select id="gq-level">
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row" style="margin-bottom:8px;">
+        <div style="flex:2;">
+          <label>문제 문장 (예: 학교(에/에서) 공부해요.)</label>
+          <input type="text" id="gq-sentence" placeholder="예: 학교(에/에서) 공부해요." required />
+        </div>
+        <div>
+          <label>정답 (괄호 안 보기 중 하나)</label>
+          <input type="text" id="gq-correct" placeholder="예: 에서" required />
+        </div>
+      </div>
+
+      <div class="row" style="margin-bottom:10px;">
+        <div>
+          <label>문장 번역 (인도네시아어, 선택)</label>
+          <input type="text" id="gq-trans-id" placeholder="예: Belajar di sekolah." />
+        </div>
+        <div>
+          <label>정답 해설 (채점 후 표시, 선택)</label>
+          <input type="text" id="gq-explanation" placeholder="예: '공부하다'는 동작이므로 장소 조사 '에서'를 씁니다." />
+        </div>
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <button type="submit" id="gq-submit-btn" style="background:#7c3aed;">문법 시험 문제 등록하기</button>
+        <button type="button" id="gq-cancel-btn" class="secondary hidden" onclick="cancelEditGrammarQuizItem()">수정 취소</button>
+      </div>
+    </form>
+
+    <div class="filter-bar" style="margin-bottom:10px;">
+      <input type="text" id="gq-admin-search-q" placeholder="등록된 문제 문장 검색..." oninput="loadAdminGrammarQuizList()" />
+      <select id="gq-admin-filter-level" onchange="loadAdminGrammarQuizList()">
+        <option value="">전체 난이도</option>
+        <option value="초급">초급</option>
+        <option value="중급">중급</option>
+        <option value="고급">고급</option>
+      </select>
+    </div>
+    <div id="gq-admin-list"></div>
+  </div>
+</div>

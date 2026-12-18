@@ -1,0 +1,67 @@
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
+    <div>
+      <h2 id="grammar-title" style="margin:0; font-size:20px; color:#0f172a;">📖 한국어 문법사전</h2>
+      <p style="margin:4px 0 0 0; font-size:13px; color:#64748b;">한국어 문법 패턴, 인도네시아어 의미, 결합 규칙 및 실생활 예문을 검색하고 학습하세요.</p>
+    </div>
+    <div>
+      <button type="button" style="background:#7c3aed; padding:8px 14px; font-size:13px;" onclick="openGrammarQuizModule()">
+        📝 문법 시험 풀러가기 →
+      </button>
+    </div>
+  </div>
+
+  <!-- 검색 및 필터 바 -->
+  <form class="filter-bar" onsubmit="searchGrammar(event, 1)" style="margin-bottom:12px;">
+    <input type="text" id="g-search-q" placeholder="문법 패턴, 의미, 설명 검색 (예: -에, -아서, 이유)..." />
+    <select id="g-search-level" onchange="searchGrammar(null, 1)">
+      <option value="">전체 난이도</option>
+      <option value="초급">초급</option>
+      <option value="중급">중급</option>
+      <option value="고급">고급</option>
+    </select>
+    <input type="text" id="g-search-tag" placeholder="태그 필터 (예: 조사)" />
+    <select id="grammar-page-size" onchange="searchGrammar(null, 1)">
+      <option value="15" selected>15개씩 보기</option>
+      <option value="30">30개씩 보기</option>
+      <option value="50">50개씩 보기</option>
+    </select>
+    <button type="submit">검색</button>
+    <button type="button" class="secondary" onclick="resetGrammarSearch()">초기화</button>
+  </form>
+
+  <div id="grammar-total-info" style="font-size:12px; color:#64748b; margin-bottom:8px;"></div>
+  <div id="grammar-results"></div>
+  <div id="grammar-pagination" style="margin-top:12px;"></div>
+
+  <!-- 관리자 전용 문법 등록/수정 패널 -->
+  <div id="grammar-admin-area" class="hidden" style="margin-top:24px; border-top:2px solid #e2e8f0; padding-top:18px;">
+    <form id="grammar-item-form" onsubmit="submitGrammarItem(event)" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:14px;">
+      <h4 id="grammar-form-title" style="margin:0 0 10px 0;">[관리자] 새 한국어 문법 등록</h4>
+      <div class="row" style="margin-bottom:8px;">
+        <div><label>문법 패턴</label><input type="text" id="g-pattern" placeholder="예: -에 / -에서" required /></div>
+        <div><label>인도네시아어 의미</label><input type="text" id="g-meaning" placeholder="예: di / ke (lokasi vs tempat aksi)" required /></div>
+        <div>
+          <label>난이도</label>
+          <select id="g-level">
+            <option value="초급">초급</option>
+            <option value="중급">중급</option>
+            <option value="고급">고급</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <div><label>결합 규칙 / 차이 설명</label><input type="text" id="g-rule" placeholder="예: 존재·목적지는 '에', 동작이 일어나는 장소는 '에서'" /></div>
+        <div><label>태그 (쉼표 구분)</label><input type="text" id="g-tags" placeholder="예: 조사, 장소, 초급필수" /></div>
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <div><label>대표 예문 (한국어)</label><input type="text" id="g-ex-ko" placeholder="예: 도서관에서 책을 읽어요." /></div>
+        <div><label>대표 예문 번역 (인도네시아어)</label><input type="text" id="g-ex-id" placeholder="예: Saya membaca buku di perpustakaan." /></div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="submit" id="grammar-submit-btn">문법 등록하기</button>
+        <button type="button" id="grammar-cancel-btn" class="secondary hidden" onclick="cancelEditGrammarItem()">수정 취소</button>
+      </div>
+    </form>
+  </div>
+</div>

@@ -1,0 +1,19 @@
+{
+  "module_id": "ko_grammar_quiz",
+  "name": "한국어 문법 시험",
+  "description": "문장 내 괄호 비교 선택형 문법 실전 테스트, 타이머 채점, 회차별 오답 다시풀기 및 문항 관리",
+  "version": "1.0.0",
+  "type": "feature",
+  "dependencies": ["ko_grammar_dict"],
+  "ui": {
+    "asset_module": "ko_grammar_quiz",
+    "html": "widget.html",
+    "js": [
+      "js/tab_play.js",
+      "js/tab_history.js",
+      "js/tab_admin.js",
+      "widget.js"
+    ],
+    "init_fn": "initGrammarQuizModule"
+  }
+}
