@@ -2,7 +2,7 @@
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
     <div>
       <h2 id="grammar-quiz-title" style="margin:0; font-size:20px; color:#0f172a;">📝 한국어 문법 시험</h2>
-      <p style="margin:4px 0 0 0; font-size:13px; color:#64748b;">문맥에 알맞은 한국어 조사·어미·문법 표현을 선택하고, 틀린 문항만 반복 복습하세요.</p>
+      <p style="margin:4px 0 0 0; font-size:13px; color:#64748b;">문법별·태그 조합별로 실전 문제를 풀고, 틀린 문항만 회차별로 반복 복습하세요.</p>
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
       <button type="button" id="gq-tab-play-btn" onclick="switchGrammarQuizTab('PLAY')">📝 문법 시험 풀기</button>
@@ -16,14 +16,14 @@
        메뉴 1: 문법 시험 풀기 (gq-view-play)
        ========================================================= -->
   <div id="gq-view-play">
-    <!-- 1-1. 시험 출제 조건 설정 화면 -->
     <form id="gq-setup-box" onsubmit="startGrammarQuiz(event)" style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px; padding:16px;">
       <h4 style="margin:0 0 12px 0; color:#4c1d95;">문법 실전 테스트 설정</h4>
+
       <div class="row" style="margin-bottom:12px;">
         <div style="flex:2;">
-          <label>특정 문법 선택 (선택 사항)</label>
-          <select id="gq-filter-grammar">
-            <option value="">전체 문법 혼합 출제</option>
+          <label>특정 문법 선택 (선택 시 태그 조합은 무시됩니다)</label>
+          <select id="gq-filter-grammar" onchange="onGrammarSingleFilterChange()">
+            <option value="">전체 문법 (또는 아래 태그 조합 선택)</option>
           </select>
         </div>
         <div>
@@ -44,6 +44,27 @@
           <input type="number" id="gq-mins" value="5" min="1" max="60" required />
         </div>
       </div>
+
+      <!-- 태그 단위 조합 선택 영역 -->
+      <div id="gq-tag-filter-section" style="background:#fff; border:1px solid #ddd6fe; border-radius:8px; padding:12px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div>
+            <strong style="font-size:13px; color:#5b21b6;">🏷️ 태그 단위로 문법 시험 조합하기 (복수 선택 가능)</strong>
+            <span id="gq-selected-tags-info" style="font-size:12px; color:#6d28d9; margin-left:6px;"></span>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <select id="gq-tag-match-mode" style="padding:4px 8px; font-size:12px;">
+              <option value="ANY">선택한 태그 중 하나라도 포함 (OR)</option>
+              <option value="ALL">선택한 태그 모두 포함 (AND)</option>
+            </select>
+            <button type="button" class="secondary" style="padding:4px 8px; font-size:11.5px;" onclick="clearSelectedQuizTags()">태그 초기화</button>
+          </div>
+        </div>
+        <div id="gq-tag-chips-container" style="display:flex; flex-wrap:wrap; gap:6px;">
+          <span style="font-size:12px; color:#94a3b8;">등록된 태그를 불러오는 중...</span>
+        </div>
+      </div>
+
       <button type="submit" style="width:100%; background:#7c3aed; padding:11px; font-weight:700;">문법 시험 시작하기</button>
     </form>
 

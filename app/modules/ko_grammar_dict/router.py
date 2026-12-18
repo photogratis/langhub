@@ -1,5 +1,6 @@
 import math
-from typing import Optional
+from collections import Counter
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.core.database import supabase
 from app.core.module_guard import require_module_access
@@ -11,6 +12,31 @@ from app.modules.ko_grammar_dict.schemas import (
 )
 
 router = APIRouter()
+
+
+def _get_quiz_count_map() -> dict:
+    try:
+        res = supabase.table("ko_grammar_quizzes").select("grammar_id").execute()
+        counts = Counter(
+            str(r["grammar_id"]) for r in (res.data or []) if r.get("grammar_id")
+        )
+        return dict(counts)
+    except Exception:
+        return {}
+
+
+@router.get("/tags", response_model=List[str])
+def list_grammar_tags(
+    user: Optional[dict] = Depends(require_module_access("ko_grammar_dict")),
+):
+    res = supabase.table("ko_grammar_dictionary").select("tags").execute()
+    tag_set = set()
+    for row in (res.data or []):
+        for t in (row.get("tags") or []):
+            cleaned = str(t).strip()
+            if cleaned:
+                tag_set.add(cleaned)
+    return sorted(tag_set)
 
 
 @router.get("/items", response_model=PaginatedGrammarResponse)
@@ -48,6 +74,11 @@ def list_grammar(
     total = res.count if res.count is not None else len(items)
     total_pages = max(1, math.ceil(total / page_size))
 
+    quiz_counts = _get_quiz_count_map()
+    for item in items:
+        item["conjugation_rules"] = item.get("conjugation_rules") or []
+        item["quiz_count"] = quiz_counts.get(str(item["id"]), 0)
+
     return {
         "items": items,
         "total": total,
@@ -62,11 +93,17 @@ def create_grammar(
     req: GrammarCreateRequest,
     admin: dict = Depends(require_admin),
 ):
+    clean_conj = [
+        c.model_dump()
+        for c in req.conjugation_rules
+        if c.condition.strip() or c.rule.strip()
+    ]
     payload = {
         "pattern": req.pattern.strip(),
         "meaning_id": req.meaning_id.strip(),
         "usage_rule": req.usage_rule.strip(),
         "level": req.level.strip() or "초급",
+        "conjugation_rules": clean_conj,
         "examples": [ex.model_dump() for ex in req.examples],
         "tags": [t.strip() for t in req.tags if t.strip()],
     }
@@ -77,7 +114,10 @@ def create_grammar(
 
     if not res.data:
         raise HTTPException(status_code=500, detail="문법 등록에 실패했습니다.")
-    return res.data[0]
+    row = res.data[0]
+    row["conjugation_rules"] = row.get("conjugation_rules") or []
+    row["quiz_count"] = 0
+    return row
 
 
 @router.put("/items/{grammar_uuid}", response_model=GrammarResponse)
@@ -86,11 +126,17 @@ def update_grammar(
     req: GrammarCreateRequest,
     admin: dict = Depends(require_admin),
 ):
+    clean_conj = [
+        c.model_dump()
+        for c in req.conjugation_rules
+        if c.condition.strip() or c.rule.strip()
+    ]
     payload = {
         "pattern": req.pattern.strip(),
         "meaning_id": req.meaning_id.strip(),
         "usage_rule": req.usage_rule.strip(),
         "level": req.level.strip() or "초급",
+        "conjugation_rules": clean_conj,
         "examples": [ex.model_dump() for ex in req.examples],
         "tags": [t.strip() for t in req.tags if t.strip()],
     }
@@ -106,7 +152,10 @@ def update_grammar(
 
     if not res.data:
         raise HTTPException(status_code=404, detail="수정할 문법 항목을 찾을 수 없습니다.")
-    return res.data[0]
+    row = res.data[0]
+    row["conjugation_rules"] = row.get("conjugation_rules") or []
+    row["quiz_count"] = _get_quiz_count_map().get(str(row["id"]), 0)
+    return row
 
 
 @router.delete("/items/{grammar_uuid}")

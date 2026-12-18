@@ -1,7 +1,64 @@
 /* =========================================================
  * ko_grammar_quiz/ui/js/tab_play.js
- * 메뉴 1: 문법 시험 출제 · 응시 · 타이머 · 채점 · 오답 재시험
+ * 메뉴 1: 문법 시험 출제(문법별·태그 조합) · 응시 · 타이머 · 채점 · 오답 재시험
  * ========================================================= */
+
+function toggleQuizTagSelection(tag) {
+  if (gqSelectedTags.has(tag)) {
+    gqSelectedTags.delete(tag);
+  } else {
+    gqSelectedTags.add(tag);
+    // 태그를 선택하면 단일 문법 선택은 자동으로 해제
+    const singleSel = document.getElementById("gq-filter-grammar");
+    if (singleSel) singleSel.value = "";
+  }
+  renderQuizTagChips();
+}
+
+function clearSelectedQuizTags() {
+  gqSelectedTags.clear();
+  renderQuizTagChips();
+}
+
+function onGrammarSingleFilterChange() {
+  const val = document.getElementById("gq-filter-grammar")?.value || "";
+  if (val && gqSelectedTags.size > 0) {
+    gqSelectedTags.clear();
+    renderQuizTagChips();
+  }
+}
+
+function renderQuizTagChips() {
+  const container = document.getElementById("gq-tag-chips-container");
+  const infoEl = document.getElementById("gq-selected-tags-info");
+  if (!container) return;
+
+  if (infoEl) {
+    infoEl.textContent =
+      gqSelectedTags.size > 0 ? `(${gqSelectedTags.size}개 태그 선택됨)` : "";
+  }
+
+  if (!gqAvailableTags.length) {
+    container.innerHTML = `<span style="font-size:12px; color:#94a3b8;">등록된 문법 태그가 없습니다.</span>`;
+    return;
+  }
+
+  container.innerHTML = gqAvailableTags
+    .map(tag => {
+      const isSelected = gqSelectedTags.has(tag);
+      return `
+        <button type="button" onclick='toggleQuizTagSelection(${JSON.stringify(tag)})'
+          style="padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; cursor:pointer; border:1.5px solid ${
+            isSelected ? "#7c3aed" : "#cbd5e1"
+          }; background:${isSelected ? "#7c3aed" : "#f8fafc"}; color:${
+            isSelected ? "#fff" : "#334155"
+          };">
+          #${escapeGqHtml(tag)}
+        </button>
+      `;
+    })
+    .join("");
+}
 
 function stopGrammarQuizTimer() {
   if (gqTimerInterval) {
@@ -66,11 +123,20 @@ async function startGrammarQuiz(e) {
   const time_limit_seconds = mins * 60;
   const level = document.getElementById("gq-filter-level").value || null;
   const grammar_id = document.getElementById("gq-filter-grammar").value || null;
+  const tags = grammar_id ? [] : Array.from(gqSelectedTags);
+  const tag_match_mode = document.getElementById("gq-tag-match-mode")?.value || "ANY";
 
   const res = await fetch("/api/v1/modules/ko_grammar_quiz/quiz/generate", {
     method: "POST",
     headers: getAuthHeaders(),
-    body: JSON.stringify({ question_count, time_limit_seconds, level, grammar_id }),
+    body: JSON.stringify({
+      question_count,
+      time_limit_seconds,
+      level,
+      grammar_id,
+      tags,
+      tag_match_mode,
+    }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) return showMsg(data.detail || "문법 시험을 생성할 수 없습니다.", true);

@@ -87,6 +87,9 @@ async function submitGrammarQuizItem(e) {
   cancelEditGrammarQuizItem();
   showMsg(wasEditing ? "문법 비교 시험 문항이 수정되었습니다!" : "문법 비교 시험 문항이 등록되었습니다!");
   await loadAdminGrammarQuizList();
+  if (typeof loadGrammarDropdownOptionsForQuiz === "function") {
+    await loadGrammarDropdownOptionsForQuiz();
+  }
 }
 
 async function loadAdminGrammarQuizList() {
@@ -155,4 +158,7 @@ async function deleteGrammarQuizItem(quizId) {
   if (!res.ok) return showMsg("삭제 실패", true);
   showMsg("문법 시험 문항이 삭제되었습니다.");
   await loadAdminGrammarQuizList();
+  if (typeof loadGrammarDropdownOptionsForQuiz === "function") {
+    await loadGrammarDropdownOptionsForQuiz();
+  }
 }

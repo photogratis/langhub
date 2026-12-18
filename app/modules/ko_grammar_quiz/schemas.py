@@ -14,6 +14,8 @@ class GrammarQuizCreateRequest(BaseModel):
 
 class GrammarQuizGenerateRequest(BaseModel):
     grammar_id: Optional[str] = None
+    tags: List[str] = []
+    tag_match_mode: str = "ANY"  # ANY (하나라도 포함) | ALL (모두 포함)
     level: Optional[str] = None
     question_count: int = 10
     time_limit_seconds: int = 300

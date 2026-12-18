@@ -1,6 +1,6 @@
 /* =========================================================
  * ko_grammar_dict/ui/js/dict_list.js
- * 문법사전 검색 · 목록 렌더링 · 문법시험 모듈 연동 이동
+ * 문법사전 검색 · 목록 렌더링 · 문법시험 연동(문항 수 및 0문제 비활성화)
  * ========================================================= */
 
 function goGrammarPage(page) {
@@ -32,6 +32,32 @@ function openGrammarQuizModule(grammarId = "") {
   } else {
     showMsg("문법 시험 모듈(ko_grammar_quiz)을 열 수 없습니다.", true);
   }
+}
+
+function renderGrammarConjugationRulesHtml(rules) {
+  if (!Array.isArray(rules) || !rules.length) return "";
+  const rowsHtml = rules
+    .map(
+      r => `
+      <div style="display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; padding:5px 8px; background:#f8fafc; border-left:3px solid #0284c7; border-radius:4px; margin-top:4px; font-size:12.5px;">
+        <span style="font-weight:700; color:#0369a1;">[${escapeGrammarHtml(r.condition)}]</span>
+        <span style="color:#0f172a; font-weight:600;">${escapeGrammarHtml(r.rule)}</span>
+        ${
+          r.example
+            ? `<span style="color:#64748b;">(예: <i>${escapeGrammarHtml(r.example)}</i>)</span>`
+            : ""
+        }
+      </div>
+    `
+    )
+    .join("");
+
+  return `
+    <div style="margin-top:8px;">
+      <div style="font-size:12px; font-weight:700; color:#0369a1; margin-bottom:2px;">🧩 세부 결합 및 형태 변화 방식</div>
+      ${rowsHtml}
+    </div>
+  `;
 }
 
 async function searchGrammar(e, page = 1) {
@@ -86,50 +112,57 @@ async function searchGrammar(e, page = 1) {
 
   const isAdmin = currentUser && String(currentUser.grade || "").toUpperCase() === "ADMIN";
   container.innerHTML = loadedGrammarItems
-    .map(
-      g => `
-      <div class="word-card">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <div>
-            <strong style="font-size:18px; color:#0f172a;">${escapeGrammarHtml(g.pattern)}</strong>
-            <span class="pos-badge">${escapeGrammarHtml(g.level)}</span>
-            <span style="margin-left:8px; font-size:15px; font-weight:600; color:#2563eb;">${escapeGrammarHtml(g.meaning_id)}</span>
+    .map(g => {
+      const qCount = Number(g.quiz_count || 0);
+      const hasQuiz = qCount > 0;
+      const quizBtnHtml = hasQuiz
+        ? `<button type="button" style="padding:4px 10px; font-size:12px; background:#7c3aed;" onclick="openGrammarQuizModule('${g.id}')">📝 문법 시험 (${qCount}문제)</button>`
+        : `<button type="button" disabled title="등록된 문법 시험 문제가 없습니다." style="padding:4px 10px; font-size:12px; background:#cbd5e1; color:#64748b; cursor:not-allowed; opacity:0.75;">📝 문법 시험 (0문제)</button>`;
+
+      return `
+        <div class="word-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <strong style="font-size:18px; color:#0f172a;">${escapeGrammarHtml(g.pattern)}</strong>
+              <span class="pos-badge">${escapeGrammarHtml(g.level)}</span>
+              <span style="margin-left:8px; font-size:15px; font-weight:600; color:#2563eb;">${escapeGrammarHtml(g.meaning_id)}</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${quizBtnHtml}
+              ${
+                isAdmin
+                  ? `
+                    <button type="button" style="padding:4px 9px; font-size:12px;" onclick="startEditGrammarItem('${g.id}')">수정</button>
+                    <button type="button" class="danger" onclick="deleteGrammarItem('${g.id}')">삭제</button>
+                  `
+                  : ""
+              }
+            </div>
           </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button type="button" style="padding:4px 9px; font-size:12px; background:#7c3aed;" onclick="openGrammarQuizModule('${g.id}')">📝 문법 시험</button>
-            ${
-              isAdmin
-                ? `
-                  <button type="button" style="padding:4px 9px; font-size:12px;" onclick="startEditGrammarItem('${g.id}')">수정</button>
-                  <button type="button" class="danger" onclick="deleteGrammarItem('${g.id}')">삭제</button>
-                `
-                : ""
-            }
+          ${
+            g.usage_rule
+              ? `<div style="font-size:13px; color:#334155; margin-top:8px; white-space:pre-line; line-height:1.55;"><b>규칙 및 설명:</b>\n${escapeGrammarHtml(g.usage_rule)}</div>`
+              : ""
+          }
+          ${renderGrammarConjugationRulesHtml(g.conjugation_rules)}
+          ${
+            g.examples && g.examples.length
+              ? `<div style="margin-top:8px; padding:8px; background:#fff; border-radius:6px; font-size:13px;">
+                  ${g.examples
+                    .map(
+                      ex =>
+                        `<div>• <b>${escapeGrammarHtml(ex.ko)}</b><br/><span style="color:#64748b;">&nbsp;&nbsp;${escapeGrammarHtml(ex.id)}</span></div>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+          <div style="margin-top:8px;">
+            ${(g.tags || []).map(t => `<span class="tag">#${escapeGrammarHtml(t)}</span>`).join("")}
           </div>
         </div>
-        ${
-          g.usage_rule
-            ? `<div style="font-size:13px; color:#475569; margin-top:6px;"><b>결합 규칙:</b> ${escapeGrammarHtml(g.usage_rule)}</div>`
-            : ""
-        }
-        ${
-          g.examples && g.examples.length
-            ? `<div style="margin-top:8px; padding:8px; background:#fff; border-radius:6px; font-size:13px;">
-                ${g.examples
-                  .map(
-                    ex =>
-                      `<div>• <b>${escapeGrammarHtml(ex.ko)}</b><br/><span style="color:#64748b;">&nbsp;&nbsp;${escapeGrammarHtml(ex.id)}</span></div>`
-                  )
-                  .join("")}
-              </div>`
-            : ""
-        }
-        <div style="margin-top:8px;">
-          ${(g.tags || []).map(t => `<span class="tag">#${escapeGrammarHtml(t)}</span>`).join("")}
-        </div>
-      </div>
-    `
-    )
+      `;
+    })
     .join("");
 
   if (pagContainer && typeof renderPaginationBar === "function") {

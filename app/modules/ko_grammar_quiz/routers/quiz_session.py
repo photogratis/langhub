@@ -21,30 +21,64 @@ def generate_grammar_quiz_session(
     req: GrammarQuizGenerateRequest,
     user: Optional[dict] = Depends(require_module_access("ko_grammar_quiz")),
 ):
+    clean_tags = [t.strip() for t in (req.tags or []) if t and t.strip()]
+    matched_grammar_ids_by_tag = None
+
+    if clean_tags:
+        g_res = supabase.table("ko_grammar_dictionary").select("id, tags").execute()
+        g_rows = g_res.data or []
+        matched = []
+        mode = (req.tag_match_mode or "ANY").upper()
+
+        for g in g_rows:
+            g_tags = {str(t).strip() for t in (g.get("tags") or []) if str(t).strip()}
+            if mode == "ALL":
+                if all(t in g_tags for t in clean_tags):
+                    matched.append(str(g["id"]))
+            else:
+                if any(t in g_tags for t in clean_tags):
+                    matched.append(str(g["id"]))
+
+        if not matched:
+            raise HTTPException(
+                status_code=404,
+                detail=f"선택한 태그({', '.join(clean_tags)}) 조건에 일치하는 문법 항목이 없습니다.",
+            )
+        matched_grammar_ids_by_tag = matched
+
     query = supabase.table("ko_grammar_quizzes").select(
-        "*, ko_grammar_dictionary(id, pattern, meaning_id, usage_rule)"
+        "*, ko_grammar_dictionary(id, pattern, meaning_id, usage_rule, tags)"
     )
     if req.level:
         query = query.eq("level", req.level)
     if req.grammar_id:
         query = query.eq("grammar_id", req.grammar_id)
+    elif matched_grammar_ids_by_tag is not None:
+        query = query.in_("grammar_id", matched_grammar_ids_by_tag)
 
-    res = query.limit(300).execute()
+    res = query.limit(400).execute()
     rows = res.data or []
     if not rows:
-        raise HTTPException(status_code=404, detail="선택한 조건에 맞는 문법 시험 문항이 없습니다.")
+        raise HTTPException(
+            status_code=404,
+            detail="선택한 조건(문법/태그/난이도)에 맞는 문법 시험 문항이 없습니다.",
+        )
 
     random.shuffle(rows)
     selected_rows = rows[: max(1, req.question_count)]
     questions = format_quiz_questions(selected_rows)
 
-    quiz_title = "문법 실전 시험"
+    title_parts = []
     if req.grammar_id and selected_rows[0].get("ko_grammar_dictionary"):
         pat = selected_rows[0]["ko_grammar_dictionary"].get("pattern", "")
         if pat:
-            quiz_title = f"[{pat}] 집중 문법 시험"
-    elif req.level:
-        quiz_title = f"[{req.level}] 문법 실전 시험"
+            title_parts.append(f"[{pat}]")
+    elif clean_tags:
+        title_parts.append("[" + " + ".join(f"#{t}" for t in clean_tags) + "]")
+    if req.level:
+        title_parts.append(req.level)
+    title_parts.append("문법 실전 시험")
+    quiz_title = " ".join(title_parts)
 
     return {
         "quiz_title": quiz_title,

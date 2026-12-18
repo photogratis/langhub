@@ -1,10 +1,13 @@
 /* =========================================================
  * ko_grammar_quiz/ui/widget.js
- * 한국어 문법 시험 코어 상태 · 탭 전환 · 초기화 컨트롤러
+ * 한국어 문법 시험 코어 상태 · 태그/문법 옵션 로더 · 탭 전환 · 초기화
  * ========================================================= */
 
 var loadedGrammarQuizItems = [];
 var editingGrammarQuizId = null;
+
+var gqAvailableTags = [];
+var gqSelectedTags = new Set();
 
 var gqQuestions = [];
 var gqUserSelections = {};
@@ -33,29 +36,49 @@ function getGrammarAttemptModeLabel(mode) {
 }
 
 async function loadGrammarDropdownOptionsForQuiz() {
-  const res = await fetch("/api/v1/modules/ko_grammar_dict/items?page=1&page_size=200", {
-    headers: getAuthHeaders(false),
-  });
-  if (!res.ok) return;
-  const data = await res.json();
-  const items = data.items || [];
+  const [dictRes, tagRes] = await Promise.all([
+    fetch("/api/v1/modules/ko_grammar_dict/items?page=1&page_size=200", {
+      headers: getAuthHeaders(false),
+    }),
+    fetch("/api/v1/modules/ko_grammar_dict/tags", {
+      headers: getAuthHeaders(false),
+    }),
+  ]);
 
-  const adminSel = document.getElementById("gq-grammar-id");
-  if (adminSel) {
-    adminSel.innerHTML =
-      `<option value="">일반 문법 문제 (특정 문법 미지정)</option>` +
-      items
-        .map(g => `<option value="${g.id}">[${escapeGqHtml(g.level)}] ${escapeGqHtml(g.pattern)} (${escapeGqHtml(g.meaning_id)})</option>`)
-        .join("");
+  if (dictRes.ok) {
+    const data = await dictRes.json();
+    const items = data.items || [];
+
+    const adminSel = document.getElementById("gq-grammar-id");
+    if (adminSel) {
+      adminSel.innerHTML =
+        `<option value="">일반 문법 문제 (특정 문법 미지정)</option>` +
+        items
+          .map(
+            g =>
+              `<option value="${g.id}">[${escapeGqHtml(g.level)}] ${escapeGqHtml(g.pattern)} (${escapeGqHtml(g.meaning_id)})</option>`
+          )
+          .join("");
+    }
+
+    const filterSel = document.getElementById("gq-filter-grammar");
+    if (filterSel) {
+      filterSel.innerHTML =
+        `<option value="">전체 문법 (또는 아래 태그 조합 선택)</option>` +
+        items
+          .map(g => {
+            const cnt = Number(g.quiz_count || 0);
+            return `<option value="${g.id}" ${cnt === 0 ? "disabled" : ""}>[${escapeGqHtml(g.level)}] ${escapeGqHtml(g.pattern)} (${escapeGqHtml(g.meaning_id)}) — ${cnt}문제</option>`;
+          })
+          .join("");
+    }
   }
 
-  const filterSel = document.getElementById("gq-filter-grammar");
-  if (filterSel) {
-    filterSel.innerHTML =
-      `<option value="">전체 문법 혼합 출제</option>` +
-      items
-        .map(g => `<option value="${g.id}">[${escapeGqHtml(g.level)}] ${escapeGqHtml(g.pattern)} (${escapeGqHtml(g.meaning_id)})</option>`)
-        .join("");
+  if (tagRes.ok) {
+    gqAvailableTags = (await tagRes.json()) || [];
+    if (typeof renderQuizTagChips === "function") {
+      renderQuizTagChips();
+    }
   }
 }
 
@@ -99,6 +122,7 @@ function switchGrammarQuizTab(tab) {
 
 async function initGrammarQuizModule() {
   editingGrammarQuizId = null;
+  gqSelectedTags.clear();
   if (typeof stopGrammarQuizTimer === "function") stopGrammarQuizTimer();
   if (typeof resetGrammarQuizSetup === "function") resetGrammarQuizSetup();
 

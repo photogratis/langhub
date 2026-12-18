@@ -35,7 +35,6 @@ async function loadMyGrammarQuizHistory() {
     return;
   }
 
-  // series_id 기준으로 묶어 회차별 진행 흐름 표시
   const seriesMap = new Map();
   attempts.forEach(a => {
     const sid = a.series_id || a.id;
